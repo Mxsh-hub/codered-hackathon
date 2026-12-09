@@ -1,0 +1,393 @@
+"""Async read-only Operations Copilot route with Gemini SDK + deterministic fallback."""
+
+from __future__ import annotations
+
+import logging
+import os
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, Depends, Request
+from google import genai
+
+from api.copilot_instructions import (
+    CitedMetric,
+    CopilotInsight,
+    build_copilot_user_prompt,
+    build_genai_generate_config,
+    build_gemini_config,
+    parse_copilot_insight_json,
+)
+from api.routes import get_session_manager, run_gateway_call
+from api.schemas import CopilotQueryRequest, CopilotQueryResponse
+from api.session_manager import GatewaySessionManager
+from engine.shared.config import MAX_CONTINUOUS_WORK_MIN, MAX_SPEED_DRY_KMH, MAX_SPEED_RAIN_KMH, settings
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/v1/ops/copilot", tags=["copilot"])
+
+
+def _resolve_api_key() -> Optional[str]:
+    """Return configured Gemini/Copilot API key from settings or process env."""
+    for candidate in (
+        settings.GEMINI_API_KEY,
+        settings.COPILOT_LLM_API_KEY,
+        os.environ.get("GEMINI_API_KEY"),
+        os.environ.get("COPILOT_LLM_API_KEY"),
+    ):
+        if candidate and str(candidate).strip():
+            return str(candidate).strip()
+    return None
+
+
+def get_genai_client(request: Request) -> Optional[Any]:
+    """FastAPI dependency returning a configured google.genai.Client or None.
+
+    Tests can override this dependency via ``app.dependency_overrides[get_genai_client]``,
+    set ``app.state.copilot_genai_client``, or monkeypatch ``google.genai.Client``.
+    """
+    override = getattr(request.app.state, "copilot_genai_client", None)
+    if override is not None:
+        return override
+    api_key = _resolve_api_key()
+    if not api_key:
+        return None
+    return genai.Client(api_key=api_key)
+
+
+def _kpi_value(kpi_dict: Optional[Dict[str, Any]], *keys: str) -> Optional[float]:
+    """Extract the first numeric value matching any candidate KPI field name."""
+    if not isinstance(kpi_dict, dict):
+        return None
+    for key in keys:
+        val = kpi_dict.get(key)
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            return float(val)
+    return None
+
+
+def _extract_insight_from_response(response: Any) -> CopilotInsight:
+    """Parse structured CopilotInsight from a google-genai GenerateContentResponse."""
+    parsed = getattr(response, "parsed", None)
+    if isinstance(parsed, CopilotInsight):
+        return parsed
+    if isinstance(parsed, dict):
+        return CopilotInsight.model_validate(parsed)
+    raw_text = getattr(response, "text", None) or ""
+    return parse_copilot_insight_json(raw_text)
+
+
+def _insight_to_response(
+    *,
+    session_id: str,
+    question: str,
+    mode: str,
+    model: str,
+    insight: CopilotInsight,
+    context_bundle: Dict[str, Any],
+) -> CopilotQueryResponse:
+    """Map a CopilotInsight and grounded context into CopilotQueryResponse."""
+    root_causes: List[str] = []
+    if insight.regime_analysis:
+        root_causes.append(insight.regime_analysis)
+    root_causes.extend(item for item in insight.active_obstacle_impacts if item)
+    if not root_causes and insight.root_cause_summary:
+        root_causes.append(insight.root_cause_summary)
+
+    cited: Dict[str, Any] = {
+        "sim_time_min": context_bundle.get("sim_time_min"),
+        "clock": context_bundle.get("clock"),
+        "regime": context_bundle.get("regime"),
+    }
+    for item in insight.cited_metrics:
+        cited[item.metric] = {
+            "value": item.value,
+            "unit": item.unit,
+            "source": item.source,
+        }
+
+    return CopilotQueryResponse(
+        session_id=session_id,
+        question=question,
+        mode=mode,  # type: ignore[arg-type]
+        model=model,
+        summary=insight.root_cause_summary,
+        root_causes=root_causes,
+        recommended_actions=list(insight.recommended_operator_actions),
+        cited_metrics=cited,
+        advisory_only=True,
+        raw_insight=insight.model_dump(mode="json"),
+    )
+
+
+def analyze_offline_telemetry(
+    question: str,
+    context_bundle: Dict[str, Any],
+    *,
+    fallback_reason: Optional[str] = None,
+) -> CopilotInsight:
+    """Deterministic evidence-grounded root-cause analyzer used when no LLM is available."""
+    sim_min = context_bundle.get("sim_time_min", "insufficient telemetry")
+    clock = context_bundle.get("clock", "insufficient telemetry")
+    regime = str(context_bundle.get("regime", "UNKNOWN"))
+    is_raining = bool(context_bundle.get("is_raining", False))
+    rain_cap = context_bundle.get("rain_speed_cap_kmh")
+    fleet_drop = bool(context_bundle.get("fleet_drop_active", False))
+
+    kpis = context_bundle.get("kpis") or {}
+    pulse_kpi = kpis.get("pulse") if isinstance(kpis, dict) else None
+    baseline_kpi = kpis.get("baseline") if isinstance(kpis, dict) else None
+
+    pulse_sla = _kpi_value(pulse_kpi, "within_sla_pct", "sla_pct")
+    pulse_deliv = _kpi_value(pulse_kpi, "avg_delivery_min", "avg_deliv_min")
+    pulse_mae = _kpi_value(pulse_kpi, "eta_mae_min")
+    pulse_backlog = _kpi_value(pulse_kpi, "active_backlog", "backlog")
+    pulse_cost = _kpi_value(pulse_kpi, "cost_per_order_inr", "cost_inr")
+    pulse_subs = _kpi_value(pulse_kpi, "substituted_count") or 0.0
+    pulse_failovers = _kpi_value(pulse_kpi, "failover_count") or 0.0
+    pulse_nudges = _kpi_value(pulse_kpi, "flex_nudged_count") or 0.0
+
+    base_sla = _kpi_value(baseline_kpi, "within_sla_pct", "sla_pct")
+    base_deliv = _kpi_value(baseline_kpi, "avg_delivery_min", "avg_deliv_min")
+    base_mae = _kpi_value(baseline_kpi, "eta_mae_min")
+
+    stores: List[Dict[str, Any]] = list(context_bundle.get("stores") or [])
+    obstacles: List[Dict[str, Any]] = list(context_bundle.get("active_obstacles") or [])
+    alerts: List[Dict[str, Any]] = list(context_bundle.get("alerts") or [])
+    rider_summary: Dict[str, Any] = dict(context_bundle.get("rider_summary") or {})
+
+    cited_metrics: List[CitedMetric] = [
+        CitedMetric(metric="sim_time_min", value=str(sim_min), unit="min", source="session"),
+        CitedMetric(metric="regime", value=regime, source="session"),
+    ]
+    if pulse_sla is not None:
+        cited_metrics.append(
+            CitedMetric(metric="pulse.within_sla_pct", value=f"{pulse_sla:.2f}", unit="%", source="pulse")
+        )
+    if pulse_deliv is not None:
+        cited_metrics.append(
+            CitedMetric(metric="pulse.avg_delivery_min", value=f"{pulse_deliv:.2f}", unit="min", source="pulse")
+        )
+    if pulse_mae is not None:
+        cited_metrics.append(
+            CitedMetric(metric="pulse.eta_mae_min", value=f"{pulse_mae:.2f}", unit="min", source="pulse")
+        )
+    if pulse_backlog is not None:
+        cited_metrics.append(
+            CitedMetric(metric="pulse.active_backlog", value=str(int(pulse_backlog)), unit="orders", source="pulse")
+        )
+    if pulse_cost is not None:
+        cited_metrics.append(
+            CitedMetric(metric="pulse.cost_per_order_inr", value=f"{pulse_cost:.2f}", unit="INR", source="pulse")
+        )
+    if base_sla is not None:
+        cited_metrics.append(
+            CitedMetric(metric="baseline.within_sla_pct", value=f"{base_sla:.2f}", unit="%", source="baseline")
+        )
+    if base_deliv is not None:
+        cited_metrics.append(
+            CitedMetric(metric="baseline.avg_delivery_min", value=f"{base_deliv:.2f}", unit="min", source="baseline")
+        )
+
+    # Identify store bottlenecks
+    hot_stores: List[str] = []
+    stockout_stores: List[str] = []
+    for st in stores:
+        name = str(st.get("name", f"store-{st.get('store_id', '?')}"))
+        util = float(st.get("picker_utilization", 0.0) or 0.0)
+        q_cnt = int(st.get("queue_count", 0) or 0)
+        if st.get("stockout_active"):
+            stockout_stores.append(name)
+        if util >= 0.85 or q_cnt >= 5 or st.get("shutdown_active"):
+            hot_stores.append(f"{name} (util={util:.2f}, queue={q_cnt})")
+            cited_metrics.append(
+                CitedMetric(
+                    metric=f"store[{st.get('store_id')}].picker_utilization",
+                    value=f"{util:.3f}",
+                    source=name,
+                )
+            )
+
+    # Obstacle impacts
+    obstacle_impacts: List[str] = []
+    for obs in obstacles:
+        oid = obs.get("obstacle_id", "unknown")
+        otype = obs.get("obstacle_type", "UNKNOWN")
+        sev = obs.get("severity", 1.0)
+        obstacle_impacts.append(
+            f"{otype} ({oid}, severity={sev}, start={obs.get('start_min')}, end={obs.get('end_min')})"
+        )
+    if is_raining:
+        obstacle_impacts.append(
+            f"Weather rain active: speed cap={rain_cap if rain_cap is not None else MAX_SPEED_RAIN_KMH} km/h."
+        )
+    if fleet_drop:
+        obstacle_impacts.append("Fleet dropout active: reduced available rider capacity.")
+    if stockout_stores:
+        obstacle_impacts.append(
+            f"Stockout active at {', '.join(stockout_stores)}."
+        )
+    if hot_stores:
+        obstacle_impacts.append(f"Store picker pressure: {'; '.join(hot_stores)}.")
+    if not obstacle_impacts and alerts:
+        obstacle_impacts.extend(
+            f"[{a.get('severity', 'MEDIUM')}] {a.get('code')}: {a.get('msg')}"
+            for a in alerts[-3:]
+        )
+
+    # Active PULSE mitigations
+    mitigations: List[str] = []
+    if pulse_subs > 0:
+        mitigations.append(f"O(1) SKU substitution recovery active ({int(pulse_subs)} substituted orders).")
+    if pulse_failovers > 0:
+        mitigations.append(f"Cross-store failover routing active ({int(pulse_failovers)} diverted orders).")
+    if pulse_nudges > 0:
+        mitigations.append(f"Checkout flex-slot nudges accepted ({int(pulse_nudges)} orders).")
+    if is_raining or regime in ("RAIN_SURGE", "RAIN_AND_STOCKOUT", "CRISIS_OVERLOAD"):
+        mitigations.append("Rain safety batching cap (k<=2) and speed cap (<=18.0 km/h) active.")
+    if not mitigations:
+        mitigations.append("OR-Tools Set-Partitioning MILP dispatch, EWMA ETA correction, and 2.5m/2.5km hysteresis active.")
+
+    # Regime & A/B comparison summary
+    sla_text = f"{pulse_sla:.2f}%" if pulse_sla is not None else "insufficient telemetry"
+    deliv_text = f"{pulse_deliv:.2f} min" if pulse_deliv is not None else "insufficient telemetry"
+    mae_text = f"{pulse_mae:.2f} min" if pulse_mae is not None else "insufficient telemetry"
+    regime_analysis = (
+        f"Regime is {regime} at sim_time_min={sim_min} ({clock}). "
+        f"PULSE SLA={sla_text}, avg_delivery={deliv_text}, ETA MAE={mae_text}."
+    )
+    if base_sla is not None and pulse_sla is not None and base_deliv is not None and pulse_deliv is not None:
+        sla_delta = pulse_sla - base_sla
+        deliv_delta = pulse_deliv - base_deliv
+        mae_delta_str = (
+            f", ETA MAE delta={pulse_mae - base_mae:+.2f} min"
+            if (pulse_mae is not None and base_mae is not None)
+            else ""
+        )
+        regime_analysis += (
+            f" vs Baseline (SLA={base_sla:.2f}%, avg_delivery={base_deliv:.2f} min): "
+            f"SLA delta={sla_delta:+.2f} pp, delivery delta={deliv_delta:+.2f} min{mae_delta_str}."
+        )
+    elif baseline_kpi is None:
+        regime_analysis += " Baseline comparison: insufficient telemetry (not enabled or unavailable)."
+
+    # Ranked advisory-only recommendations
+    recommendations: List[str] = []
+    if stockout_stores:
+        recommendations.append(
+            f"P1 (Advisory): Trigger restock replenishment for {', '.join(stockout_stores)} while keeping O(1) substitution and <=4.0 km failover enabled."
+        )
+    if fleet_drop or (pulse_backlog is not None and pulse_backlog >= 15):
+        recommendations.append(
+            "P2 (Advisory): Consider issuing a force_rebalance or increasing nudge_credit_inr (e.g. Rs 10-15) to smooth surge backlog without relaxing safety caps."
+        )
+    if is_raining:
+        recommendations.append(
+            "P3 (Advisory): Maintain rain speed cap (<=18.0 km/h) and k<=2 micro-batching; monitor H3 waterlogged cells for ETA drift."
+        )
+    if not recommendations:
+        recommendations.append(
+            "P1 (Advisory): No critical anomaly detected; continue monitoring store picker utilization and H3 speed telemetry."
+        )
+
+    # Safety compliance summary
+    max_consec = rider_summary.get("max_consec_work_min")
+    safety_flag = pulse_kpi.get("safety_compliant") if isinstance(pulse_kpi, dict) else None
+    max_speed_dry = _kpi_value(pulse_kpi, "max_speed_dry_kmh")
+    max_speed_rain = _kpi_value(pulse_kpi, "max_speed_rain_kmh")
+    safety_parts = [
+        f"safety_compliant={safety_flag}" if safety_flag is not None else "safety_compliant=insufficient telemetry",
+        f"max_consec_work_min={max_consec} (cap {MAX_CONTINUOUS_WORK_MIN})"
+        if max_consec is not None
+        else "max_consec_work_min=insufficient telemetry",
+    ]
+    if max_speed_dry is not None:
+        safety_parts.append(f"max_speed_dry={max_speed_dry:.1f} km/h (cap {MAX_SPEED_DRY_KMH})")
+    if max_speed_rain is not None:
+        safety_parts.append(f"max_speed_rain={max_speed_rain:.1f} km/h (cap {MAX_SPEED_RAIN_KMH})")
+    safety_status = "; ".join(safety_parts)
+
+    lead_cause = obstacle_impacts[0] if obstacle_impacts else f"Nominal operations in regime {regime}"
+    root_summary = (
+        f"[Advisory Offline Analysis @ {clock}, sim_time_min={sim_min}] "
+        f"Primary driver for '{question.strip()}': {lead_cause}. "
+        f"PULSE SLA={sla_text}, avg_delivery={deliv_text}, backlog={int(pulse_backlog) if pulse_backlog is not None else 'insufficient telemetry'}."
+    )
+    conf_note = (
+        f"Grounded strictly in read-only snapshot at sim_time_min={sim_min} ({clock}). "
+        + (
+            f"Gemini fallback triggered ({fallback_reason})."
+            if fallback_reason
+            else "No Gemini API key configured; deterministic offline analyzer used."
+        )
+    )
+
+    return CopilotInsight(
+        root_cause_summary=root_summary,
+        regime_analysis=regime_analysis,
+        active_obstacle_impacts=obstacle_impacts,
+        pulse_mitigations_active=mitigations,
+        recommended_operator_actions=recommendations,
+        cited_metrics=cited_metrics,
+        safety_status=safety_status,
+        confidence_note=conf_note,
+    )
+
+
+@router.post("/query", response_model=CopilotQueryResponse)
+async def query_ops_copilot(
+    req: CopilotQueryRequest,
+    manager: GatewaySessionManager = Depends(get_session_manager),
+    genai_client: Optional[Any] = Depends(get_genai_client),
+) -> CopilotQueryResponse:
+    """Run an async, strictly read-only root-cause query against live telemetry.
+
+    Uses ``google.genai.Client.aio.models.generate_content`` with
+    ``GEMINI_OPS_SYSTEM_INSTRUCTION`` and ``CopilotInsight`` when a Gemini API key
+    or injected client is present, and falls back deterministically offline otherwise.
+    """
+    context_bundle = await run_gateway_call(
+        manager.build_copilot_context(
+            session_id=req.session_id,
+            include_baseline_comparison=req.include_baseline_comparison,
+        )
+    )
+    resolved_session_id = str(context_bundle.get("session_id") or req.session_id or "default")
+
+    fallback_reason: Optional[str] = None
+    if genai_client is not None:
+        gemini_cfg = build_gemini_config(settings.COPILOT_LLM_MODEL)
+        generate_config = build_genai_generate_config()
+        user_prompt = build_copilot_user_prompt(req.question, context_bundle)
+        try:
+            response = await genai_client.aio.models.generate_content(
+                model=gemini_cfg["model"],
+                contents=user_prompt,
+                config=generate_config,
+            )
+            insight = _extract_insight_from_response(response)
+            return _insight_to_response(
+                session_id=resolved_session_id,
+                question=req.question,
+                mode="gemini",
+                model=gemini_cfg["model"],
+                insight=insight,
+                context_bundle=context_bundle,
+            )
+        except Exception as exc:
+            logger.warning("Gemini Copilot invocation failed; falling back offline: %s", exc)
+            fallback_reason = str(exc)
+
+    offline_insight = analyze_offline_telemetry(
+        req.question,
+        context_bundle,
+        fallback_reason=fallback_reason,
+    )
+    return _insight_to_response(
+        session_id=resolved_session_id,
+        question=req.question,
+        mode="offline_fallback",
+        model="deterministic-offline-analyzer",
+        insight=offline_insight,
+        context_bundle=context_bundle,
+    )

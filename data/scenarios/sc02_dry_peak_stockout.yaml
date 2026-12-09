@@ -1,0 +1,153 @@
+# PULSE Scenario SC-02: High-Demand Dry Peak + DS-1 Stock-Out
+# Parity with codered_context.md Section 4.3, codered_context_part2.md Sections 8-9,
+# and src/sim/scenarios.ts (SC-02).
+
+scenario_id: SC-02
+name: "High-Demand Dry Peak + DS-1 Stock-Out"
+short_label: "SC-02 Dry Peak + Stock-Out"
+description: >-
+  High-volume dry Bengaluru weekday with intense evening peak and 60-minute
+  DS-1 Koramangala stock-out to isolate picking, batching, and stock-out
+  recovery gains.
+seed: 2027
+duration_min: 960
+start_hour: 7
+tick_sec: 15
+road_detour_factor: 1.32
+demand_scale: 1.02
+
+geo_anchor:
+  center_lat: 12.9279
+  center_lon: 77.6271
+  km_per_deg_lat: 111.32
+  km_per_deg_lon: 108.49830157  # 111.32 * cos(radians(12.9279))
+  x_axis: east_km
+  z_axis: south_km
+
+stores:
+  - id: 0
+    code: "DS-1"
+    name: "Koramangala 4th Block"
+    zone: "Koramangala"
+    x_km: -0.65
+    z_km: -0.35
+    lat: 12.9310441
+    lon: 77.6211091
+    pickers: 7
+    pickers_normal: 7
+    pickers_peak: 11
+    demand_weight: 0.28
+    gated_society_share: 0.42
+  - id: 1
+    code: "DS-2"
+    name: "HSR Layout Sector 2"
+    zone: "HSR Layout"
+    x_km: 0.75
+    z_km: 0.95
+    lat: 12.9193660
+    lon: 77.6340126
+    pickers: 6
+    pickers_normal: 6
+    pickers_peak: 10
+    demand_weight: 0.22
+    gated_society_share: 0.55
+  - id: 2
+    code: "DS-3"
+    name: "Indiranagar 100ft Rd"
+    zone: "Indiranagar"
+    x_km: 0.85
+    z_km: -1.65
+    lat: 12.9427221
+    lon: 77.6349342
+    pickers: 6
+    pickers_normal: 6
+    pickers_peak: 9
+    demand_weight: 0.18
+    gated_society_share: 0.35
+  - id: 3
+    code: "DS-4"
+    name: "BTM Layout 2nd Stage"
+    zone: "BTM Layout"
+    x_km: -1.65
+    z_km: 1.15
+    lat: 12.9175694
+    lon: 77.6118924
+    pickers: 5
+    pickers_normal: 5
+    pickers_peak: 8
+    demand_weight: 0.16
+    gated_society_share: 0.38
+  - id: 4
+    code: "DS-5"
+    name: "Bellandur Sarjapur Rd"
+    zone: "Bellandur"
+    x_km: 2.05
+    z_km: 0.35
+    lat: 12.9247559
+    lon: 77.6459943
+    pickers: 6
+    pickers_normal: 6
+    pickers_peak: 9
+    demand_weight: 0.16
+    gated_society_share: 0.72
+
+fleet_shifts:
+  - { shift_id: 1, count: 38, start_min: 0, end_min: 480 }
+  - { shift_id: 2, count: 22, start_min: 60, end_min: 540 }
+  - { shift_id: 3, count: 38, start_min: 420, end_min: 900 }
+  - { shift_id: 4, count: 40, start_min: 540, end_min: 960 }
+
+safety_guardrails:
+  max_speed_dry_kmh: 28.0
+  max_speed_rain_kmh: 18.0
+  max_continuous_work_min: 120.0
+  mandatory_break_trigger_min: 90.0
+  trip_safety_lookahead_cap_min: 118.0
+  mandatory_break_min: 15.0
+  max_batch_dry: 3
+  max_batch_rain: 2
+
+stochastic_fluctuations:
+  enabled: true
+  rng_streams:
+    traffic_seed_offset: 101
+    demand_seed_offset: 202
+    ops_seed_offset: 303
+    obstacles_seed_offset: 404
+  hawkes_demand:
+    alpha: 0.08
+    beta: 0.22
+    max_excitement: 1.8
+  ornstein_uhlenbeck_traffic:
+    theta: 0.18
+    sigma: 0.06
+    clip_min: 0.45
+    clip_max: 1.15
+    step_min: 1.0
+  inventory:
+    sku_count: 1500
+    restock_jitter_min: 20.0
+  ops_micro_jitter:
+    rider_login_jitter_min: 8.0
+    picker_handover_dip_pct: 15.0
+    picker_handover_dip_min: 10.0
+
+disruptions:
+  - type: store_sku_stockout
+    store_id: 0
+    start_min: 705
+    end_min: 765
+    affected_order_share: 0.32
+
+obstacles:
+  - obstacle_id: "sc02-ds1-stockout"
+    obstacle_type: SKU_STOCKOUT
+    start_min: 705
+    end_min: 765
+    active: true
+    params:
+      store_ids: [0]
+      scope: "top_a_skus"
+      depletion_pct: 32.0
+      affected_order_share: 0.32
+      restock_min: 60.0

@@ -1,0 +1,47 @@
+{
+  "feature_names": [
+    "road_dist_km",
+    "transit_speed_kmh",
+    "item_count",
+    "basket_weight_kg",
+    "is_gated_society",
+    "active_pickers",
+    "pick_backlog",
+    "packed_wait_count",
+    "near_riders",
+    "picker_utilization",
+    "is_raining",
+    "fleet_drop_active",
+    "h3_speed_mult",
+    "gridlock_extra_min",
+    "analytical_base_min",
+    "hour_of_day"
+  ],
+  "onnx_input_name": "float_input",
+  "onnx_output_name": "variable",
+  "confidence_level": 0.8,
+  "alpha": 0.2,
+  "global_halfwidth_min": 0.9052,
+  "regime_halfwidths_min": {
+    "NORMAL": 0.6114,
+    "PEAK_SURGE": 0.9452,
+    "RAIN_SURGE": 1.0219,
+    "RAIN_AND_STOCKOUT": 1.2944,
+    "CRISIS_OVERLOAD": 1.4462
+  },
+  "validation_mae_min": 0.5854,
+  "analytical_baseline_mae_min": 2.0349,
+  "empirical_coverage_80": 0.7982,
+  "global_empirical_coverage_80": 0.7941,
+  "onnx_sha256": "61c1613a129e3562947a270e09a8d5fe6be647726384e0899db4c19fd5f44404",
+  "dataset_rows": 13600,
+  "seeds": [
+    2026,
+    2027,
+    2028,
+    2029
+  ],
+  "onnx_parity_max_diff": 5.72e-06,
+  "single_row_p99_ms": 0.028,
+  "single_row_mean_ms": 0.0186
+}
