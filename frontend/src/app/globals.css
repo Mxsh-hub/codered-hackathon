@@ -1,0 +1,129 @@
+@import "tailwindcss";
+
+:root {
+  /* Architectural Telemetry dark charcoal & obsidian surfaces */
+  --void: #080b0f;
+  --graphite: #0d1117;
+  --panel-dark: #121821;
+  --track-dark: #19222d;
+  --rule-dark: #232f3d;
+  --soft-dark: #8c9ba8;
+  --muted-dark: #5d6c7a;
+
+  /* Preserved daylight tokens for /ops until Stage 3 migration */
+  --paper: #eaeeec;
+  --surface: #edf1f5;
+  --sunken: #dde3e1;
+  --ink: #12202b;
+  --soft: #51636f;
+  --rule: #c6d0d1;
+
+  /* Restrained semantic data & status tokens */
+  --pulse: #d99b26;
+  --pulse-deep: #b57d14;
+  --pulse-wash: rgba(217, 155, 38, 0.14);
+  --amber-text: #ebb64e;
+
+  --base: #68859a;
+  --base-wash: rgba(104, 133, 154, 0.14);
+
+  --rain: #458996;
+  --rain-wash: rgba(69, 137, 150, 0.15);
+
+  --alarm: #c94a38;
+  --alarm-wash: rgba(201, 74, 56, 0.14);
+  --alarm-text: #e68576;
+
+  --ok: #3a9470;
+  --ok-wash: rgba(58, 148, 112, 0.14);
+  --ok-text: #74c6a3;
+
+  --radius-panel: 4px;
+}
+
+@theme inline {
+  --color-void: var(--void);
+  --color-graphite: var(--graphite);
+  --color-panel-dark: var(--panel-dark);
+  --color-track-dark: var(--track-dark);
+  --color-rule-dark: var(--rule-dark);
+  --color-soft-dark: var(--soft-dark);
+  --color-muted-dark: var(--muted-dark);
+
+  --color-paper: var(--paper);
+  --color-surface: var(--surface);
+  --color-sunken: var(--sunken);
+  --color-ink: var(--ink);
+  --color-soft: var(--soft);
+  --color-rule: var(--rule);
+
+  --color-pulse: var(--pulse);
+  --color-pulse-deep: var(--pulse-deep);
+  --color-pulse-wash: var(--pulse-wash);
+  --color-amber-text: var(--amber-text);
+
+  --color-base: var(--base);
+  --color-base-wash: var(--base-wash);
+
+  --color-rain: var(--rain);
+  --color-rain-wash: var(--rain-wash);
+
+  --color-alarm: var(--alarm);
+  --color-alarm-wash: var(--alarm-wash);
+  --color-alarm-text: var(--alarm-text);
+
+  --color-ok: var(--ok);
+  --color-ok-wash: var(--ok-wash);
+  --color-ok-text: var(--ok-text);
+
+  --font-display: var(--font-display), system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-body: var(--font-body), system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  --radius-panel: var(--radius-panel);
+}
+
+body {
+  background: var(--graphite);
+  color: var(--surface);
+  font-family: var(--font-body), system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--font-display), system-ui, -apple-system, "Segoe UI", sans-serif;
+  letter-spacing: -0.015em;
+}
+
+.telemetry-backdrop {
+  background-color: var(--graphite);
+  background-image:
+    radial-gradient(
+      900px 420px at 78% 12%,
+      rgba(217, 155, 38, 0.045),
+      transparent 70%
+    ),
+    radial-gradient(
+      760px 360px at 18% 24%,
+      rgba(69, 137, 150, 0.045),
+      transparent 72%
+    ),
+    linear-gradient(to right, rgba(35, 47, 61, 0.22) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(35, 47, 61, 0.22) 1px, transparent 1px);
+  background-size:
+    auto,
+    auto,
+    56px 56px,
+    56px 56px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
