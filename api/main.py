@@ -14,6 +14,7 @@ from api.routes import (
     chaos_router,
     checkout_router,
     copilot_router,
+    db_router,
     live_router,
     ops_router,
 )
@@ -76,6 +77,7 @@ def create_app(
     api.include_router(live_router)
     api.include_router(benchmarks_router)
     api.include_router(copilot_router)
+    api.include_router(db_router)
 
     @api.get("/health")
     async def health() -> Dict[str, Any]:

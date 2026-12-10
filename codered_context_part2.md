@@ -161,6 +161,21 @@ CREATE TABLE rider_incidents (
 - `POST /api/v1/live/riders/{rider_id}/telemetry` — Real rider GPS/status ingestion endpoint (used in `LIVE` / `HYBRID` mode).
 - `POST /api/v1/live/stores/{store_id}/inventory` — Real WMS SKU stock delta webhook (used in `LIVE` / `HYBRID` mode).
 
+### 10.2b Database & Telemetry Persistence API Endpoints (`/api/v1/db/*`)
+Aligned 1-to-1 with the PostgreSQL/TimescaleDB/PostGIS tables in Section 4.1 & Section 10.1 (`dark_stores`, `skus`, `sku_substitutes`, `simulation_runs`, `orders`, `tick_telemetry`, `rider_telemetry`, `active_obstacles`, `rider_incidents`), backed by live session state, Parquet/SHA-256 artifacts, Redis/InMemory hot state, and optional `DATABASE_URL` readiness probing:
+- `GET /api/v1/db/health` — Check PostgreSQL (`DATABASE_URL`), `StateStore` (`RedisStateStore` / `InMemoryStateStore`), `EventBus`, and Parquet artifact directory readiness.
+- `GET /api/v1/db/dark-stores` — Return canonical `dark_stores` master records (WGS84 `lat`/`lon`, local `(x_km, z_km)`, `h3_cell`, picker capacities, demand weights, gated-society share).
+- `GET /api/v1/db/skus` — Paginated/filtered query over the 1,500-SKU `skus` catalog (`abc_class`, `category`, `bulky_only`, `search`, `limit`, `offset`).
+- `GET /api/v1/db/skus/{sku_id}/substitutes` — Return precomputed `O(1)` `sku_substitutes` graph edges and similarity scores for `sku_id`.
+- `GET /api/v1/db/runs` — List `simulation_runs` metadata across active sessions and persisted Parquet `manifest.json` runs.
+- `GET /api/v1/db/runs/{run_id}` — Fetch a single `simulation_runs` record (`config_sha256`, `summary_kpis`, `safety_passed`, `manifest_path`).
+- `GET /api/v1/db/runs/{run_id}/orders` — Query `orders` records for a run (filterable by `status`, `assigned_store`, `substituted`, `limit`, `offset`).
+- `GET /api/v1/db/runs/{run_id}/telemetry/ticks` — Query `tick_telemetry` hypertable-shaped records (`sim_min`, `regime`, `active_orders`, `backlog_count`, `solver_ms`, `rolling_sla_pct`, `rolling_eta_mae`).
+- `GET /api/v1/db/runs/{run_id}/telemetry/riders` — Query `rider_telemetry` hypertable-shaped records (`rider_id`, `status`, `speed_kmh`, `consec_work_min`, `on_break`, `lat`, `lon`).
+- `GET /api/v1/db/runs/{run_id}/obstacles` — Query `active_obstacles` records for `run_id`/`session_id` (supports `active_only`).
+- `GET /api/v1/db/runs/{run_id}/incidents` — Query `rider_incidents` & recovery action records (`RESCUE_RIDER_DISPATCHED`, `EXPRESS_REPICK`, `REQUEUED`).
+- `POST /api/v1/db/runs/{run_id}/persist` — Flush and persist run telemetry (`orders.parquet`, `rider_safety_ticks.parquet`, `solver_latency.parquet`, `ticks.parquet`, SHA-256 `manifest.json`) to `PARQUET_OUTPUT_DIR`.
+
 **Live Obstacle Injection Payload (`POST /api/v1/chaos/{session_id}/obstacles`):**
 ```json
 {

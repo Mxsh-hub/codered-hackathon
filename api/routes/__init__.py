@@ -55,6 +55,7 @@ from api.routes.benchmarks import router as benchmarks_router
 from api.routes.chaos import router as chaos_router
 from api.routes.checkout import router as checkout_router
 from api.routes.copilot import router as copilot_router
+from api.routes.db import router as db_router
 from api.routes.live import router as live_router
 from api.routes.ops import router as ops_router
 
@@ -63,6 +64,7 @@ __all__ = [
     "chaos_router",
     "checkout_router",
     "copilot_router",
+    "db_router",
     "get_session_manager",
     "handle_gateway_exception",
     "live_router",
