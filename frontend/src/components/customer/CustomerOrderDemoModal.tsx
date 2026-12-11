@@ -291,7 +291,7 @@ export function CustomerOrderDemoModal({
       aria-modal="true"
       aria-labelledby="customer-demo-title"
     >
-      <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-[6px] border border-rule-dark bg-panel-dark">
+      <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-[14px] border border-rule-dark bg-panel-dark shadow-[0_12px_32px_rgba(25,44,38,0.18)]">
         {/* Top bar */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-rule-dark px-5 py-3.5">
           <div>
@@ -727,7 +727,7 @@ export function CustomerOrderDemoModal({
                           width="320"
                           height="170"
                           rx="6"
-                          fill="#DCE4E1"
+                          fill="#DCE3DF"
                         />
                         {[40, 85, 130].map((y) => (
                           <line
@@ -736,7 +736,7 @@ export function CustomerOrderDemoModal({
                             y1={y}
                             x2="308"
                             y2={y}
-                            stroke="#B9C7C6"
+                            stroke="#BECBC3"
                             strokeWidth="1"
                           />
                         ))}
@@ -747,7 +747,7 @@ export function CustomerOrderDemoModal({
                             y1="12"
                             x2={x}
                             y2="158"
-                            stroke="#B9C7C6"
+                            stroke="#BECBC3"
                             strokeWidth="1"
                           />
                         ))}

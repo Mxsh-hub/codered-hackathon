@@ -68,6 +68,9 @@ export function OpsHeader({ onOpenMobileMenu }: OpsHeaderProps) {
     [activeSection],
   );
 
+  const headingText =
+    activeSection === "overview" ? "Operations overview" : currentNav.label;
+
   const groupedResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return null;
@@ -121,14 +124,14 @@ export function OpsHeader({ onOpenMobileMenu }: OpsHeaderProps) {
   }, [searchQuery, snapshot]);
 
   return (
-    <header className="sticky top-0 z-30 border-b border-rule-dark bg-graphite/95 backdrop-blur-md">
-      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-7">
-        {/* Left: mobile menu + page heading + clock */}
+    <header className="sticky top-0 z-30 border-b border-rule-dark/80 bg-graphite/95 backdrop-blur-md">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6 lg:px-7">
+        {/* Left: mobile menu + Operations overview heading + South-East Bengaluru subtitle */}
         <div className="flex min-w-0 items-center gap-3">
           <button
             type="button"
             onClick={onOpenMobileMenu}
-            className="flex h-8 w-8 items-center justify-center rounded-[6px] border border-rule-dark bg-panel-dark text-surface hover:border-surface lg:hidden"
+            className="flex h-9 w-9 items-center justify-center rounded-[10px] border border-rule-dark bg-panel-dark text-surface hover:border-surface lg:hidden"
             aria-label="Open navigation menu"
           >
             <Menu className="h-4 w-4" />
@@ -136,24 +139,27 @@ export function OpsHeader({ onOpenMobileMenu }: OpsHeaderProps) {
 
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="truncate font-display text-[20px] font-semibold leading-tight text-surface">
-                {currentNav.label}
+              <h1 className="truncate font-display text-[22px] font-semibold leading-tight text-surface">
+                {headingText}
               </h1>
 
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-rain-wash px-2.5 py-0.5 text-[12px] font-medium text-teal-text">
-                <span className="h-2 w-2 rounded-full bg-teal-text" />
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-mint px-2.5 py-0.5 text-[12px] font-medium text-surface">
+                <span className="h-2 w-2 rounded-full bg-rain" />
                 Simulated twin · {snapshot.clock}
               </span>
             </div>
-            <p className="hidden truncate text-[13px] text-soft-dark sm:block">
-              {currentNav.description}
+            <p className="mt-0.5 truncate text-[13px] text-soft-dark">
+              South-East Bengaluru
+              {selectedLocality !== "All locations"
+                ? ` · ${selectedLocality}`
+                : " · 5 dark store zones"}
             </p>
           </div>
         </div>
 
-        {/* Right: Locality filter, Global Search, Play/Pause, Alerts Bell, Shift Lead */}
+        {/* Right controls */}
         <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2 sm:flex-initial">
-          <div className="hidden h-8 items-center gap-1.5 rounded-[6px] border border-rule-dark bg-panel-dark px-2.5 md:flex">
+          <div className="hidden h-9 items-center gap-1.5 rounded-[10px] border border-rule-dark bg-panel-dark px-2.5 md:flex">
             <MapPin className="h-3.5 w-3.5 text-soft-dark" />
             <label htmlFor="header-locality-select" className="sr-only">
               Filter region
@@ -164,7 +170,7 @@ export function OpsHeader({ onOpenMobileMenu }: OpsHeaderProps) {
               onChange={(e) => setSelectedLocality(e.target.value)}
               className="bg-panel-dark text-[13px] font-medium text-surface focus:outline-none"
             >
-              <option value="All locations">SE Bengaluru (all 5 stores)</option>
+              <option value="All locations">All 5 stores</option>
               {LOCALITY_FILTERS.filter((l) => l !== "All locations").map(
                 (loc) => (
                   <option key={loc} value={loc}>
@@ -177,9 +183,9 @@ export function OpsHeader({ onOpenMobileMenu }: OpsHeaderProps) {
 
           <div
             ref={searchRef}
-            className="relative min-w-0 flex-1 sm:w-64 sm:flex-initial"
+            className="relative min-w-0 flex-1 sm:w-60 sm:flex-initial"
           >
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-soft-dark" />
+            <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-soft-dark" />
             <input
               type="search"
               value={searchQuery}
@@ -190,21 +196,21 @@ export function OpsHeader({ onOpenMobileMenu }: OpsHeaderProps) {
               }}
               placeholder="Search order, rider, store..."
               aria-label="Global entity search"
-              className="h-8 w-full rounded-[6px] border border-rule-dark bg-panel-dark pr-7 pl-8 text-[13px] text-surface placeholder:text-soft-dark focus:border-surface focus:outline-none"
+              className="h-9 w-full rounded-[10px] border border-rule-dark bg-panel-dark pr-7 pl-8 text-[13px] text-surface placeholder:text-soft-dark focus:border-surface focus:outline-none"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery("")}
                 aria-label="Clear global search"
-                className="absolute top-1/2 right-2 -translate-y-1/2 text-soft-dark hover:text-surface"
+                className="absolute top-1/2 right-2.5 -translate-y-1/2 text-soft-dark hover:text-surface"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
             )}
 
             {searchOpen && groupedResults && (
-              <div className="absolute right-0 left-0 z-50 mt-1.5 max-h-96 overflow-y-auto rounded-[6px] border border-rule-dark bg-panel-dark p-2 sm:left-auto sm:w-96">
+              <div className="absolute right-0 left-0 z-50 mt-1.5 max-h-96 overflow-y-auto rounded-[12px] border border-rule-dark bg-panel-dark p-2 shadow-[0_6px_18px_rgba(25,44,38,0.08)] sm:left-auto sm:w-96">
                 {groupedResults.total === 0 ? (
                   <p className="px-2 py-4 text-center text-[13px] text-soft-dark">
                     No matching orders, riders, dark stores, or localities.
@@ -219,7 +225,7 @@ export function OpsHeader({ onOpenMobileMenu }: OpsHeaderProps) {
                         {groupedResults.stores.map((st) => (
                           <div
                             key={st.id}
-                            className="flex items-center justify-between rounded-[6px] px-2 py-1.5 text-[13px] hover:bg-track-dark"
+                            className="flex items-center justify-between rounded-[8px] px-2 py-1.5 text-[13px] hover:bg-track-dark"
                           >
                             <button
                               type="button"
@@ -245,7 +251,7 @@ export function OpsHeader({ onOpenMobileMenu }: OpsHeaderProps) {
                                 viewEntityOnMap({ type: "store", id: st.id });
                                 setSearchOpen(false);
                               }}
-                              className="ml-2 shrink-0 rounded-[6px] border border-rule-dark px-2 py-0.5 text-[12px] text-teal-text hover:border-surface"
+                              className="ml-2 shrink-0 rounded-[8px] border border-rule-dark px-2 py-0.5 text-[12px] text-teal-text hover:border-surface"
                             >
                               Map
                             </button>
@@ -262,7 +268,7 @@ export function OpsHeader({ onOpenMobileMenu }: OpsHeaderProps) {
                         {groupedResults.orders.map((ord) => (
                           <div
                             key={ord.id}
-                            className="flex items-center justify-between rounded-[6px] px-2 py-1.5 text-[13px] hover:bg-track-dark"
+                            className="flex items-center justify-between rounded-[8px] px-2 py-1.5 text-[13px] hover:bg-track-dark"
                           >
                             <button
                               type="button"
@@ -290,7 +296,7 @@ export function OpsHeader({ onOpenMobileMenu }: OpsHeaderProps) {
                                 viewEntityOnMap({ type: "order", id: ord.id });
                                 setSearchOpen(false);
                               }}
-                              className="ml-2 shrink-0 rounded-[6px] border border-rule-dark px-2 py-0.5 text-[12px] text-teal-text hover:border-surface"
+                              className="ml-2 shrink-0 rounded-[8px] border border-rule-dark px-2 py-0.5 text-[12px] text-teal-text hover:border-surface"
                             >
                               Map
                             </button>
@@ -307,7 +313,7 @@ export function OpsHeader({ onOpenMobileMenu }: OpsHeaderProps) {
                         {groupedResults.riders.map((r) => (
                           <div
                             key={r.id}
-                            className="flex items-center justify-between rounded-[6px] px-2 py-1.5 text-[13px] hover:bg-track-dark"
+                            className="flex items-center justify-between rounded-[8px] px-2 py-1.5 text-[13px] hover:bg-track-dark"
                           >
                             <button
                               type="button"
@@ -335,7 +341,7 @@ export function OpsHeader({ onOpenMobileMenu }: OpsHeaderProps) {
                                 viewEntityOnMap({ type: "rider", id: r.id });
                                 setSearchOpen(false);
                               }}
-                              className="ml-2 shrink-0 rounded-[6px] border border-rule-dark px-2 py-0.5 text-[12px] text-teal-text hover:border-surface"
+                              className="ml-2 shrink-0 rounded-[8px] border border-rule-dark px-2 py-0.5 text-[12px] text-teal-text hover:border-surface"
                             >
                               Map
                             </button>
@@ -359,7 +365,7 @@ export function OpsHeader({ onOpenMobileMenu }: OpsHeaderProps) {
                               setActiveSection("live-operations");
                               setSearchOpen(false);
                             }}
-                            className="flex w-full items-center justify-between rounded-[6px] px-2 py-1.5 text-left text-[13px] hover:bg-track-dark"
+                            className="flex w-full items-center justify-between rounded-[8px] px-2 py-1.5 text-left text-[13px] hover:bg-track-dark"
                           >
                             <span className="font-medium text-surface">
                               {loc}
@@ -388,10 +394,10 @@ export function OpsHeader({ onOpenMobileMenu }: OpsHeaderProps) {
             aria-label={
               isLiveTicking ? "Pause simulated clock" : "Resume simulated clock"
             }
-            className="hidden h-8 items-center gap-1.5 rounded-[6px] border border-rule-dark bg-panel-dark px-3 text-[13px] font-medium text-surface transition-colors hover:bg-track-dark sm:inline-flex"
+            className="hidden h-9 items-center gap-1.5 rounded-[10px] border border-rule-dark bg-panel-dark px-3 text-[13px] font-medium text-surface transition-colors hover:bg-track-dark sm:inline-flex"
           >
             {isLiveTicking ? (
-              <Pause className="h-3.5 w-3.5 text-pulse" />
+              <Pause className="h-3.5 w-3.5 text-rain" />
             ) : (
               <Play className="h-3.5 w-3.5 text-ok-text" />
             )}
@@ -403,13 +409,13 @@ export function OpsHeader({ onOpenMobileMenu }: OpsHeaderProps) {
           <button
             type="button"
             onClick={() => setActiveSection("alerts")}
-            className="relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] border border-rule-dark bg-panel-dark text-surface transition-colors hover:bg-track-dark"
+            className="relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-rule-dark bg-panel-dark text-surface transition-colors hover:bg-track-dark"
             aria-label={`${activeIncidentCount} active incidents`}
             title="Open alerts & recovery"
           >
             <Bell className="h-4 w-4" />
             {activeIncidentCount > 0 && (
-              <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-alarm px-1 text-[10px] font-semibold tabular-nums text-[#F7F9F8]">
+              <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-alarm px-1 text-[10px] font-semibold tabular-nums text-[#F4F5F0]">
                 {activeIncidentCount}
               </span>
             )}
@@ -420,9 +426,9 @@ export function OpsHeader({ onOpenMobileMenu }: OpsHeaderProps) {
               type="button"
               onClick={() => setProfileOpen((p) => !p)}
               aria-expanded={profileOpen}
-              className="flex h-8 items-center gap-2 rounded-[6px] border border-rule-dark bg-panel-dark pr-2.5 pl-1.5 text-left transition-colors hover:bg-track-dark"
+              className="flex h-9 items-center gap-2 rounded-[10px] border border-rule-dark bg-panel-dark pr-2.5 pl-1.5 text-left transition-colors hover:bg-track-dark"
             >
-              <span className="flex h-5 w-5 items-center justify-center rounded-[4px] bg-pulse-wash text-[11px] font-semibold text-amber-text">
+              <span className="flex h-6 w-6 items-center justify-center rounded-[7px] bg-forest text-[11px] font-semibold text-sidebar-ink">
                 SL
               </span>
               <span className="hidden text-[13px] font-medium text-surface md:inline">
@@ -437,11 +443,11 @@ export function OpsHeader({ onOpenMobileMenu }: OpsHeaderProps) {
             </button>
 
             {profileOpen && (
-              <div className="absolute right-0 z-50 mt-1.5 w-72 rounded-[6px] border border-rule-dark bg-panel-dark p-4">
+              <div className="absolute right-0 z-50 mt-1.5 w-72 rounded-[12px] border border-rule-dark bg-panel-dark p-4 shadow-[0_6px_18px_rgba(25,44,38,0.08)]">
                 <div className="flex items-start justify-between border-b border-rule-dark pb-3">
                   <div>
                     <div className="flex items-center gap-1.5">
-                      <UserCheck className="h-3.5 w-3.5 text-pulse" />
+                      <UserCheck className="h-3.5 w-3.5 text-rain" />
                       <p className="font-display text-[14px] font-semibold text-surface">
                         Control desk 01 · Shift lead
                       </p>
@@ -450,7 +456,7 @@ export function OpsHeader({ onOpenMobileMenu }: OpsHeaderProps) {
                       Demo operator profile (no login needed)
                     </p>
                   </div>
-                  <span className="rounded-full bg-base-wash px-2 py-0.5 text-[11px] font-medium text-soft-dark">
+                  <span className="rounded-full bg-mint px-2 py-0.5 text-[11px] font-medium text-surface">
                     Demo
                   </span>
                 </div>
@@ -490,7 +496,7 @@ export function OpsHeader({ onOpenMobileMenu }: OpsHeaderProps) {
                       setActiveSection("settings");
                       setProfileOpen(false);
                     }}
-                    className="flex h-8 w-full items-center justify-center gap-1.5 rounded-[6px] border border-rule-dark bg-track-dark text-[13px] font-medium text-surface transition-colors hover:border-surface"
+                    className="flex h-8 w-full items-center justify-center gap-1.5 rounded-[8px] border border-rule-dark bg-track-dark text-[13px] font-medium text-surface transition-colors hover:border-surface"
                   >
                     <Settings className="h-3.5 w-3.5 text-soft-dark" />
                     Workspace settings

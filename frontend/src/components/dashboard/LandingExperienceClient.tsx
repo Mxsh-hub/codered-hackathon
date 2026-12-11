@@ -122,7 +122,7 @@ export function LandingExperienceClient() {
           className="grid grid-cols-1 items-center gap-8 lg:grid-cols-12 lg:gap-10"
         >
           <div className="space-y-5 lg:col-span-5">
-            <p className="inline-flex items-center gap-2 rounded-full border border-rule-dark bg-panel-dark px-3 py-1 text-[12px] font-medium text-soft-dark">
+            <p className="inline-flex items-center gap-2 rounded-full border border-rule-dark bg-mint px-3 py-1 text-[12px] font-medium text-surface">
               <span className="h-2 w-2 rounded-full bg-pulse" />
               South-East Bengaluru · Operations platform
             </p>
@@ -144,15 +144,15 @@ export function LandingExperienceClient() {
             <div className="flex flex-wrap items-center gap-3 pt-1">
               <Link
                 href="/ops"
-                className="inline-flex h-10 items-center justify-center gap-2 rounded-[6px] bg-pulse px-4 text-[14px] font-medium text-ink transition-colors hover:bg-pulse-deep hover:text-[#F7F9F8]"
+                className="inline-flex h-11 items-center justify-center gap-2 rounded-[10px] bg-pulse px-5 text-[14px] font-semibold text-ink transition-colors hover:bg-pulse-deep hover:text-[#F4F5F0]"
               >
-                <span>Enter Operations Control Tower</span>
+                <span>Enter operations control tower</span>
                 <span aria-hidden="true">→</span>
               </Link>
 
               <Link
                 href="/ops?tab=simulation-lab"
-                className="inline-flex h-10 items-center justify-center rounded-[6px] border border-rule-dark bg-panel-dark px-4 text-[14px] font-medium text-surface transition-colors hover:bg-track-dark"
+                className="inline-flex h-11 items-center justify-center rounded-[10px] border border-rule-dark bg-panel-dark px-4 text-[14px] font-medium text-surface transition-colors hover:bg-mint/60"
               >
                 Explore simulation lab
               </Link>
@@ -160,16 +160,16 @@ export function LandingExperienceClient() {
           </div>
 
           <div className="lg:col-span-7">
-            <div className="overflow-hidden rounded-[6px] border border-rule-dark bg-panel-dark">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rule-dark px-4 py-2.5 text-[13px]">
+            <div className="overflow-hidden rounded-[14px] border border-rule-dark bg-panel-dark p-3 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
+              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 px-1 text-[13px]">
                 <span className="font-display text-[15px] font-semibold text-surface">
                   Interactive 3D urban network preview
                 </span>
-                <span className="text-[13px] text-soft-dark">
-                  Simulated South-East Bengaluru · Drag to orbit
+                <span className="rounded-full bg-mint px-2.5 py-0.5 text-[12px] font-medium text-surface">
+                  Simulated · drag to orbit
                 </span>
               </div>
-              <div className="h-[340px] w-full sm:h-[400px]">
+              <div className="h-[340px] w-full overflow-hidden rounded-[10px] border border-rule-dark sm:h-[400px]">
                 <BengaluruCity3D
                   snapshotRef={snapshotRef}
                   snapshot={snapshot}
@@ -230,10 +230,10 @@ export function LandingExperienceClient() {
         {/* Four Core Capabilities */}
         <LandingCapabilities />
 
-        {/* Product Preview Strip */}
+        {/* Muted Mint Product Preview Strip */}
         <section
           aria-label="Workspace overview"
-          className="rounded-[6px] border border-rule-dark bg-panel-dark p-4 sm:p-6"
+          className="rounded-[14px] border border-rule-dark bg-mint p-5 shadow-[0_1px_2px_rgba(25,44,38,0.04)] sm:p-6"
         >
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-center">
             <div className="space-y-1.5 lg:col-span-5">
@@ -241,7 +241,7 @@ export function LandingExperienceClient() {
                 Inside the platform
               </p>
               <h2 className="font-display text-[22px] font-semibold leading-[1.2] text-surface">
-                Operations Control Tower and Simulation Lab
+                Operations control tower and simulation lab
               </h2>
               <p className="text-[14px] leading-relaxed text-soft-dark">
                 Monitor live dark-store workloads, trace delivery routes in 3D
@@ -253,7 +253,7 @@ export function LandingExperienceClient() {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 lg:col-span-7">
               <Link
                 href="/ops"
-                className="rounded-[6px] border border-rule-dark bg-track-dark p-4 transition-colors hover:border-surface"
+                className="rounded-[12px] border border-rule-dark bg-panel-dark p-4 transition-colors hover:border-forest"
               >
                 <p className="font-display text-[15px] font-semibold text-surface">
                   3D city overview
@@ -266,7 +266,7 @@ export function LandingExperienceClient() {
 
               <Link
                 href="/ops?tab=dark-stores"
-                className="rounded-[6px] border border-rule-dark bg-track-dark p-4 transition-colors hover:border-surface"
+                className="rounded-[12px] border border-rule-dark bg-panel-dark p-4 transition-colors hover:border-forest"
               >
                 <p className="font-display text-[15px] font-semibold text-surface">
                   Store &amp; order views
@@ -279,7 +279,7 @@ export function LandingExperienceClient() {
 
               <Link
                 href="/ops?tab=simulation-lab"
-                className="rounded-[6px] border border-rule-dark bg-track-dark p-4 transition-colors hover:border-surface"
+                className="rounded-[12px] border border-rule-dark bg-panel-dark p-4 transition-colors hover:border-forest"
               >
                 <p className="font-display text-[15px] font-semibold text-surface">
                   Simulation lab
@@ -294,8 +294,8 @@ export function LandingExperienceClient() {
         </section>
       </main>
 
-      <footer className="border-t border-rule-dark bg-void">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-4 text-[13px] text-soft-dark sm:px-6 lg:px-8">
+      <footer className="border-t border-white/10 bg-forest text-sidebar-ink/80">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-4 text-[13px] sm:px-6 lg:px-8">
           <span>
             {APP_NAME} — {APP_FULL_NAME}
           </span>

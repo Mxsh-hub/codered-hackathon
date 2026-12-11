@@ -54,12 +54,12 @@ export function LandingCapabilities() {
         {CORE_CAPABILITIES.map(({ id, title, description, Icon }) => (
           <article
             key={id}
-            className="rounded-[6px] border border-rule-dark bg-panel-dark p-4"
+            className="rounded-[14px] border border-rule-dark bg-panel-dark p-5 shadow-[0_1px_2px_rgba(25,44,38,0.04)]"
           >
-            <div className="flex h-8 w-8 items-center justify-center rounded-[6px] border border-rule-dark bg-track-dark text-amber-text">
+            <div className="flex h-9 w-9 items-center justify-center rounded-[10px] bg-mint text-surface">
               <Icon className="h-4 w-4" aria-hidden="true" />
             </div>
-            <h3 className="mt-3.5 font-display text-[15px] font-semibold text-surface">
+            <h3 className="mt-4 font-display text-[15px] font-semibold text-surface">
               {title}
             </h3>
             <p className="mt-1.5 text-[14px] leading-relaxed text-soft-dark">

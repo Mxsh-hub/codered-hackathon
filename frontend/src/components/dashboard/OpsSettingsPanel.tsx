@@ -15,7 +15,7 @@ export function OpsSettingsPanel() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-4">
-      <div className="space-y-4 rounded-[6px] border border-rule-dark bg-panel-dark p-4">
+      <div className="space-y-4 rounded-[14px] border border-rule-dark bg-panel-dark p-5 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
         <div className="flex items-start justify-between gap-3 border-b border-rule-dark pb-4">
           <div className="flex items-start gap-2.5">
             <Settings className="mt-0.5 h-4 w-4 text-pulse" />
@@ -174,7 +174,7 @@ export function OpsSettingsPanel() {
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[6px] border border-rule-dark bg-panel-dark p-4 text-[13px]">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-rule-dark bg-mint p-4 text-[13px]">
         <div>
           <p className="font-medium text-surface">
             Reset local operational twin state

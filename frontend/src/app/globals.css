@@ -1,46 +1,54 @@
 @import "tailwindcss";
 
 :root {
-  /* Cool Architectural Sage Control Room — softened PULSE Style Guide palette */
-  --void: #d2dcda;
-  --graphite: #dfe6e3;
-  --panel-dark: #ecf0ee;
-  --track-dark: #d5dfdc;
-  --rule-dark: #b6c4c3;
-  --surface: #12202b;
-  --ink: #12202b;
-  --soft-dark: #475a66;
-  --muted-dark: #5f727d;
+  /* Mixed-Tone PULSE Palette — Deep Forest, Mineral Sage, Soft Ivory, Muted Mint & Marigold */
+  --forest: #202d29;
+  --sidebar-ink: #e8ece8;
+  --void: #d1dbd5;
+  --graphite: #dce3df;
+  --panel-dark: #f4f5f0;
+  --mint: #c9ddd2;
+  --track-dark: #eaede7;
+  --rule-dark: #becbc3;
 
-  /* Exact semantic hues from PULSE Style Guide */
-  --pulse: #e8a317;
-  --pulse-deep: #b87a00;
-  --pulse-wash: #fbefd0;
-  --amber-text: #8c5c00;
+  --surface: #192c26;
+  --ink: #192c26;
+  --soft-dark: #65756b;
+  --muted-dark: #74857b;
 
-  --base: #6b7f8c;
-  --base-wash: #d8e1e4;
+  /* Semantic accents */
+  --pulse: #e5ad48;
+  --pulse-deep: #cc9430;
+  --pulse-wash: #f7e8ca;
+  --amber-text: #8c5c08;
 
-  --rain: #2f7f86;
-  --rain-wash: #d2e8ea;
-  --teal-text: #1f646b;
+  --base: #65756b;
+  --base-wash: #e2e8e4;
 
-  --alarm: #d2452b;
-  --alarm-wash: #f7dbd5;
-  --alarm-text: #b2321b;
+  --rain: #477d85;
+  --rain-wash: #d5e5e6;
+  --teal-text: #2c5b62;
 
-  --ok: #2e7d5b;
-  --ok-wash: #d3ebe0;
-  --ok-text: #1f6346;
+  --ok: #718f70;
+  --ok-wash: #dde8dc;
+  --ok-text: #3a5939;
 
-  --radius-panel: 6px;
+  --alarm: #bf6852;
+  --alarm-wash: #f2ded9;
+  --alarm-text: #8c3d29;
+
+  --radius-panel: 14px;
+  --radius-control: 10px;
 }
 
 @theme inline {
+  --color-forest: var(--forest);
+  --color-sidebar-ink: var(--sidebar-ink);
   --color-void: var(--void);
   --color-deep: var(--void);
   --color-graphite: var(--graphite);
   --color-panel-dark: var(--panel-dark);
+  --color-mint: var(--mint);
   --color-track-dark: var(--track-dark);
   --color-rule-dark: var(--rule-dark);
   --color-surface: var(--surface);
@@ -72,6 +80,7 @@
   --font-body: var(--font-body), system-ui, -apple-system, "Segoe UI", sans-serif;
 
   --radius-panel: var(--radius-panel);
+  --radius-control: var(--radius-control);
 }
 
 html,
@@ -91,29 +100,28 @@ h2,
 h3,
 h4 {
   font-family: var(--font-display), system-ui, -apple-system, "Segoe UI", sans-serif;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.015em;
   text-wrap: balance;
 }
 
 :focus-visible {
-  outline: 2px solid var(--ink);
+  outline: 2px solid var(--forest);
   outline-offset: 2px;
 }
 
-/* Crisp custom scrollbars tuned to Cool Sage surfaces */
 ::-webkit-scrollbar {
   width: 7px;
   height: 7px;
 }
 ::-webkit-scrollbar-track {
-  background: var(--track-dark);
+  background: var(--graphite);
 }
 ::-webkit-scrollbar-thumb {
   background: var(--rule-dark);
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--base);
+  background: var(--soft-dark);
 }
 
 @media (prefers-reduced-motion: reduce) {

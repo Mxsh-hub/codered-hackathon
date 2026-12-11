@@ -149,7 +149,7 @@ export function OrdersModule() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="font-display text-[20px] font-semibold text-surface">
-            Fulfillment pipeline & order directory
+            Fulfillment pipeline &amp; order directory
           </h2>
           <p className="text-[13px] text-soft-dark">
             Live synchronization across picking queues, dispatch batching, and corridor exceptions.
@@ -159,7 +159,7 @@ export function OrdersModule() {
         <button
           type="button"
           onClick={() => setDemoModalOpen(true)}
-          className="inline-flex h-10 items-center gap-2 rounded-[6px] bg-pulse px-4 text-[14px] font-medium text-ink transition-colors hover:bg-pulse-deep hover:text-[#F7F9F8]"
+          className="inline-flex h-10 items-center gap-2 rounded-[10px] bg-pulse px-4 text-[14px] font-semibold text-ink transition-colors hover:bg-pulse-deep hover:text-[#F4F5F0]"
         >
           <ShoppingBag className="h-4 w-4" />
           {lastCustomerOrderId
@@ -168,77 +168,81 @@ export function OrdersModule() {
         </button>
       </div>
 
-      {/* 5-Stage Fulfillment Pipeline */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-        {[
-          {
-            label: "In queue",
-            value: pipelineCounts.queued,
-            tone: "text-surface",
-            filter: "PENDING" as OrderFilterMode,
-          },
-          {
-            label: "Picking",
-            value: pipelineCounts.picking,
-            tone: "text-surface",
-            filter: "PENDING" as OrderFilterMode,
-          },
-          {
-            label: "Ready for pickup",
-            value: pipelineCounts.ready,
-            tone: "text-teal-text",
-            filter: "ACTIVE" as OrderFilterMode,
-          },
-          {
-            label: "On the way",
-            value: pipelineCounts.outForDelivery,
-            tone: "text-amber-text",
-            filter: "ACTIVE" as OrderFilterMode,
-          },
-          {
-            label: "Delivered today",
-            value: pipelineCounts.delivered.toLocaleString("en-IN"),
-            tone: "text-ok-text",
-            filter: "DELIVERED" as OrderFilterMode,
-          },
-          {
-            label: "Delayed / at risk",
-            value: pipelineCounts.delayed,
-            tone:
-              pipelineCounts.delayed > 0 ? "text-alarm-text" : "text-ok-text",
-            filter: "DELAYED" as OrderFilterMode,
-          },
-        ].map((stage) => (
-          <button
-            key={stage.label}
-            type="button"
-            onClick={() => setFilterMode(stage.filter)}
-            className="rounded-[6px] border border-rule-dark bg-panel-dark p-4 text-left transition-colors hover:border-surface"
-          >
-            <p className="text-[13px] text-soft-dark">{stage.label}</p>
-            <p
-              className={cn(
-                "mt-1 font-display text-[26px] font-semibold leading-none tabular-nums",
-                stage.tone,
-              )}
+      {/* Muted Mint Unified Pipeline Summary */}
+      <div className="rounded-[14px] border border-rule-dark bg-mint p-4 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          {[
+            {
+              label: "In queue",
+              value: pipelineCounts.queued,
+              tone: "text-surface",
+              filter: "PENDING" as OrderFilterMode,
+            },
+            {
+              label: "Picking",
+              value: pipelineCounts.picking,
+              tone: "text-surface",
+              filter: "PENDING" as OrderFilterMode,
+            },
+            {
+              label: "Ready for pickup",
+              value: pipelineCounts.ready,
+              tone: "text-teal-text",
+              filter: "ACTIVE" as OrderFilterMode,
+            },
+            {
+              label: "On the way",
+              value: pipelineCounts.outForDelivery,
+              tone: "text-amber-text",
+              filter: "ACTIVE" as OrderFilterMode,
+            },
+            {
+              label: "Delivered today",
+              value: pipelineCounts.delivered.toLocaleString("en-IN"),
+              tone: "text-ok-text",
+              filter: "DELIVERED" as OrderFilterMode,
+            },
+            {
+              label: "Delayed / at risk",
+              value: pipelineCounts.delayed,
+              tone:
+                pipelineCounts.delayed > 0
+                  ? "text-alarm-text"
+                  : "text-ok-text",
+              filter: "DELAYED" as OrderFilterMode,
+            },
+          ].map((stage) => (
+            <button
+              key={stage.label}
+              type="button"
+              onClick={() => setFilterMode(stage.filter)}
+              className="rounded-[10px] border border-rule-dark/80 bg-panel-dark/85 p-3.5 text-left transition-colors hover:bg-panel-dark"
             >
-              {stage.value}
-            </p>
-          </button>
-        ))}
+              <p className="text-[12px] text-soft-dark">{stage.label}</p>
+              <p
+                className={cn(
+                  "mt-1 font-display text-[24px] font-semibold leading-none tabular-nums",
+                  stage.tone,
+                )}
+              >
+                {stage.value}
+              </p>
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Filter & Search Toolbar */}
-      <div className="flex flex-wrap items-center gap-2.5 rounded-[6px] border border-rule-dark bg-panel-dark p-3">
+      <div className="flex flex-wrap items-center gap-2.5 rounded-[14px] border border-rule-dark bg-panel-dark p-3.5 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
         <div className="relative min-w-[200px] flex-1">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-soft-dark" />
+          <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-soft-dark" />
           <input
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Filter by order ID, locality, store..."
             aria-label="Filter orders table"
-            className="h-8 w-full rounded-[6px] border border-rule-dark bg-track-dark pr-3 pl-8 text-[13px] text-surface placeholder:text-soft-dark focus:border-surface focus:outline-none"
+            className="h-9 w-full rounded-[9px] border border-rule-dark bg-track-dark pr-3 pl-8 text-[13px] text-surface placeholder:text-soft-dark focus:border-surface focus:outline-none"
           />
         </div>
 
@@ -259,10 +263,10 @@ export function OrdersModule() {
               type="button"
               onClick={() => setFilterMode(id)}
               className={cn(
-                "rounded-full border px-3 py-1 text-[12px] font-medium transition-colors",
+                "rounded-[9px] border px-3 py-1.5 text-[12px] font-medium transition-colors",
                 filterMode === id
-                  ? "border-surface bg-track-dark text-surface"
-                  : "border-rule-dark bg-panel-dark text-soft-dark hover:text-surface",
+                  ? "border-forest bg-forest text-sidebar-ink"
+                  : "border-rule-dark bg-track-dark text-soft-dark hover:text-surface",
               )}
             >
               {label}
@@ -274,7 +278,7 @@ export function OrdersModule() {
           aria-label="Filter orders by locality"
           value={selectedLocality}
           onChange={(e) => setSelectedLocality(e.target.value)}
-          className="h-8 rounded-[6px] border border-rule-dark bg-track-dark px-2.5 text-[13px] text-surface focus:outline-none"
+          className="h-9 rounded-[9px] border border-rule-dark bg-track-dark px-2.5 text-[13px] text-surface focus:outline-none"
         >
           {LOCALITY_FILTERS.map((loc) => (
             <option key={loc} value={loc}>
@@ -287,7 +291,7 @@ export function OrdersModule() {
           aria-label="Filter orders by dark store"
           value={storeFilter}
           onChange={(e) => setStoreFilter(e.target.value)}
-          className="h-8 rounded-[6px] border border-rule-dark bg-track-dark px-2.5 text-[13px] text-surface focus:outline-none"
+          className="h-9 rounded-[9px] border border-rule-dark bg-track-dark px-2.5 text-[13px] text-surface focus:outline-none"
         >
           <option value="ALL">All dark stores</option>
           {snapshot.stores.map((s) => (
@@ -298,11 +302,11 @@ export function OrdersModule() {
         </select>
       </div>
 
-      {/* Split Table + Order Detail Drawer */}
-      <div className="grid grid-cols-1 gap-3 xl:grid-cols-12">
+      {/* Spacious Soft Ivory Table + Detail Drawer */}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
         <div
           className={cn(
-            "overflow-hidden rounded-[6px] border border-rule-dark bg-panel-dark",
+            "overflow-hidden rounded-[14px] border border-rule-dark bg-panel-dark shadow-[0_1px_2px_rgba(25,44,38,0.04)]",
             inspectedOrder ? "xl:col-span-8" : "xl:col-span-12",
           )}
         >
@@ -310,22 +314,22 @@ export function OrdersModule() {
             <table className="w-full border-collapse text-left text-[13px]">
               <thead>
                 <tr className="border-b border-rule-dark bg-track-dark text-[12px] font-medium text-soft-dark">
-                  <th className="px-4 py-2.5">Order ID</th>
-                  <th className="px-4 py-2.5">Dark store</th>
-                  <th className="px-4 py-2.5">Locality</th>
-                  <th className="px-4 py-2.5">Status</th>
-                  <th className="px-4 py-2.5">Rider</th>
-                  <th className="px-4 py-2.5">Delivery window</th>
-                  <th className="px-4 py-2.5">Delay & reason</th>
-                  <th className="px-4 py-2.5 text-right">Map</th>
+                  <th className="px-4 py-3">Order ID</th>
+                  <th className="px-4 py-3">Dark store</th>
+                  <th className="px-4 py-3">Locality</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3">Rider</th>
+                  <th className="px-4 py-3">Delivery window</th>
+                  <th className="px-4 py-3">Delay &amp; reason</th>
+                  <th className="px-4 py-3 text-right">Map</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-rule-dark">
+              <tbody className="divide-y divide-rule-dark/80">
                 {filteredOrders.length === 0 ? (
                   <tr>
                     <td
                       colSpan={8}
-                      className="px-4 py-8 text-center text-[13px] text-soft-dark"
+                      className="px-4 py-10 text-center text-[13px] text-soft-dark"
                     >
                       No orders match the current filters.
                     </td>
@@ -351,10 +355,10 @@ export function OrdersModule() {
                         onClick={() => setSelectedOrderId(ord.id)}
                         className={cn(
                           "cursor-pointer transition-colors hover:bg-track-dark/70",
-                          selected && "bg-track-dark",
+                          selected && "bg-mint/45",
                         )}
                       >
-                        <td className="px-4 py-2.5 font-semibold tabular-nums text-surface">
+                        <td className="px-4 py-3.5 font-semibold tabular-nums text-surface">
                           #{ord.id}
                           {ord.isCustomerInjected && (
                             <span className="ml-1.5 rounded-full bg-pulse-wash px-2 py-0.5 text-[11px] font-medium text-amber-text">
@@ -362,14 +366,14 @@ export function OrdersModule() {
                             </span>
                           )}
                         </td>
-                        <td className="px-4 py-2.5 text-surface">
+                        <td className="px-4 py-3.5 text-surface">
                           {store?.code ?? `DS-${ord.assignedStoreId + 1}`}
                         </td>
-                        <td className="px-4 py-2.5 text-soft-dark">{loc}</td>
-                        <td className="px-4 py-2.5">
+                        <td className="px-4 py-3.5 text-soft-dark">{loc}</td>
+                        <td className="px-4 py-3.5">
                           <span
                             className={cn(
-                              "inline-flex rounded-full px-2.5 py-0.5 text-[12px] font-medium",
+                              "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[12px] font-medium",
                               ord.status === "DELIVERED"
                                 ? TELEMETRY_TONE_BADGE.healthy
                                 : ord.status === "OUT_FOR_DELIVERY"
@@ -377,18 +381,28 @@ export function OrdersModule() {
                                   : TELEMETRY_TONE_BADGE.neutral,
                             )}
                           >
+                            <span
+                              className={cn(
+                                "h-1.5 w-1.5 rounded-full",
+                                ord.status === "DELIVERED"
+                                  ? "bg-ok"
+                                  : ord.status === "OUT_FOR_DELIVERY"
+                                    ? "bg-pulse"
+                                    : "bg-rain",
+                              )}
+                            />
                             {STATUS_LABEL[ord.status] ?? ord.status}
                           </span>
                         </td>
-                        <td className="px-4 py-2.5 tabular-nums text-surface">
+                        <td className="px-4 py-3.5 tabular-nums text-surface">
                           {rider?.name ?? "Pending"}
                         </td>
-                        <td className="px-4 py-2.5 tabular-nums text-surface">
+                        <td className="px-4 py-3.5 tabular-nums text-surface">
                           {ord.status === "DELIVERED"
                             ? `${(ord.deliveredMin - ord.placedMin).toFixed(1)}m actual`
                             : `${ord.predictedEtaMin.toFixed(0)}m (SLA ${ord.promisedSlaMin}m)`}
                         </td>
-                        <td className="px-4 py-2.5">
+                        <td className="px-4 py-3.5">
                           {delay.isDelayed ? (
                             <span className="font-medium text-alarm-text">
                               +{delay.delayMinutes}m · {delay.reason}
@@ -397,14 +411,14 @@ export function OrdersModule() {
                             <span className="text-ok-text">On schedule</span>
                           )}
                         </td>
-                        <td className="px-4 py-2.5 text-right">
+                        <td className="px-4 py-3.5 text-right">
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
                               viewEntityOnMap({ type: "order", id: ord.id });
                             }}
-                            className="inline-flex h-8 items-center gap-1 rounded-[6px] border border-rule-dark bg-track-dark px-2.5 text-[12px] font-medium text-teal-text hover:border-surface"
+                            className="inline-flex h-8 items-center gap-1 rounded-[8px] border border-rule-dark bg-track-dark px-2.5 text-[12px] font-medium text-teal-text hover:border-surface"
                           >
                             <Compass className="h-3 w-3" />
                             Map
@@ -421,7 +435,7 @@ export function OrdersModule() {
 
         {/* Order Detail Inspector */}
         {inspectedOrder && (
-          <aside className="space-y-4 rounded-[6px] border border-rule-dark bg-panel-dark p-4 xl:col-span-4">
+          <aside className="space-y-4 rounded-[14px] border border-rule-dark bg-panel-dark p-5 shadow-[0_1px_2px_rgba(25,44,38,0.04)] xl:col-span-4">
             <div className="flex items-start justify-between border-b border-rule-dark pb-3">
               <div>
                 <span className="text-[12px] font-medium text-amber-text">

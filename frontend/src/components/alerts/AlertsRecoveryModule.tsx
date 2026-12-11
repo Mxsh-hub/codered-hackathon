@@ -57,7 +57,7 @@ export function AlertsRecoveryModule() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[6px] border border-rule-dark bg-panel-dark p-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-rule-dark bg-panel-dark p-3.5 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
         <div className="flex flex-wrap items-center gap-1.5 text-[13px]">
           {(
             [
@@ -74,10 +74,10 @@ export function AlertsRecoveryModule() {
               type="button"
               onClick={() => setFilter(tab)}
               className={cn(
-                "rounded-full border px-3 py-1 text-[12px] font-medium transition-colors",
+                "rounded-[9px] border px-3 py-1.5 text-[12px] font-medium transition-colors",
                 filter === tab
-                  ? "border-surface bg-track-dark text-surface"
-                  : "border-rule-dark bg-panel-dark text-soft-dark hover:text-surface",
+                  ? "border-forest bg-forest text-sidebar-ink"
+                  : "border-rule-dark bg-track-dark text-soft-dark hover:text-surface",
               )}
             >
               {label}
@@ -90,11 +90,11 @@ export function AlertsRecoveryModule() {
         </p>
       </div>
 
-      {/* Incident List (Style Guide Alert Feed dots) + 7-Point Recovery Timeline Console */}
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+      {/* Incident List + 7-Point Recovery Timeline Console */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         <div className="space-y-2.5 lg:col-span-5">
           {filteredIncidents.length === 0 ? (
-            <div className="rounded-[6px] border border-rule-dark bg-panel-dark p-8 text-center text-[13px] text-soft-dark">
+            <div className="rounded-[14px] border border-rule-dark bg-panel-dark p-8 text-center text-[13px] text-soft-dark">
               No incidents match this filter.
             </div>
           ) : (
@@ -111,9 +111,9 @@ export function AlertsRecoveryModule() {
                   key={inc.id}
                   onClick={() => setSelectedId(inc.id)}
                   className={cn(
-                    "cursor-pointer rounded-[6px] border p-4 transition-colors",
+                    "cursor-pointer rounded-[14px] border p-4 shadow-[0_1px_2px_rgba(25,44,38,0.04)] transition-colors",
                     isSelected
-                      ? "border-surface bg-track-dark"
+                      ? "border-forest bg-mint/65 ring-1 ring-forest"
                       : "border-rule-dark bg-panel-dark hover:border-soft-dark",
                   )}
                 >
@@ -165,7 +165,7 @@ export function AlertsRecoveryModule() {
               Select an incident on the left to inspect why it happened, policy choice, and recovery timeline.
             </div>
           ) : (
-            <div className="space-y-4 rounded-[6px] border border-rule-dark bg-panel-dark p-5">
+            <div className="space-y-4 rounded-[14px] border border-rule-dark bg-panel-dark p-5 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
               <div className="flex flex-wrap items-start justify-between gap-3 border-b border-rule-dark pb-4">
                 <div>
                   <div className="flex items-center gap-2">

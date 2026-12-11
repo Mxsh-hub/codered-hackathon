@@ -12,6 +12,11 @@ import {
   Sliders,
   Sparkles,
 } from "lucide-react";
+import {
+  PulseSegmented,
+  PulseTrendLineChart,
+  PulseWorkloadTreemap,
+} from "@/components/ui/analytics-primitives";
 import { cn } from "@/lib";
 import {
   DualSimulationController,
@@ -156,6 +161,7 @@ export function SimulationLabModule() {
   const [benchmarkReport, setBenchmarkReport] =
     useState<BenchmarkReport | null>(null);
   const [benchmarkLoading, setBenchmarkLoading] = useState(false);
+  const [resultsChartTab, setResultsChartTab] = useState(0);
 
   useEffect(() => {
     const ctrl = new DualSimulationController(config.scenarioId);
@@ -244,16 +250,49 @@ export function SimulationLabModule() {
 
   const verifiedBenchmark = VERIFIED_BENCHMARK_RESULTS[config.scenarioId];
 
+  const hourlyTrendSeries = useMemo(() => {
+    if (!runResult) return [];
+    return runResult.kpis.hourly
+      .filter((b) => b.orders > 0)
+      .map((b) => ({
+        label: b.label.slice(0, 5),
+        value: resultsChartTab === 0 ? b.orders : b.avgDeliveryMin,
+        secondaryLabel:
+          resultsChartTab === 0
+            ? `${b.slaPct.toFixed(0)}% SLA${b.isRainHour ? " · Rain" : ""}`
+            : `${b.orders} orders${b.isRainHour ? " · Rain" : ""}`,
+      }));
+  }, [runResult, resultsChartTab]);
+
+  const storeTreemapItems = useMemo(() => {
+    if (!runResult) return [];
+    const palette: { color: string; ink: "light" | "dark" }[] = [
+      { color: "#202D29", ink: "light" },
+      { color: "#477D85", ink: "light" },
+      { color: "#718F70", ink: "light" },
+      { color: "#E5AD48", ink: "dark" },
+      { color: "#C9DDD2", ink: "dark" },
+    ];
+    return runResult.finalSnapshot.stores.map((st, idx) => ({
+      id: st.code,
+      name: `${st.code} · ${st.name}`,
+      subtitle: `${Math.round(st.pickerUtilization * 100)}% picker load`,
+      value: st.ordersServed,
+      color: palette[idx % palette.length].color,
+      ink: palette[idx % palette.length].ink,
+    }));
+  }, [runResult]);
+
   return (
     <div className="space-y-4">
       {/* Structured 4-Workspace Lab Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[6px] border border-rule-dark bg-panel-dark p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-rule-dark bg-panel-dark p-4 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
         <div className="flex items-center gap-3">
-          <div className="flex h-8 w-8 items-center justify-center rounded-[6px] border border-rule-dark bg-track-dark text-pulse">
+          <div className="flex h-9 w-9 items-center justify-center rounded-[10px] bg-forest text-pulse">
             <FlaskConical className="h-4 w-4" />
           </div>
           <div>
-            <h2 className="font-display text-[15px] font-semibold text-surface">
+            <h2 className="font-display text-[16px] font-semibold text-surface">
               Digital twin simulation lab
             </h2>
             <p className="text-[13px] text-soft-dark">
@@ -279,10 +318,10 @@ export function SimulationLabModule() {
               type="button"
               onClick={() => setStage(id)}
               className={cn(
-                "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[12px] font-medium transition-colors",
+                "inline-flex h-8 items-center gap-1.5 rounded-[9px] border px-3 text-[12px] font-medium transition-colors",
                 stage === id
-                  ? "border-surface bg-track-dark text-surface"
-                  : "border-rule-dark bg-panel-dark text-soft-dark hover:text-surface",
+                  ? "border-forest bg-forest text-sidebar-ink"
+                  : "border-rule-dark bg-track-dark text-soft-dark hover:text-surface",
               )}
             >
               <Icon className="h-3.5 w-3.5" />
@@ -294,9 +333,9 @@ export function SimulationLabModule() {
 
       {/* STAGE 1: CONFIGURE */}
       {stage === "configure" && (
-        <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
           <div className="space-y-3 lg:col-span-5">
-            <div className="space-y-3 rounded-[6px] border border-rule-dark bg-panel-dark p-4">
+            <div className="space-y-3 rounded-[14px] border border-rule-dark bg-panel-dark p-5 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
               <h3 className="font-display text-[15px] font-semibold text-surface">
                 Experiment presets
               </h3>
@@ -306,7 +345,7 @@ export function SimulationLabModule() {
                     key={preset.id}
                     type="button"
                     onClick={() => setConfig(preset.apply)}
-                    className="block w-full rounded-[6px] border border-rule-dark bg-track-dark p-3 text-left transition-colors hover:border-surface"
+                    className="block w-full rounded-[10px] border border-rule-dark bg-track-dark p-3 text-left transition-colors hover:border-forest"
                   >
                     <p className="text-[14px] font-medium text-surface">
                       {preset.label}
@@ -908,82 +947,50 @@ export function SimulationLabModule() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
-                <div className="rounded-[6px] border border-rule-dark bg-panel-dark p-4 lg:col-span-7">
-                  <h3 className="font-display text-[15px] font-semibold text-surface">
-                    Hourly order volume &amp; monsoon hours
-                  </h3>
-                  <p className="text-[13px] text-soft-dark">
-                    Teal bars show normal hours; rain-coloured bars highlight wet-road corridors
-                  </p>
-                  <div className="flex h-48 items-end gap-1.5 pt-4">
-                    {runResult.kpis.hourly.map((bucket) => {
-                      const maxOrd = Math.max(
-                        1,
-                        ...runResult.kpis.hourly.map((b) => b.orders),
-                      );
-                      const heightPct = Math.max(
-                        8,
-                        Math.round((bucket.orders / maxOrd) * 100),
-                      );
-                      return (
-                        <div
-                          key={bucket.hour}
-                          className="group flex flex-1 flex-col items-center gap-1"
-                          title={`${bucket.label}: ${bucket.orders} orders · Avg ${bucket.avgDeliveryMin.toFixed(1)}m · SLA ${bucket.slaPct.toFixed(0)}%`}
-                        >
-                          <div className="flex h-36 w-full items-end">
-                            <div
-                              className={cn(
-                                "w-full rounded-t-[3px] transition-opacity group-hover:opacity-90",
-                                bucket.isRainHour ? "bg-pulse" : "bg-rain",
-                              )}
-                              style={{ height: `${heightPct}%` }}
-                            />
-                          </div>
-                          <span className="text-[11px] tabular-nums text-soft-dark">
-                            {bucket.label.slice(0, 2)}
-                          </span>
-                        </div>
-                      );
-                    })}
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+                <div className="space-y-3 rounded-[14px] border border-rule-dark bg-mint p-5 shadow-[0_1px_2px_rgba(25,44,38,0.04)] lg:col-span-7">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-display text-[17px] font-semibold text-surface">
+                        {resultsChartTab === 0
+                          ? "Hourly order throughput"
+                          : "Hourly average delivery time"}
+                      </h3>
+                      <p className="text-[13px] text-soft-dark">
+                        Hover points for exact hourly SLA and volume from this run
+                      </p>
+                    </div>
+                    <PulseSegmented
+                      label="Result series metric"
+                      items={["Orders", "Avg min"]}
+                      value={resultsChartTab}
+                      onChange={setResultsChartTab}
+                    />
                   </div>
+                  <PulseTrendLineChart
+                    series={hourlyTrendSeries}
+                    unit={resultsChartTab === 0 ? "" : "m"}
+                    strokeColor={resultsChartTab === 0 ? "#477D85" : "#202D29"}
+                    heightClass="h-56"
+                    ariaLabel="Simulation hourly delivery and throughput trend"
+                  />
                 </div>
 
-                <div className="rounded-[6px] border border-rule-dark bg-panel-dark p-4 lg:col-span-5">
-                  <h3 className="font-display text-[15px] font-semibold text-surface">
-                    Orders fulfilled by dark store
-                  </h3>
-                  <p className="mb-3 text-[13px] text-soft-dark">
-                    Catchment share across South-East Bengaluru
-                  </p>
-                  <div className="space-y-3">
-                    {runResult.finalSnapshot.stores.map((st) => {
-                      const pct = Math.round(
-                        (st.ordersServed /
-                          Math.max(1, runResult.kpis.completedOrders)) *
-                          100,
-                      );
-                      return (
-                        <div key={st.id} className="space-y-1 text-[13px]">
-                          <div className="flex justify-between">
-                            <span className="font-medium text-surface">
-                              {st.code} · {st.name}
-                            </span>
-                            <span className="tabular-nums text-soft-dark">
-                              {st.ordersServed} ({pct}%)
-                            </span>
-                          </div>
-                          <div className="h-2 overflow-hidden rounded-full bg-track-dark">
-                            <div
-                              className="h-full rounded-full bg-ok transition-[width] duration-500"
-                              style={{ width: `${Math.min(100, pct * 2.2)}%` }}
-                            />
-                          </div>
-                        </div>
-                      );
-                    })}
+                <div className="space-y-3 rounded-[14px] border border-rule-dark bg-panel-dark p-5 shadow-[0_1px_2px_rgba(25,44,38,0.04)] lg:col-span-5">
+                  <div>
+                    <h3 className="font-display text-[17px] font-semibold text-surface">
+                      Orders fulfilled by dark store
+                    </h3>
+                    <p className="text-[13px] text-soft-dark">
+                      Proportional store workload distribution across 5 hubs
+                    </p>
                   </div>
+                  <PulseWorkloadTreemap
+                    items={storeTreemapItems}
+                    heightClass="h-[232px]"
+                    unitLabel="orders"
+                    ariaLabel="Dark store workload treemap"
+                  />
                 </div>
               </div>
             </>
@@ -994,9 +1001,9 @@ export function SimulationLabModule() {
       {/* STAGE 4: VERIFIED BENCHMARK COMPARISONS (Style Guide Metric Tiles!) */}
       {stage === "benchmarks" && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-[6px] border border-rule-dark bg-panel-dark p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-rule-dark bg-mint p-5 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
             <div>
-              <span className="rounded-full bg-ok-wash px-2.5 py-0.5 text-[12px] font-medium text-ok-text">
+              <span className="rounded-full bg-panel-dark px-2.5 py-0.5 text-[12px] font-medium text-ok-text">
                 {verifiedBenchmark.dataSourceLabel}
               </span>
               <h3 className="mt-1.5 font-display text-[20px] font-semibold text-surface">
@@ -1017,9 +1024,9 @@ export function SimulationLabModule() {
                     }))
                   }
                   className={cn(
-                    "h-8 rounded-full border px-3 text-[12px] font-medium transition-colors",
+                    "h-8 rounded-[9px] border px-3 text-[12px] font-medium transition-colors",
                     config.scenarioId === id
-                      ? "border-surface bg-track-dark text-surface"
+                      ? "border-forest bg-forest text-sidebar-ink"
                       : "border-rule-dark bg-panel-dark text-soft-dark hover:text-surface",
                   )}
                 >
@@ -1031,7 +1038,7 @@ export function SimulationLabModule() {
                 type="button"
                 disabled={benchmarkLoading}
                 onClick={handleRunLiveBenchmark}
-                className="h-8 rounded-[6px] bg-pulse px-3 text-[13px] font-medium text-ink transition-colors hover:bg-pulse-deep hover:text-[#F7F9F8] disabled:opacity-50"
+                className="h-8 rounded-[9px] bg-pulse px-3.5 text-[13px] font-semibold text-ink transition-colors hover:bg-pulse-deep hover:text-[#F4F5F0] disabled:opacity-50"
               >
                 {benchmarkLoading
                   ? "Running live ablations..."
@@ -1040,12 +1047,11 @@ export function SimulationLabModule() {
             </div>
           </div>
 
-          {/* Style Guide Metric Tile structure: PULSE value & delta on top, marigold bar above baseline slate bar */}
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
             {verifiedBenchmark.metrics.map((m) => (
               <div
                 key={m.id}
-                className="flex flex-col gap-1.5 rounded-[6px] border border-rule-dark bg-panel-dark p-4"
+                className="flex flex-col gap-1.5 rounded-[14px] border border-rule-dark bg-panel-dark p-4 shadow-[0_1px_2px_rgba(25,44,38,0.04)]"
               >
                 <div className="text-[13px] text-soft-dark">{m.label}</div>
                 <div className="flex items-baseline gap-2">

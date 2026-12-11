@@ -167,9 +167,9 @@ export function LiveMapView() {
         isFullscreen && "h-screen bg-graphite p-4",
       )}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-rule-dark bg-panel-dark px-4 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-[14px] border border-rule-dark bg-panel-dark px-4 py-3 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="rounded-full bg-rain-wash px-2.5 py-0.5 text-[12px] font-medium text-teal-text">
+          <span className="rounded-full bg-mint px-2.5 py-0.5 text-[12px] font-medium text-surface">
             Simulated operations map
           </span>
 
@@ -177,7 +177,7 @@ export function LiveMapView() {
             aria-label="Filter map locality"
             value={selectedLocality}
             onChange={(e) => setSelectedLocality(e.target.value)}
-            className="h-8 rounded-[6px] border border-rule-dark bg-track-dark px-2.5 text-[13px] text-surface focus:outline-none"
+            className="h-8 rounded-[9px] border border-rule-dark bg-track-dark px-2.5 text-[13px] text-surface focus:outline-none"
           >
             {LOCALITY_FILTERS.map((loc) => (
               <option key={loc} value={loc}>
@@ -190,7 +190,7 @@ export function LiveMapView() {
             aria-label="Focus dark store camera"
             value={cameraPreset}
             onChange={(e) => focusPreset(e.target.value as CameraPresetId)}
-            className="h-8 rounded-[6px] border border-rule-dark bg-track-dark px-2.5 text-[13px] text-surface focus:outline-none"
+            className="h-8 rounded-[9px] border border-rule-dark bg-track-dark px-2.5 text-[13px] text-surface focus:outline-none"
           >
             <option value="overview">City overview (3D)</option>
             <option value="topdown">2D top-down plan</option>
@@ -202,16 +202,16 @@ export function LiveMapView() {
             <option value="ds4">DS-5 · Bellandur</option>
           </select>
 
-          <div className="inline-flex h-8 items-center rounded-[6px] border border-rule-dark bg-track-dark p-0.5">
+          <div className="inline-flex h-8 items-center rounded-[9px] border border-rule-dark bg-track-dark p-0.5">
             {(["3D", "2D"] as const).map((m) => (
               <button
                 key={m}
                 type="button"
                 onClick={() => applyViewMode(m)}
                 className={cn(
-                  "h-full rounded-[4px] px-2.5 text-[12px] font-medium transition-colors",
+                  "h-full rounded-[7px] px-2.5 text-[12px] font-medium transition-colors",
                   viewMode === m
-                    ? "bg-panel-dark text-surface"
+                    ? "bg-forest text-sidebar-ink"
                     : "text-soft-dark hover:text-surface",
                 )}
               >
@@ -224,9 +224,9 @@ export function LiveMapView() {
             type="button"
             onClick={() => setFiltersOpen((f) => !f)}
             className={cn(
-              "inline-flex h-8 items-center gap-1.5 rounded-[6px] border px-3 text-[13px] font-medium transition-colors",
+              "inline-flex h-8 items-center gap-1.5 rounded-[9px] border px-3 text-[13px] font-medium transition-colors",
               filtersOpen
-                ? "border-surface bg-track-dark text-surface"
+                ? "border-forest bg-forest text-sidebar-ink"
                 : "border-rule-dark bg-track-dark text-soft-dark hover:text-surface",
             )}
           >
@@ -242,7 +242,7 @@ export function LiveMapView() {
               setZoomStepTrigger((z) => ({ dir: "in", seq: (z?.seq ?? 0) + 1 }))
             }
             aria-label="Zoom in"
-            className="flex h-8 w-8 items-center justify-center rounded-[6px] border border-rule-dark bg-track-dark text-soft-dark hover:text-surface"
+            className="flex h-8 w-8 items-center justify-center rounded-[9px] border border-rule-dark bg-track-dark text-soft-dark hover:text-surface"
           >
             <Plus className="h-3.5 w-3.5" />
           </button>
@@ -255,7 +255,7 @@ export function LiveMapView() {
               }))
             }
             aria-label="Zoom out"
-            className="flex h-8 w-8 items-center justify-center rounded-[6px] border border-rule-dark bg-track-dark text-soft-dark hover:text-surface"
+            className="flex h-8 w-8 items-center justify-center rounded-[9px] border border-rule-dark bg-track-dark text-soft-dark hover:text-surface"
           >
             <Minus className="h-3.5 w-3.5" />
           </button>
@@ -266,7 +266,7 @@ export function LiveMapView() {
               focusPreset(viewMode === "2D" ? "topdown" : "overview");
             }}
             aria-label="Reset camera"
-            className="flex h-8 w-8 items-center justify-center rounded-[6px] border border-rule-dark bg-track-dark text-soft-dark hover:text-surface"
+            className="flex h-8 w-8 items-center justify-center rounded-[9px] border border-rule-dark bg-track-dark text-soft-dark hover:text-surface"
           >
             <RotateCcw className="h-3.5 w-3.5" />
           </button>
@@ -274,7 +274,7 @@ export function LiveMapView() {
             type="button"
             onClick={toggleFullscreen}
             aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
-            className="flex h-8 w-8 items-center justify-center rounded-[6px] border border-rule-dark bg-track-dark text-soft-dark hover:text-surface"
+            className="flex h-8 w-8 items-center justify-center rounded-[9px] border border-rule-dark bg-track-dark text-soft-dark hover:text-surface"
           >
             {isFullscreen ? (
               <Minimize2 className="h-3.5 w-3.5" />
@@ -288,7 +288,7 @@ export function LiveMapView() {
             aria-label={
               inspectorOpen ? "Collapse inspector" : "Expand inspector"
             }
-            className="inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-rule-dark bg-track-dark px-3 text-[13px] font-medium text-surface hover:border-surface"
+            className="inline-flex h-8 items-center gap-1.5 rounded-[9px] border border-rule-dark bg-track-dark px-3 text-[13px] font-medium text-surface hover:border-surface"
           >
             {inspectorOpen ? (
               <PanelRightClose className="h-3.5 w-3.5" />
@@ -301,7 +301,7 @@ export function LiveMapView() {
       </div>
 
       {filtersOpen && (
-        <div className="flex flex-wrap items-center gap-2 rounded-[6px] border border-rule-dark bg-panel-dark px-4 py-2.5 text-[13px]">
+        <div className="flex flex-wrap items-center gap-2 rounded-[14px] border border-rule-dark bg-mint px-4 py-2.5 text-[13px]">
           {[
             { label: "Dark stores", state: showStores, set: setShowStores },
             { label: "Riders", state: showRiders, set: setShowRiders },
@@ -333,9 +333,9 @@ export function LiveMapView() {
               type="button"
               onClick={() => item.set(!item.state)}
               className={cn(
-                "rounded-full border px-3 py-1 font-medium transition-colors",
+                "rounded-[9px] border px-3 py-1 text-[12px] font-medium transition-colors",
                 item.state
-                  ? "border-surface bg-track-dark text-surface"
+                  ? "border-forest bg-forest text-sidebar-ink"
                   : "border-rule-dark bg-panel-dark text-soft-dark hover:text-surface",
               )}
             >
@@ -345,10 +345,10 @@ export function LiveMapView() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         <div
           className={cn(
-            "relative overflow-hidden rounded-[6px] border border-rule-dark bg-panel-dark",
+            "relative overflow-hidden rounded-[14px] border border-rule-dark bg-panel-dark shadow-[0_1px_2px_rgba(25,44,38,0.04)]",
             inspectorOpen ? "lg:col-span-8" : "lg:col-span-12",
             isFullscreen ? "h-[calc(100vh-145px)]" : "h-[520px] sm:h-[600px]",
           )}
@@ -399,7 +399,7 @@ export function LiveMapView() {
         </div>
 
         {inspectorOpen && (
-          <aside className="flex flex-col rounded-[6px] border border-rule-dark bg-panel-dark p-4 lg:col-span-4">
+          <aside className="flex flex-col rounded-[14px] border border-rule-dark bg-panel-dark p-4 shadow-[0_1px_2px_rgba(25,44,38,0.04)] lg:col-span-4">
             <div className="flex items-center justify-between border-b border-rule-dark pb-2.5">
               <div>
                 <h2 className="font-display text-[15px] font-semibold text-surface">

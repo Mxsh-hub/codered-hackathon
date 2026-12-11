@@ -161,56 +161,58 @@ export function RidersModule() {
 
   return (
     <div className="space-y-4">
-      {/* Fleet Summary Strip */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-        <div className="rounded-[6px] border border-rule-dark bg-panel-dark p-4">
-          <p className="text-[13px] text-soft-dark">Available riders</p>
-          <p className="mt-1 font-display text-[28px] font-semibold leading-none tabular-nums text-ok-text">
-            {fleetSummary.available}
-          </p>
-        </div>
-        <div className="rounded-[6px] border border-rule-dark bg-panel-dark p-4">
-          <p className="text-[13px] text-soft-dark">Delivering</p>
-          <p className="mt-1 font-display text-[28px] font-semibold leading-none tabular-nums text-surface">
-            {fleetSummary.delivering}
-          </p>
-        </div>
-        <div className="rounded-[6px] border border-rule-dark bg-panel-dark p-4">
-          <p className="text-[13px] text-soft-dark">Approaching hub</p>
-          <p className="mt-1 font-display text-[28px] font-semibold leading-none tabular-nums text-teal-text">
-            {fleetSummary.pickingUp}
-          </p>
-        </div>
-        <div className="rounded-[6px] border border-rule-dark bg-panel-dark p-4">
-          <p className="text-[13px] text-soft-dark">Delayed riders</p>
-          <p
-            className={cn(
-              "mt-1 font-display text-[28px] font-semibold leading-none tabular-nums",
-              fleetSummary.delayed > 0 ? "text-alarm-text" : "text-ok-text",
-            )}
-          >
-            {fleetSummary.delayed}
-          </p>
-        </div>
-        <div className="col-span-2 rounded-[6px] border border-rule-dark bg-panel-dark p-4 sm:col-span-1">
-          <p className="text-[13px] text-soft-dark">Fleet use</p>
-          <p className="mt-1 font-display text-[28px] font-semibold leading-none tabular-nums text-amber-text">
-            {fleetSummary.utilizationPct}%
-          </p>
+      {/* Muted Mint Fleet Summary Panel */}
+      <div className="rounded-[14px] border border-rule-dark bg-mint p-4 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+          <div className="rounded-[10px] border border-rule-dark/80 bg-panel-dark/85 p-3.5">
+            <p className="text-[12px] text-soft-dark">Available riders</p>
+            <p className="mt-1 font-display text-[26px] font-semibold leading-none tabular-nums text-ok-text">
+              {fleetSummary.available}
+            </p>
+          </div>
+          <div className="rounded-[10px] border border-rule-dark/80 bg-panel-dark/85 p-3.5">
+            <p className="text-[12px] text-soft-dark">Delivering</p>
+            <p className="mt-1 font-display text-[26px] font-semibold leading-none tabular-nums text-surface">
+              {fleetSummary.delivering}
+            </p>
+          </div>
+          <div className="rounded-[10px] border border-rule-dark/80 bg-panel-dark/85 p-3.5">
+            <p className="text-[12px] text-soft-dark">Approaching hub</p>
+            <p className="mt-1 font-display text-[26px] font-semibold leading-none tabular-nums text-teal-text">
+              {fleetSummary.pickingUp}
+            </p>
+          </div>
+          <div className="rounded-[10px] border border-rule-dark/80 bg-panel-dark/85 p-3.5">
+            <p className="text-[12px] text-soft-dark">Delayed riders</p>
+            <p
+              className={cn(
+                "mt-1 font-display text-[26px] font-semibold leading-none tabular-nums",
+                fleetSummary.delayed > 0 ? "text-alarm-text" : "text-ok-text",
+              )}
+            >
+              {fleetSummary.delayed}
+            </p>
+          </div>
+          <div className="col-span-2 rounded-[10px] border border-rule-dark/80 bg-panel-dark/85 p-3.5 sm:col-span-1">
+            <p className="text-[12px] text-soft-dark">Fleet use</p>
+            <p className="mt-1 font-display text-[26px] font-semibold leading-none tabular-nums text-amber-text">
+              {fleetSummary.utilizationPct}%
+            </p>
+          </div>
         </div>
       </div>
 
       {/* Filters */}
-      <div className="flex flex-wrap items-center gap-2.5 rounded-[6px] border border-rule-dark bg-panel-dark p-3">
+      <div className="flex flex-wrap items-center gap-2.5 rounded-[14px] border border-rule-dark bg-panel-dark p-3.5 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
         <div className="relative min-w-[200px] flex-1">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-soft-dark" />
+          <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-soft-dark" />
           <input
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search rider ID (e.g. R-04), order #, or delay reason..."
             aria-label="Filter riders table"
-            className="h-8 w-full rounded-[6px] border border-rule-dark bg-track-dark pr-3 pl-8 text-[13px] text-surface placeholder:text-soft-dark focus:border-surface focus:outline-none"
+            className="h-9 w-full rounded-[9px] border border-rule-dark bg-track-dark pr-3 pl-8 text-[13px] text-surface placeholder:text-soft-dark focus:border-surface focus:outline-none"
           />
         </div>
 
@@ -218,7 +220,7 @@ export function RidersModule() {
           aria-label="Filter riders by locality"
           value={selectedLocality}
           onChange={(e) => setSelectedLocality(e.target.value)}
-          className="h-8 rounded-[6px] border border-rule-dark bg-track-dark px-2.5 text-[13px] text-surface focus:outline-none"
+          className="h-9 rounded-[9px] border border-rule-dark bg-track-dark px-2.5 text-[13px] text-surface focus:outline-none"
         >
           {LOCALITY_FILTERS.map((loc) => (
             <option key={loc} value={loc}>
@@ -231,7 +233,7 @@ export function RidersModule() {
           aria-label="Filter riders by status"
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
-          className="h-8 rounded-[6px] border border-rule-dark bg-track-dark px-2.5 text-[13px] text-surface focus:outline-none"
+          className="h-9 rounded-[9px] border border-rule-dark bg-track-dark px-2.5 text-[13px] text-surface focus:outline-none"
         >
           <option value="ALL">All statuses</option>
           <option value="IDLE">Idle</option>
@@ -246,9 +248,9 @@ export function RidersModule() {
           type="button"
           onClick={() => setDelayedOnly((d) => !d)}
           className={cn(
-            "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[12px] font-medium transition-colors",
+            "inline-flex h-9 items-center gap-1.5 rounded-[9px] border px-3 text-[12px] font-medium transition-colors",
             delayedOnly
-              ? "border-transparent bg-alarm-wash text-alarm-text"
+              ? "border-forest bg-forest text-sidebar-ink"
               : "border-rule-dark bg-track-dark text-soft-dark hover:text-surface",
           )}
         >
@@ -258,10 +260,10 @@ export function RidersModule() {
       </div>
 
       {/* Table + Rider Inspector Drawer */}
-      <div className="grid grid-cols-1 gap-3 xl:grid-cols-12">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
         <div
           className={cn(
-            "overflow-hidden rounded-[6px] border border-rule-dark bg-panel-dark",
+            "overflow-hidden rounded-[14px] border border-rule-dark bg-panel-dark shadow-[0_1px_2px_rgba(25,44,38,0.04)]",
             inspectedRider ? "xl:col-span-8" : "xl:col-span-12",
           )}
         >
@@ -269,21 +271,21 @@ export function RidersModule() {
             <table className="w-full border-collapse text-left text-[13px]">
               <thead>
                 <tr className="border-b border-rule-dark bg-track-dark text-[12px] font-medium text-soft-dark">
-                  <th className="px-4 py-2.5">Rider ID</th>
-                  <th className="px-4 py-2.5">Locality</th>
-                  <th className="px-4 py-2.5">Status</th>
-                  <th className="px-4 py-2.5">Assigned orders</th>
-                  <th className="px-4 py-2.5">Continuous work</th>
-                  <th className="px-4 py-2.5">Delay reason</th>
-                  <th className="px-4 py-2.5 text-right">Map</th>
+                  <th className="px-4 py-3">Rider ID</th>
+                  <th className="px-4 py-3">Locality</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3">Assigned orders</th>
+                  <th className="px-4 py-3">Continuous work</th>
+                  <th className="px-4 py-3">Delay reason</th>
+                  <th className="px-4 py-3 text-right">Map</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-rule-dark">
+              <tbody className="divide-y divide-rule-dark/80">
                 {filteredRiders.length === 0 ? (
                   <tr>
                     <td
                       colSpan={7}
-                      className="px-4 py-8 text-center text-[13px] text-soft-dark"
+                      className="px-4 py-10 text-center text-[13px] text-soft-dark"
                     >
                       No riders match the current filters.
                     </td>
@@ -308,20 +310,20 @@ export function RidersModule() {
                         onClick={() => setSelectedRiderId(rider.id)}
                         className={cn(
                           "cursor-pointer transition-colors hover:bg-track-dark/70",
-                          selected && "bg-track-dark",
+                          selected && "bg-mint/45",
                         )}
                       >
-                        <td className="px-4 py-2.5 font-semibold tabular-nums text-surface">
+                        <td className="px-4 py-3.5 font-semibold tabular-nums text-surface">
                           {rider.name}
                           <span className="ml-1.5 text-[12px] font-normal text-soft-dark">
                             ({rider.currentSpeedKmh.toFixed(0)} km/h)
                           </span>
                         </td>
-                        <td className="px-4 py-2.5 text-soft-dark">{loc}</td>
-                        <td className="px-4 py-2.5">
+                        <td className="px-4 py-3.5 text-soft-dark">{loc}</td>
+                        <td className="px-4 py-3.5">
                           <span
                             className={cn(
-                              "inline-flex rounded-full px-2.5 py-0.5 text-[12px] font-medium",
+                              "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[12px] font-medium",
                               rider.status === "IDLE"
                                 ? TELEMETRY_TONE_BADGE.healthy
                                 : rider.status === "DELIVERING_BATCH"
@@ -331,17 +333,29 @@ export function RidersModule() {
                                     : TELEMETRY_TONE_BADGE.neutral,
                             )}
                           >
+                            <span
+                              className={cn(
+                                "h-1.5 w-1.5 rounded-full",
+                                rider.status === "IDLE"
+                                  ? "bg-ok"
+                                  : rider.status === "DELIVERING_BATCH"
+                                    ? "bg-rain"
+                                    : rider.status === "ON_BREAK"
+                                      ? "bg-pulse"
+                                      : "bg-base",
+                              )}
+                            />
                             {RIDER_STATUS_LABEL[rider.status] ?? rider.status}
                           </span>
                         </td>
-                        <td className="px-4 py-2.5 tabular-nums text-surface">
+                        <td className="px-4 py-3.5 tabular-nums text-surface">
                           {rider.assignedOrderIds.length > 0
                             ? rider.assignedOrderIds
                                 .map((id) => `#${id}`)
                                 .join(", ")
                             : "None"}
                         </td>
-                        <td className="px-4 py-2.5">
+                        <td className="px-4 py-3.5">
                           <div className="flex items-center gap-2">
                             <div className="relative h-2 w-16 overflow-hidden rounded-full bg-track-dark">
                               <div
@@ -357,7 +371,7 @@ export function RidersModule() {
                             </span>
                           </div>
                         </td>
-                        <td className="px-4 py-2.5">
+                        <td className="px-4 py-3.5">
                           {delay.isDelayed ? (
                             <span className="font-medium text-alarm-text">
                               {delay.reason} (+{delay.delayMinutes}m)
@@ -366,14 +380,14 @@ export function RidersModule() {
                             <span className="text-ok-text">{delay.reason}</span>
                           )}
                         </td>
-                        <td className="px-4 py-2.5 text-right">
+                        <td className="px-4 py-3.5 text-right">
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
                               viewEntityOnMap({ type: "rider", id: rider.id });
                             }}
-                            className="inline-flex h-8 items-center gap-1 rounded-[6px] border border-rule-dark bg-track-dark px-2.5 text-[12px] font-medium text-teal-text hover:border-surface"
+                            className="inline-flex h-8 items-center gap-1 rounded-[8px] border border-rule-dark bg-track-dark px-2.5 text-[12px] font-medium text-teal-text hover:border-surface"
                           >
                             <Compass className="h-3 w-3" />
                             Map
@@ -390,7 +404,7 @@ export function RidersModule() {
 
         {/* Rider Detail Panel with Style Guide Work-Time Guardrail Gauge */}
         {inspectedRider && (
-          <aside className="space-y-4 rounded-[6px] border border-rule-dark bg-panel-dark p-4 xl:col-span-4">
+          <aside className="space-y-4 rounded-[14px] border border-rule-dark bg-panel-dark p-5 shadow-[0_1px_2px_rgba(25,44,38,0.04)] xl:col-span-4">
             <div className="flex items-start justify-between border-b border-rule-dark pb-3">
               <div>
                 <span className="text-[12px] font-medium text-teal-text">

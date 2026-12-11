@@ -11,6 +11,7 @@ import {
   Package,
   Store,
 } from "lucide-react";
+import { PulseWorkloadTreemap } from "@/components/ui/analytics-primitives";
 import { TELEMETRY_TONE_BADGE } from "@/constants";
 import { cn } from "@/lib";
 import { buildStoreInventoryRows } from "@/services/simulation/operationalAdapter";
@@ -98,10 +99,28 @@ export function DarkStoresModule() {
     };
   }, [activeStore, snapshot, incidents]);
 
+  const catchmentTreemapItems = useMemo(() => {
+    const palette: { color: string; ink: "light" | "dark" }[] = [
+      { color: "#202D29", ink: "light" },
+      { color: "#477D85", ink: "light" },
+      { color: "#718F70", ink: "light" },
+      { color: "#E5AD48", ink: "dark" },
+      { color: "#9DB2A6", ink: "dark" },
+    ];
+    return snapshot.stores.map((st, idx) => ({
+      id: String(st.id),
+      name: `${st.code} · ${st.name}`,
+      subtitle: `${Math.round(st.pickerUtilization * 100)}% load · ${st.queueCount} queued`,
+      value: Math.max(1, st.ordersServed),
+      color: palette[idx % palette.length].color,
+      ink: palette[idx % palette.length].ink,
+    }));
+  }, [snapshot.stores]);
+
   return (
     <div className="space-y-4">
       {/* Locality Selector Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[6px] border border-rule-dark bg-panel-dark px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-rule-dark bg-panel-dark px-4 py-3 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
         <div className="flex flex-wrap items-center gap-2">
           <MapPin className="h-4 w-4 text-pulse" />
           <span className="text-[13px] font-medium text-surface">Locality:</span>
@@ -117,10 +136,10 @@ export function DarkStoresModule() {
                 }
               }}
               className={cn(
-                "rounded-full border px-3 py-1 text-[12px] font-medium transition-colors",
+                "rounded-[9px] border px-3 py-1 text-[12px] font-medium transition-colors",
                 selectedLocality === loc
-                  ? "border-surface bg-track-dark text-surface"
-                  : "border-rule-dark bg-panel-dark text-soft-dark hover:text-surface",
+                  ? "border-forest bg-forest text-sidebar-ink"
+                  : "border-rule-dark bg-track-dark text-soft-dark hover:text-surface",
               )}
             >
               {loc}
@@ -128,7 +147,7 @@ export function DarkStoresModule() {
           ))}
         </div>
         <span className="text-[12px] text-soft-dark">
-          Dedicated store fulfillment & inventory workspace
+          Dedicated store fulfillment &amp; inventory workspace
         </span>
       </div>
 
@@ -159,9 +178,9 @@ export function DarkStoresModule() {
               type="button"
               onClick={() => setSelectedStoreId(st.id)}
               className={cn(
-                "rounded-[6px] border p-4 text-left transition-colors",
+                "rounded-[14px] border p-4 text-left shadow-[0_1px_2px_rgba(25,44,38,0.04)] transition-colors",
                 isSelected
-                  ? "border-surface bg-track-dark"
+                  ? "border-forest bg-mint/65 ring-1 ring-forest"
                   : "border-rule-dark bg-panel-dark hover:border-soft-dark",
               )}
             >
@@ -218,7 +237,7 @@ export function DarkStoresModule() {
       {/* Individual Dark Store Workspace */}
       {activeStore && storeDetails && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-4 rounded-[6px] border border-rule-dark bg-panel-dark p-4">
+          <div className="flex flex-wrap items-center justify-between gap-4 rounded-[14px] border border-rule-dark bg-panel-dark p-5 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
             <div className="flex items-start gap-3">
               <div className="flex h-10 w-10 items-center justify-center rounded-[6px] border border-rule-dark bg-track-dark text-pulse">
                 <Store className="h-5 w-5" />
@@ -265,9 +284,9 @@ export function DarkStoresModule() {
             </button>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
             {/* Inventory & SKU Health Table */}
-            <div className="rounded-[6px] border border-rule-dark bg-panel-dark p-4 lg:col-span-7">
+            <div className="rounded-[14px] border border-rule-dark bg-panel-dark p-5 shadow-[0_1px_2px_rgba(25,44,38,0.04)] lg:col-span-7">
               <div className="flex items-center justify-between border-b border-rule-dark pb-2.5">
                 <div className="flex items-center gap-2">
                   <Box className="h-4 w-4 text-pulse" />
@@ -333,11 +352,11 @@ export function DarkStoresModule() {
 
             {/* Picking, Dispatch & Alternatives */}
             <div className="space-y-3 lg:col-span-5">
-              <div className="space-y-3 rounded-[6px] border border-rule-dark bg-panel-dark p-4">
-                <div className="flex items-center gap-2 border-b border-rule-dark pb-2.5">
+              <div className="space-y-3 rounded-[14px] border border-rule-dark bg-mint p-5 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
+                <div className="flex items-center gap-2 border-b border-forest/15 pb-2.5">
                   <Package className="h-4 w-4 text-teal-text" />
                   <h3 className="font-display text-[15px] font-semibold text-surface">
-                    Picking & dispatch capacity
+                    Picking &amp; fulfillment workload share
                   </h3>
                 </div>
 
@@ -349,7 +368,7 @@ export function DarkStoresModule() {
                       {activeStore.activePickers} pickers)
                     </span>
                   </div>
-                  <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-track-dark">
+                  <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-panel-dark">
                     <div
                       className={cn(
                         "h-full rounded-full transition-[width] duration-500",
@@ -367,28 +386,41 @@ export function DarkStoresModule() {
                 </div>
 
                 <dl className="grid grid-cols-3 gap-2 pt-1 text-center text-[13px]">
-                  <div className="rounded-[6px] border border-rule-dark bg-track-dark p-2.5">
+                  <div className="rounded-[10px] border border-rule-dark/80 bg-panel-dark/85 p-2.5">
                     <dt className="text-[12px] text-soft-dark">Queue</dt>
                     <dd className="mt-0.5 font-display text-[20px] font-semibold tabular-nums text-surface">
                       {activeStore.queueCount}
                     </dd>
                   </div>
-                  <div className="rounded-[6px] border border-rule-dark bg-track-dark p-2.5">
+                  <div className="rounded-[10px] border border-rule-dark/80 bg-panel-dark/85 p-2.5">
                     <dt className="text-[12px] text-soft-dark">Picking</dt>
                     <dd className="mt-0.5 font-display text-[20px] font-semibold tabular-nums text-amber-text">
                       {activeStore.pickingCount}
                     </dd>
                   </div>
-                  <div className="rounded-[6px] border border-rule-dark bg-track-dark p-2.5">
+                  <div className="rounded-[10px] border border-rule-dark/80 bg-panel-dark/85 p-2.5">
                     <dt className="text-[12px] text-soft-dark">Ready</dt>
                     <dd className="mt-0.5 font-display text-[20px] font-semibold tabular-nums text-ok-text">
                       {activeStore.packedWaitCount}
                     </dd>
                   </div>
                 </dl>
+
+                <div className="pt-1">
+                  <p className="mb-2 text-[12px] text-soft-dark">
+                    Click any hub tile to switch store workload view
+                  </p>
+                  <PulseWorkloadTreemap
+                    items={catchmentTreemapItems}
+                    heightClass="h-[180px]"
+                    unitLabel="served"
+                    onSelectItem={(id) => setSelectedStoreId(Number(id))}
+                    ariaLabel="Dark store served workload treemap"
+                  />
+                </div>
               </div>
 
-              <div className="space-y-2.5 rounded-[6px] border border-rule-dark bg-panel-dark p-4">
+              <div className="space-y-2.5 rounded-[14px] border border-rule-dark bg-panel-dark p-4 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
                 <div className="flex items-center justify-between border-b border-rule-dark pb-2">
                   <h3 className="font-display text-[15px] font-semibold text-surface">
                     Nearby hub alternatives
