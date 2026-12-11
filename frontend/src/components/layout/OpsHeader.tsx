@@ -1,95 +1,503 @@
 "use client";
 
-import { BellIcon, MenuIcon, SearchIcon } from "./OpsIcons";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Bell,
+  ChevronDown,
+  MapPin,
+  Menu,
+  Pause,
+  Play,
+  Search,
+  Settings,
+  ShieldAlert,
+  UserCheck,
+  X,
+} from "lucide-react";
+import { OPS_NAV_ITEMS } from "@/constants";
+import { cn } from "@/lib";
+import { resolveLocalityForPos } from "@/services/simulation/operationalAdapter";
+import { LOCALITY_FILTERS } from "@/services/simulation/scenarios";
+import { usePulseOps } from "@/stores/PulseOpsContext";
 
 interface OpsHeaderProps {
-  searchQuery: string;
-  onSearchChange: (value: string) => void;
-  alertCount: number;
-  onOpenAlerts: () => void;
   onOpenMobileMenu: () => void;
-  activeSectionLabel: string;
 }
 
-export function OpsHeader({
-  searchQuery,
-  onSearchChange,
-  alertCount,
-  onOpenAlerts,
-  onOpenMobileMenu,
-  activeSectionLabel,
-}: OpsHeaderProps) {
+export function OpsHeader({ onOpenMobileMenu }: OpsHeaderProps) {
+  const {
+    snapshot,
+    activeSection,
+    setActiveSection,
+    isLiveTicking,
+    setIsLiveTicking,
+    selectedLocality,
+    setSelectedLocality,
+    activeIncidentCount,
+    setSelectedOrderId,
+    setSelectedRiderId,
+    setSelectedStoreId,
+    setSelectedMapEntity,
+    viewEntityOnMap,
+  } = usePulseOps();
+
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+
+  const searchRef = useRef<HTMLDivElement>(null);
+  const profileRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (searchRef.current && !searchRef.current.contains(t)) {
+        setSearchOpen(false);
+      }
+      if (profileRef.current && !profileRef.current.contains(t)) {
+        setProfileOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocClick);
+    return () => document.removeEventListener("mousedown", onDocClick);
+  }, []);
+
+  const currentNav = useMemo(
+    () =>
+      OPS_NAV_ITEMS.find((i) => i.id === activeSection) ?? OPS_NAV_ITEMS[0],
+    [activeSection],
+  );
+
+  const groupedResults = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return null;
+
+    const orders = snapshot.activeOrders
+      .filter((o) => {
+        const loc = resolveLocalityForPos(o.pos, o.assignedStoreId).toLowerCase();
+        return (
+          String(o.id).includes(q) ||
+          `#${o.id}`.includes(q) ||
+          o.status.toLowerCase().includes(q) ||
+          loc.includes(q) ||
+          (o.customerLabel?.toLowerCase().includes(q) ?? false)
+        );
+      })
+      .slice(0, 4);
+
+    const riders = snapshot.riders
+      .filter((r) => {
+        const loc = resolveLocalityForPos(
+          r.pos,
+          r.assignedStoreId ?? r.homeStoreId,
+        ).toLowerCase();
+        return (
+          r.name.toLowerCase().includes(q) ||
+          String(r.id).includes(q) ||
+          r.status.toLowerCase().includes(q) ||
+          loc.includes(q) ||
+          r.assignedOrderIds.some((id) => String(id).includes(q))
+        );
+      })
+      .slice(0, 4);
+
+    const stores = snapshot.stores
+      .filter(
+        (s) =>
+          s.code.toLowerCase().includes(q) ||
+          s.name.toLowerCase().includes(q) ||
+          s.zone.toLowerCase().includes(q),
+      )
+      .slice(0, 5);
+
+    const localities = LOCALITY_FILTERS.filter(
+      (loc) => loc !== "All locations" && loc.toLowerCase().includes(q),
+    );
+
+    const total =
+      orders.length + riders.length + stores.length + localities.length;
+
+    return { orders, riders, stores, localities, total };
+  }, [searchQuery, snapshot]);
+
   return (
     <header className="sticky top-0 z-30 border-b border-rule-dark bg-graphite/95 backdrop-blur-md">
-      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 xl:flex-nowrap lg:px-8">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-7">
+        {/* Left: mobile menu + page heading + clock */}
         <div className="flex min-w-0 items-center gap-3">
           <button
             type="button"
             onClick={onOpenMobileMenu}
-            className="rounded-[6px] border border-rule-dark bg-panel-dark p-2 text-surface hover:border-soft-dark lg:hidden"
+            className="flex h-8 w-8 items-center justify-center rounded-[6px] border border-rule-dark bg-panel-dark text-surface hover:border-surface lg:hidden"
             aria-label="Open navigation menu"
           >
-            <MenuIcon className="h-5 w-5" />
+            <Menu className="h-4 w-4" />
           </button>
 
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="truncate font-display text-lg font-bold tracking-tight text-surface sm:text-xl">
-                Operations Control Tower
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="truncate font-display text-[20px] font-semibold leading-tight text-surface">
+                {currentNav.label}
               </h1>
 
-              <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-ok-wash px-2.5 py-0.5 text-xs font-medium text-ok">
-                <span className="h-1.5 w-1.5 rounded-full bg-ok" />
-                Operational · Simulated baseline
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-rain-wash px-2.5 py-0.5 text-[12px] font-medium text-teal-text">
+                <span className="h-2 w-2 rounded-full bg-teal-text" />
+                Simulated twin · {snapshot.clock}
               </span>
             </div>
-
-            <p className="mt-0.5 truncate text-xs text-soft-dark">
-              View:{" "}
-              <span className="font-medium text-surface">
-                {activeSectionLabel}
-              </span>{" "}
-              · South-East Bengaluru cluster (5 dark stores)
+            <p className="hidden truncate text-[13px] text-soft-dark sm:block">
+              {currentNav.description}
             </p>
           </div>
         </div>
 
-        <div className="flex flex-1 items-center justify-end gap-2.5 sm:flex-initial">
-          <div className="relative w-full max-w-xs sm:w-56 xl:w-64">
-            <SearchIcon className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-soft-dark" />
+        {/* Right: Locality filter, Global Search, Play/Pause, Alerts Bell, Shift Lead */}
+        <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2 sm:flex-initial">
+          <div className="hidden h-8 items-center gap-1.5 rounded-[6px] border border-rule-dark bg-panel-dark px-2.5 md:flex">
+            <MapPin className="h-3.5 w-3.5 text-soft-dark" />
+            <label htmlFor="header-locality-select" className="sr-only">
+              Filter region
+            </label>
+            <select
+              id="header-locality-select"
+              value={selectedLocality}
+              onChange={(e) => setSelectedLocality(e.target.value)}
+              className="bg-panel-dark text-[13px] font-medium text-surface focus:outline-none"
+            >
+              <option value="All locations">SE Bengaluru (all 5 stores)</option>
+              {LOCALITY_FILTERS.filter((l) => l !== "All locations").map(
+                (loc) => (
+                  <option key={loc} value={loc}>
+                    {loc}
+                  </option>
+                ),
+              )}
+            </select>
+          </div>
+
+          <div
+            ref={searchRef}
+            className="relative min-w-0 flex-1 sm:w-64 sm:flex-initial"
+          >
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-soft-dark" />
             <input
               type="search"
               value={searchQuery}
-              onChange={(event) => onSearchChange(event.target.value)}
-              placeholder="Search rider, order, or dark store..."
-              aria-label="Search orders, riders, or dark stores"
-              className="h-9 w-full rounded-[6px] border border-rule-dark bg-panel-dark pr-3 pl-9 text-sm text-surface placeholder:text-soft-dark focus:border-pulse focus:outline-none"
+              onFocus={() => setSearchOpen(true)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setSearchOpen(true);
+              }}
+              placeholder="Search order, rider, store..."
+              aria-label="Global entity search"
+              className="h-8 w-full rounded-[6px] border border-rule-dark bg-panel-dark pr-7 pl-8 text-[13px] text-surface placeholder:text-soft-dark focus:border-surface focus:outline-none"
             />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                aria-label="Clear global search"
+                className="absolute top-1/2 right-2 -translate-y-1/2 text-soft-dark hover:text-surface"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+
+            {searchOpen && groupedResults && (
+              <div className="absolute right-0 left-0 z-50 mt-1.5 max-h-96 overflow-y-auto rounded-[6px] border border-rule-dark bg-panel-dark p-2 sm:left-auto sm:w-96">
+                {groupedResults.total === 0 ? (
+                  <p className="px-2 py-4 text-center text-[13px] text-soft-dark">
+                    No matching orders, riders, dark stores, or localities.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {groupedResults.stores.length > 0 && (
+                      <div>
+                        <p className="px-2 pb-1 text-[12px] font-medium text-soft-dark">
+                          Dark stores
+                        </p>
+                        {groupedResults.stores.map((st) => (
+                          <div
+                            key={st.id}
+                            className="flex items-center justify-between rounded-[6px] px-2 py-1.5 text-[13px] hover:bg-track-dark"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedStoreId(st.id);
+                                setActiveSection("dark-stores");
+                                setSearchOpen(false);
+                              }}
+                              className="min-w-0 flex-1 text-left"
+                            >
+                              <span className="font-medium text-surface">
+                                {st.code} · {st.name}
+                              </span>
+                              <span className="ml-2 text-[12px] text-soft-dark">
+                                {st.stockoutActive
+                                  ? "Stock-out"
+                                  : `Queue ${st.queueCount}`}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                viewEntityOnMap({ type: "store", id: st.id });
+                                setSearchOpen(false);
+                              }}
+                              className="ml-2 shrink-0 rounded-[6px] border border-rule-dark px-2 py-0.5 text-[12px] text-teal-text hover:border-surface"
+                            >
+                              Map
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {groupedResults.orders.length > 0 && (
+                      <div>
+                        <p className="px-2 pb-1 text-[12px] font-medium text-soft-dark">
+                          Orders
+                        </p>
+                        {groupedResults.orders.map((ord) => (
+                          <div
+                            key={ord.id}
+                            className="flex items-center justify-between rounded-[6px] px-2 py-1.5 text-[13px] hover:bg-track-dark"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedOrderId(ord.id);
+                                setActiveSection("orders");
+                                setSearchOpen(false);
+                              }}
+                              className="min-w-0 flex-1 text-left"
+                            >
+                              <span className="font-medium tabular-nums text-surface">
+                                #{ord.id}
+                              </span>
+                              <span className="ml-2 text-[12px] text-soft-dark">
+                                {ord.status.replaceAll("_", " ").toLowerCase()} ·{" "}
+                                {resolveLocalityForPos(
+                                  ord.pos,
+                                  ord.assignedStoreId,
+                                )}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                viewEntityOnMap({ type: "order", id: ord.id });
+                                setSearchOpen(false);
+                              }}
+                              className="ml-2 shrink-0 rounded-[6px] border border-rule-dark px-2 py-0.5 text-[12px] text-teal-text hover:border-surface"
+                            >
+                              Map
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {groupedResults.riders.length > 0 && (
+                      <div>
+                        <p className="px-2 pb-1 text-[12px] font-medium text-soft-dark">
+                          Riders
+                        </p>
+                        {groupedResults.riders.map((r) => (
+                          <div
+                            key={r.id}
+                            className="flex items-center justify-between rounded-[6px] px-2 py-1.5 text-[13px] hover:bg-track-dark"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedRiderId(r.id);
+                                setActiveSection("riders");
+                                setSearchOpen(false);
+                              }}
+                              className="min-w-0 flex-1 text-left"
+                            >
+                              <span className="font-medium tabular-nums text-surface">
+                                {r.name}
+                              </span>
+                              <span className="ml-2 text-[12px] text-soft-dark">
+                                {r.status.replaceAll("_", " ").toLowerCase()} ·{" "}
+                                {resolveLocalityForPos(
+                                  r.pos,
+                                  r.assignedStoreId ?? r.homeStoreId,
+                                )}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                viewEntityOnMap({ type: "rider", id: r.id });
+                                setSearchOpen(false);
+                              }}
+                              className="ml-2 shrink-0 rounded-[6px] border border-rule-dark px-2 py-0.5 text-[12px] text-teal-text hover:border-surface"
+                            >
+                              Map
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {groupedResults.localities.length > 0 && (
+                      <div>
+                        <p className="px-2 pb-1 text-[12px] font-medium text-soft-dark">
+                          Localities
+                        </p>
+                        {groupedResults.localities.map((loc) => (
+                          <button
+                            key={loc}
+                            type="button"
+                            onClick={() => {
+                              setSelectedLocality(loc);
+                              setSelectedMapEntity(null);
+                              setActiveSection("live-operations");
+                              setSearchOpen(false);
+                            }}
+                            className="flex w-full items-center justify-between rounded-[6px] px-2 py-1.5 text-left text-[13px] hover:bg-track-dark"
+                          >
+                            <span className="font-medium text-surface">
+                              {loc}
+                            </span>
+                            <span className="text-[12px] text-soft-dark">
+                              Focus on map
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           <button
             type="button"
-            onClick={onOpenAlerts}
-            className="relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[6px] border border-rule-dark bg-panel-dark text-surface transition-colors hover:border-soft-dark"
-            aria-label={`View ${alertCount} active operational alerts`}
-            title="Jump to operational alerts"
+            onClick={() => setIsLiveTicking(!isLiveTicking)}
+            title={
+              isLiveTicking
+                ? "Pause simulated clock"
+                : "Resume simulated clock"
+            }
+            aria-label={
+              isLiveTicking ? "Pause simulated clock" : "Resume simulated clock"
+            }
+            className="hidden h-8 items-center gap-1.5 rounded-[6px] border border-rule-dark bg-panel-dark px-3 text-[13px] font-medium text-surface transition-colors hover:bg-track-dark sm:inline-flex"
           >
-            <BellIcon className="h-4 w-4" />
-            {alertCount > 0 && (
-              <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-alarm px-1 text-[10px] font-semibold text-surface">
-                {alertCount}
+            {isLiveTicking ? (
+              <Pause className="h-3.5 w-3.5 text-pulse" />
+            ) : (
+              <Play className="h-3.5 w-3.5 text-ok-text" />
+            )}
+            <span className="hidden xl:inline">
+              {isLiveTicking ? "Pause" : "Resume"}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveSection("alerts")}
+            className="relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] border border-rule-dark bg-panel-dark text-surface transition-colors hover:bg-track-dark"
+            aria-label={`${activeIncidentCount} active incidents`}
+            title="Open alerts & recovery"
+          >
+            <Bell className="h-4 w-4" />
+            {activeIncidentCount > 0 && (
+              <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-alarm px-1 text-[10px] font-semibold tabular-nums text-[#F7F9F8]">
+                {activeIncidentCount}
               </span>
             )}
           </button>
 
-          <div className="hidden items-center gap-2.5 rounded-[6px] border border-rule-dark bg-panel-dark py-1 pr-3 pl-1.5 sm:flex">
-            <div className="flex h-7 w-7 items-center justify-center rounded-[6px] bg-pulse font-display text-xs font-bold text-ink">
-              OP
-            </div>
-            <div className="leading-tight">
-              <p className="text-xs font-medium text-surface">Shift lead</p>
-              <p className="text-[11px] text-soft-dark">Control desk 01</p>
-            </div>
+          <div ref={profileRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setProfileOpen((p) => !p)}
+              aria-expanded={profileOpen}
+              className="flex h-8 items-center gap-2 rounded-[6px] border border-rule-dark bg-panel-dark pr-2.5 pl-1.5 text-left transition-colors hover:bg-track-dark"
+            >
+              <span className="flex h-5 w-5 items-center justify-center rounded-[4px] bg-pulse-wash text-[11px] font-semibold text-amber-text">
+                SL
+              </span>
+              <span className="hidden text-[13px] font-medium text-surface md:inline">
+                Shift lead
+              </span>
+              <ChevronDown
+                className={cn(
+                  "h-3.5 w-3.5 text-soft-dark transition-transform",
+                  profileOpen && "rotate-180",
+                )}
+              />
+            </button>
+
+            {profileOpen && (
+              <div className="absolute right-0 z-50 mt-1.5 w-72 rounded-[6px] border border-rule-dark bg-panel-dark p-4">
+                <div className="flex items-start justify-between border-b border-rule-dark pb-3">
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <UserCheck className="h-3.5 w-3.5 text-pulse" />
+                      <p className="font-display text-[14px] font-semibold text-surface">
+                        Control desk 01 · Shift lead
+                      </p>
+                    </div>
+                    <p className="mt-0.5 text-[12px] text-soft-dark">
+                      Demo operator profile (no login needed)
+                    </p>
+                  </div>
+                  <span className="rounded-full bg-base-wash px-2 py-0.5 text-[11px] font-medium text-soft-dark">
+                    Demo
+                  </span>
+                </div>
+
+                <dl className="mt-3 space-y-2 text-[13px]">
+                  <div className="flex justify-between">
+                    <dt className="text-soft-dark">Role</dt>
+                    <dd className="font-medium text-surface">
+                      City operations supervisor
+                    </dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-soft-dark">Active shift</dt>
+                    <dd className="font-medium tabular-nums text-surface">
+                      17:30–23:00
+                    </dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-soft-dark">Region</dt>
+                    <dd className="font-medium text-surface">
+                      SE Bengaluru (5 stores)
+                    </dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-soft-dark">Data source</dt>
+                    <dd className="inline-flex items-center gap-1 text-teal-text">
+                      <ShieldAlert className="h-3 w-3" />
+                      Local digital twin
+                    </dd>
+                  </div>
+                </dl>
+
+                <div className="mt-3 border-t border-rule-dark pt-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveSection("settings");
+                      setProfileOpen(false);
+                    }}
+                    className="flex h-8 w-full items-center justify-center gap-1.5 rounded-[6px] border border-rule-dark bg-track-dark text-[13px] font-medium text-surface transition-colors hover:border-surface"
+                  >
+                    <Settings className="h-3.5 w-3.5 text-soft-dark" />
+                    Workspace settings
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>

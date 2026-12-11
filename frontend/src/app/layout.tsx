@@ -32,7 +32,7 @@ export default function RootLayout({
       lang="en"
       className={`${bricolageGrotesque.variable} ${hankenGrotesk.variable}`}
     >
-      <body className="bg-graphite font-body text-surface antialiased">
+      <body className="bg-graphite font-body text-[15px] leading-[1.55] text-surface antialiased">
         {children}
       </body>
     </html>

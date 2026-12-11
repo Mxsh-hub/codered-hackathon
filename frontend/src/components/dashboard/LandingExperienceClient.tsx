@@ -1,462 +1,305 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { LandingCapabilities } from "@/components/dashboard/LandingCapabilities";
 import { LandingHeader } from "@/components/layout/LandingHeader";
-import { SimulatedLogisticsNetwork } from "@/components/maps/SimulatedLogisticsNetwork";
 import { APP_FULL_NAME, APP_NAME } from "@/constants";
-import { cn } from "@/lib";
 import {
-  DISRUPTION_RECOVERY_NARRATIVE,
-  LANDING_SCENARIOS,
-  PULSE_CAPABILITIES,
-  VERIFIED_SC01_BENCHMARKS,
-  type LandingScenarioId,
-} from "@/services/mock/landingNetwork";
+  FULL_PULSE_FLAGS,
+  generateOrderStream,
+  SinglePolicySimulator,
+} from "@/services/simulation/engine";
+import { SCENARIOS } from "@/services/simulation/scenarios";
+import type { PolicySnapshot } from "@/services/simulation/types";
+
+const BengaluruCity3D = dynamic(
+  () =>
+    import("@/three/BengaluruCity3D").then((mod) => ({
+      default: mod.BengaluruCity3D,
+    })),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex h-full w-full items-center justify-center bg-void text-[13px] text-soft-dark">
+        Initializing 3D South-East Bengaluru city preview...
+      </div>
+    ),
+  },
+);
+
+const OPERATIONAL_CHALLENGES = [
+  {
+    problem: "Delivery delays",
+    resolution:
+      "Synchronizes pick completion with rider arrival to eliminate idle waiting at store dispatch bays.",
+  },
+  {
+    problem: "Fragmented dispatch",
+    resolution:
+      "Coordinates store routing, picking priority, and street-level rider assignments in one control loop.",
+  },
+  {
+    problem: "Stock-outs",
+    resolution:
+      "Flags depleted high-velocity SKUs early and supports substitution or secondary-store fulfillment.",
+  },
+  {
+    problem: "Rider shortages",
+    resolution:
+      "Balances fleet utilization across localities with controlled batching and safety break lookahead.",
+  },
+  {
+    problem: "Uneven store workloads",
+    resolution:
+      "Detects over-utilized dark stores and shifts boundary demand smoothly to nearby hubs.",
+  },
+  {
+    problem: "Disruption recovery",
+    resolution:
+      "Adapts route speeds, batch limits, and fulfillment paths during monsoon slowdowns and peak surges.",
+  },
+] as const;
+
+function createPreviewSimulator(): SinglePolicySimulator {
+  const sc = SCENARIOS["SC-01"];
+  const { orders } = generateOrderStream(sc);
+  const sim = new SinglePolicySimulator("pulse", sc, orders, FULL_PULSE_FLAGS);
+  const ticks = Math.floor(682 / (sc.tickSec / 60)); // ~18:22 evening peak preview
+  for (let i = 0; i < ticks; i++) {
+    sim.stepTick();
+  }
+  return sim;
+}
 
 export function LandingExperienceClient() {
-  const [scenarioId, setScenarioId] = useState<LandingScenarioId>("pulse");
+  const simRef = useRef<SinglePolicySimulator | null>(null);
+  if (!simRef.current) {
+    simRef.current = createPreviewSimulator();
+  }
 
-  const activeScenario =
-    LANDING_SCENARIOS.find((item) => item.id === scenarioId) ??
-    LANDING_SCENARIOS[1];
+  const [snapshot, setSnapshot] = useState<PolicySnapshot>(() =>
+    simRef.current!.getSnapshot(),
+  );
+  const snapshotRef = useRef<PolicySnapshot>(snapshot);
+  snapshotRef.current = snapshot;
+
+  useEffect(() => {
+    const mediaReduce = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
+    if (mediaReduce) return;
+
+    const timer = window.setInterval(() => {
+      const sim = simRef.current;
+      if (!sim) return;
+      if (sim.simMin >= 740) {
+        const refreshed = createPreviewSimulator();
+        simRef.current = refreshed;
+        const next = refreshed.getSnapshot();
+        snapshotRef.current = next;
+        setSnapshot(next);
+      } else {
+        sim.stepTick();
+        const next = sim.getSnapshot();
+        snapshotRef.current = next;
+        setSnapshot(next);
+      }
+    }, 1800);
+
+    return () => window.clearInterval(timer);
+  }, []);
 
   return (
-    <div className="telemetry-backdrop flex min-h-screen flex-col text-surface">
+    <div className="flex min-h-screen flex-col bg-graphite text-surface">
       <LandingHeader />
 
-      <main className="mx-auto w-full max-w-7xl flex-1 space-y-16 px-4 py-10 sm:px-6 lg:px-8 lg:py-14">
-        {/* Asymmetric Editorial Hero */}
+      <main className="mx-auto w-full max-w-6xl flex-1 space-y-14 px-4 py-10 sm:px-6 lg:px-8 lg:py-14">
+        {/* Hero Section + Authentic 3D Urban City Preview */}
         <section
           aria-labelledby="hero-heading"
-          className="grid grid-cols-1 gap-8 border-b border-rule-dark pb-10 lg:grid-cols-12 lg:items-end"
+          className="grid grid-cols-1 items-center gap-8 lg:grid-cols-12 lg:gap-10"
         >
-          <div className="space-y-5 lg:col-span-7">
-            <div className="inline-flex items-center gap-2.5 font-mono text-[11px] uppercase tracking-wider text-soft-dark">
+          <div className="space-y-5 lg:col-span-5">
+            <p className="inline-flex items-center gap-2 rounded-full border border-rule-dark bg-panel-dark px-3 py-1 text-[12px] font-medium text-soft-dark">
               <span className="h-2 w-2 rounded-full bg-pulse" />
-              <span>
-                SE-BLR // 5 dark stores // ~66 riders // 3,229 daily orders
-                (SC-01)
-              </span>
-            </div>
+              South-East Bengaluru · Operations platform
+            </p>
 
             <h1
               id="hero-heading"
-              className="font-display text-4xl font-bold leading-[1.04] tracking-tight text-surface sm:text-5xl lg:text-[3.35rem]"
+              className="font-display text-[clamp(30px,4.5vw,44px)] font-bold leading-[1.08] tracking-[-0.01em] text-surface"
             >
-              A smarter way to orchestrate urban deliveries.
+              Intelligent logistics for faster urban deliveries.
             </h1>
 
-            <p className="max-w-2xl text-sm leading-relaxed text-soft-dark sm:text-base">
-              PULSE connects dark stores, delivery partners and customer orders
-              through an intelligent operational network, optimizing logistics
-              with predictive insights and synchronized decision-making.
+            <p className="max-w-[62ch] text-[15px] leading-[1.55] text-soft-dark">
+              PULSE coordinates dark stores, inventory, picking queues, delivery
+              riders, and customer orders within a unified operational network
+              so urban teams can spot bottlenecks early and keep deliveries
+              moving.
             </p>
-          </div>
 
-          <div className="flex flex-col gap-5 lg:col-span-5 lg:pl-6">
-            {/* Unboxed hairline telemetry strip */}
-            <dl className="grid grid-cols-3 divide-x divide-rule-dark border-y border-rule-dark py-3.5">
-              <div className="pr-3">
-                <dt className="font-mono text-[10px] uppercase tracking-wider text-muted-dark">
-                  SC-01 Avg
-                </dt>
-                <dd className="mt-1 font-display text-xl font-semibold text-surface">
-                  9.57 min
-                </dd>
-                <dd className="text-[11px] text-ok-text">-52.2% vs base</dd>
-              </div>
-              <div className="px-3">
-                <dt className="font-mono text-[10px] uppercase tracking-wider text-muted-dark">
-                  Within SLA
-                </dt>
-                <dd className="mt-1 font-display text-xl font-semibold text-surface">
-                  78.48%
-                </dd>
-                <dd className="text-[11px] text-ok-text">+43.8% rel</dd>
-              </div>
-              <div className="pl-3">
-                <dt className="font-mono text-[10px] uppercase tracking-wider text-muted-dark">
-                  Stock-out loss
-                </dt>
-                <dd className="mt-1 font-display text-xl font-semibold text-surface">
-                  0 cancels
-                </dd>
-                <dd className="text-[11px] text-soft-dark">vs 41 Baseline</dd>
-              </div>
-            </dl>
-
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3 pt-1">
               <Link
                 href="/ops"
-                className="inline-flex h-11 items-center justify-center gap-2.5 rounded-[4px] bg-pulse px-5 text-sm font-semibold text-void transition-colors hover:bg-amber-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pulse"
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-[6px] bg-pulse px-4 text-[14px] font-medium text-ink transition-colors hover:bg-pulse-deep hover:text-[#F7F9F8]"
               >
-                <span>Enter operations control tower</span>
+                <span>Enter Operations Control Tower</span>
                 <span aria-hidden="true">→</span>
               </Link>
 
-              <a
-                href="#benchmarks"
-                className="inline-flex h-11 items-center justify-center rounded-[4px] border border-rule-dark bg-panel-dark px-4 text-sm font-medium text-soft-dark transition-colors hover:border-soft-dark hover:text-surface"
+              <Link
+                href="/ops?tab=simulation-lab"
+                className="inline-flex h-10 items-center justify-center rounded-[6px] border border-rule-dark bg-panel-dark px-4 text-[14px] font-medium text-surface transition-colors hover:bg-track-dark"
               >
-                SC-01 evidence ↓
-              </a>
+                Explore simulation lab
+              </Link>
+            </div>
+          </div>
+
+          <div className="lg:col-span-7">
+            <div className="overflow-hidden rounded-[6px] border border-rule-dark bg-panel-dark">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rule-dark px-4 py-2.5 text-[13px]">
+                <span className="font-display text-[15px] font-semibold text-surface">
+                  Interactive 3D urban network preview
+                </span>
+                <span className="text-[13px] text-soft-dark">
+                  Simulated South-East Bengaluru · Drag to orbit
+                </span>
+              </div>
+              <div className="h-[340px] w-full sm:h-[400px]">
+                <BengaluruCity3D
+                  snapshotRef={snapshotRef}
+                  snapshot={snapshot}
+                  cameraPreset="overview"
+                  showStores
+                  showRiders
+                  showDestinations
+                  showRoutes
+                  showLabels
+                />
+              </div>
             </div>
           </div>
         </section>
 
-        {/* Central Interactive Network + Integrated Scenario Console */}
+        {/* Problem & Solution */}
         <section
-          id="network-stage"
-          aria-label="Interactive South-East Bengaluru logistics network"
-          className="grid grid-cols-1 gap-5 xl:grid-cols-12"
+          id="challenges"
+          aria-labelledby="challenges-heading"
+          className="border-t border-rule-dark pt-12"
         >
-          <div className="xl:col-span-8">
-            <SimulatedLogisticsNetwork
-              scenarioId={scenarioId}
-              onSelectScenario={setScenarioId}
-            />
-          </div>
-
-          <aside className="relative flex flex-col justify-between rounded-[4px] border border-rule-dark bg-panel-dark p-5 xl:col-span-4">
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute top-0 right-0 h-2.5 w-2.5 border-t border-r border-pulse/60"
-            />
-
-            <div className="space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rule-dark pb-3.5">
-                <span className="font-mono text-[11px] uppercase tracking-wider text-muted-dark">
-                  Scenario {activeScenario.stepNumber} {"//"} 03
-                </span>
-                <span
-                  className={cn(
-                    "rounded-[4px] border px-2.5 py-0.5 font-mono text-[11px]",
-                    scenarioId === "pulse"
-                      ? "border-pulse/40 bg-pulse-wash text-amber-text"
-                      : scenarioId === "disruption"
-                        ? "border-rain/40 bg-rain-wash text-[#79C7D4]"
-                        : "border-base/40 bg-base-wash text-soft-dark",
-                  )}
-                >
-                  {activeScenario.badgeText}
-                </span>
-              </div>
-
-              <div>
-                <h2 className="font-display text-xl font-semibold leading-snug text-surface">
-                  {activeScenario.title}
-                </h2>
-                <p className="mt-2.5 text-sm leading-relaxed text-soft-dark">
-                  {activeScenario.summary}
-                </p>
-              </div>
-
-              {/* Hairline-divided SC-01 outcome rows */}
-              <div className="divide-y divide-rule-dark border-y border-rule-dark">
-                <div className="flex items-center justify-between py-2.5 text-xs">
-                  <span className="text-soft-dark">Delivery time (SC-01)</span>
-                  <span className="font-display text-sm font-semibold text-surface">
-                    {activeScenario.avgDeliveryLabel}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between py-2.5 text-xs">
-                  <span className="text-soft-dark">Within-SLA rate</span>
-                  <span
-                    className={cn(
-                      "font-medium",
-                      scenarioId === "baseline"
-                        ? "text-soft-dark"
-                        : "text-ok-text",
-                    )}
-                  >
-                    {activeScenario.slaRateLabel}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between py-2.5 text-xs">
-                  <span className="text-soft-dark">Stock-out impact</span>
-                  <span
-                    className={cn(
-                      "font-medium",
-                      scenarioId === "baseline"
-                        ? "text-alarm-text"
-                        : "text-ok-text",
-                    )}
-                  >
-                    {activeScenario.cancellationsLabel}
-                  </span>
-                </div>
-              </div>
-
-              {/* Scenario switcher buttons */}
-              <div className="space-y-1.5">
-                <p className="font-mono text-[10px] uppercase tracking-wider text-muted-dark">
-                  Select dispatch regime
-                </p>
-                {LANDING_SCENARIOS.map((item) => {
-                  const active = item.id === scenarioId;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setScenarioId(item.id)}
-                      className={cn(
-                        "flex w-full items-center justify-between rounded-[4px] border px-3 py-2 text-left text-xs transition-colors",
-                        active
-                          ? "border-pulse/60 bg-track-dark font-semibold text-surface"
-                          : "border-rule-dark bg-void/50 text-soft-dark hover:border-soft-dark/60 hover:text-surface",
-                      )}
-                    >
-                      <span>
-                        <span className="mr-2 font-mono text-[11px] text-amber-text">
-                          {item.stepNumber}
-                        </span>
-                        {item.tabLabel}
-                      </span>
-                      <span aria-hidden="true">→</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="mt-6 border-t border-rule-dark pt-4">
-              <Link
-                href="/ops"
-                className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-[4px] border border-pulse/60 bg-pulse-wash px-4 text-sm font-semibold text-amber-text transition-colors hover:bg-pulse hover:text-void"
-              >
-                <span>Open live control tower view</span>
-                <span aria-hidden="true">→</span>
-              </Link>
-            </div>
-          </aside>
-        </section>
-
-        {/* Asymmetric Verified SC-01 Benchmark Ledger + Stepped Disruption Timeline */}
-        <section
-          id="benchmarks"
-          aria-labelledby="benchmarks-heading"
-          className="space-y-12 border-t border-rule-dark pt-14"
-        >
-          <div className="grid grid-cols-1 gap-10 lg:grid-cols-12">
-            {/* Left Anchor Column */}
-            <div className="space-y-5 lg:col-span-4">
-              <div className="inline-flex items-center gap-2 rounded-[4px] border border-ok/35 bg-ok-wash px-2.5 py-1 font-mono text-[11px] text-ok-text">
-                VERIFIED BENCHMARK // SC-01 · SEED 2026
-              </div>
-
-              <h2
-                id="benchmarks-heading"
-                className="font-display text-2xl font-semibold tracking-tight text-surface sm:text-3xl"
-              >
-                Same seed, same day, two ways of dispatching
-              </h2>
-
-              <p className="text-sm leading-relaxed text-soft-dark">
-                Identical-seed deterministic evaluation across 3,229 orders and
-                5 South-East Bengaluru dark stores comparing{" "}
-                <code className="rounded bg-panel-dark px-1.5 py-0.5 font-mono text-xs text-surface">
-                  BaselinePolicy
-                </code>{" "}
-                against PULSE.
+          <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
+            <div className="lg:col-span-4">
+              <p className="text-[13px] font-medium text-teal-text">
+                Operational challenges
               </p>
-
-              {/* Hero ratio readout */}
-              <div className="border-t border-rule-dark pt-5">
-                <p className="font-mono text-[10px] uppercase tracking-wider text-muted-dark">
-                  Headline delivery reduction
-                </p>
-                <div className="mt-2 flex items-baseline gap-3">
-                  <span className="font-display text-5xl font-bold leading-none text-surface">
-                    9.57
-                  </span>
-                  <span className="text-sm text-soft-dark">
-                    min PULSE vs 20.00 min Baseline
-                  </span>
-                </div>
-                <div className="mt-4 flex items-center gap-5 text-xs text-soft-dark">
-                  <span className="inline-flex items-center gap-2">
-                    <span className="h-2 w-4 rounded-full bg-pulse" />
-                    PULSE (verified)
-                  </span>
-                  <span className="inline-flex items-center gap-2">
-                    <span className="h-2 w-4 rounded-full bg-base" />
-                    Baseline (verified)
-                  </span>
-                </div>
-              </div>
+              <h2
+                id="challenges-heading"
+                className="mt-1 font-display text-[24px] font-semibold leading-[1.2] text-surface"
+              >
+                Built for hyperlocal fulfillment complexity
+              </h2>
+              <p className="mt-3 text-[14px] leading-relaxed text-soft-dark">
+                Quick-commerce operations break down when store picking,
+                inventory, and rider dispatch operate in separate silos. PULSE
+                connects these decisions across every locality.
+              </p>
             </div>
 
-            {/* Right Open Hairline Comparison Ledger */}
-            <div className="border-y border-rule-dark divide-y divide-rule-dark lg:col-span-8">
-              {VERIFIED_SC01_BENCHMARKS.map((metric) => (
-                <article
-                  key={metric.id}
-                  className="grid grid-cols-1 gap-3 py-4 sm:grid-cols-12 sm:items-center sm:gap-4"
+            <div className="grid grid-cols-1 gap-x-8 gap-y-4 border-t border-rule-dark pt-6 sm:grid-cols-2 lg:col-span-8 lg:border-t-0 lg:pt-0">
+              {OPERATIONAL_CHALLENGES.map((item) => (
+                <div
+                  key={item.problem}
+                  className="border-b border-rule-dark pb-4"
                 >
-                  <div className="sm:col-span-5">
-                    <p className="text-sm font-medium text-surface">
-                      {metric.label}
-                    </p>
-                    <p className="mt-0.5 text-xs text-soft-dark">
-                      Baseline: {metric.baselineValue}
-                    </p>
-                  </div>
-
-                  <div className="flex items-baseline justify-between gap-3 sm:col-span-3 sm:justify-start">
-                    <span className="font-display text-2xl font-semibold leading-none text-surface">
-                      {metric.pulseValue}
-                    </span>
-                    <span className="rounded-[4px] border border-ok/35 bg-ok-wash px-2 py-0.5 font-mono text-[11px] text-ok-text">
-                      {metric.deltaLabel}
-                    </span>
-                  </div>
-
-                  <div
-                    className="space-y-1.5 sm:col-span-4"
-                    aria-hidden="true"
-                  >
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-track-dark">
-                      <div
-                        style={{ width: `${metric.pulseBarPercent}%` }}
-                        className="h-full rounded-full bg-pulse transition-[width] duration-500 ease-out"
-                      />
-                    </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-track-dark">
-                      <div
-                        style={{ width: `${metric.baselineBarPercent}%` }}
-                        className="h-full rounded-full bg-base transition-[width] duration-500 ease-out"
-                      />
-                    </div>
-                  </div>
-                </article>
+                  <h3 className="font-display text-[15px] font-semibold text-surface">
+                    {item.problem}
+                  </h3>
+                  <p className="mt-1.5 text-[14px] leading-relaxed text-soft-dark">
+                    {item.resolution}
+                  </p>
+                </div>
               ))}
             </div>
           </div>
-
-          {/* Stepped Horizontal Disruption & Recovery Sequence */}
-          <div className="rounded-[4px] border border-rule-dark bg-panel-dark">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-rule-dark px-5 py-4">
-              <div>
-                <p className="font-mono text-[11px] uppercase tracking-wider text-[#79C7D4]">
-                  {DISRUPTION_RECOVERY_NARRATIVE.scenarioRef}
-                </p>
-                <h3 className="mt-1 font-display text-lg font-semibold text-surface">
-                  {DISRUPTION_RECOVERY_NARRATIVE.problemTitle}
-                </h3>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setScenarioId("disruption");
-                  document
-                    .getElementById("network-stage")
-                    ?.scrollIntoView({ behavior: "smooth" });
-                }}
-                className="h-9 rounded-[4px] border border-rain/50 bg-rain-wash px-3.5 text-xs font-semibold text-[#79C7D4] transition-colors hover:bg-rain hover:text-void"
-              >
-                Inspect Stage 03 on map ↑
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 divide-y divide-rule-dark md:grid-cols-2 md:divide-y-0 lg:grid-cols-4 lg:divide-x">
-              <div className="p-5">
-                <div className="mb-3 h-0.5 w-10 bg-alarm" />
-                <span className="font-mono text-[11px] text-alarm-text">
-                  01 // DISRUPTION TRIGGER
-                </span>
-                <p className="mt-2 text-xs leading-relaxed text-soft-dark">
-                  {DISRUPTION_RECOVERY_NARRATIVE.problemDetail}
-                </p>
-              </div>
-
-              <div className="p-5">
-                <div className="mb-3 h-0.5 w-10 bg-base" />
-                <span className="font-mono text-[11px] text-soft-dark">
-                  02 // BASELINE IMPACT
-                </span>
-                <p className="mt-2 text-xs leading-relaxed text-soft-dark">
-                  {DISRUPTION_RECOVERY_NARRATIVE.affectedImpact}
-                </p>
-              </div>
-
-              <div className="p-5">
-                <div className="mb-3 h-0.5 w-10 bg-pulse" />
-                <span className="font-mono text-[11px] text-amber-text">
-                  03 // PULSE RECOVERY
-                </span>
-                <p className="mt-2 text-xs leading-relaxed text-soft-dark">
-                  {DISRUPTION_RECOVERY_NARRATIVE.recoveryAction}
-                </p>
-              </div>
-
-              <div className="p-5">
-                <div className="mb-3 h-0.5 w-10 bg-ok" />
-                <span className="font-mono text-[11px] text-ok-text">
-                  04 // VERIFIED OUTCOME
-                </span>
-                <p className="mt-2 text-xs leading-relaxed text-soft-dark">
-                  {DISRUPTION_RECOVERY_NARRATIVE.verifiedBenefit}
-                </p>
-              </div>
-            </div>
-          </div>
         </section>
 
-        {/* Editorial Capabilities Index */}
-        <LandingCapabilities capabilities={PULSE_CAPABILITIES} />
+        {/* Four Core Capabilities */}
+        <LandingCapabilities />
 
-        {/* Closing Control Tower Entry Deck */}
+        {/* Product Preview Strip */}
         <section
-          aria-label="Operations control tower entry"
-          className="relative rounded-[4px] border border-rule-dark bg-panel-dark px-6 py-8 sm:px-8"
+          aria-label="Workspace overview"
+          className="rounded-[6px] border border-rule-dark bg-panel-dark p-4 sm:p-6"
         >
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute bottom-0 left-0 h-3 w-3 border-b border-l border-pulse/60"
-          />
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute top-0 right-0 h-3 w-3 border-t border-r border-pulse/60"
-          />
-
-          <div className="flex flex-col items-start justify-between gap-6 md:flex-row md:items-center">
-            <div className="max-w-2xl space-y-1.5">
-              <p className="font-mono text-[11px] uppercase tracking-wider text-amber-text">
-                04 // OPERATIONS WORKSPACE
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-center">
+            <div className="space-y-1.5 lg:col-span-5">
+              <p className="text-[13px] font-medium text-teal-text">
+                Inside the platform
               </p>
-              <h2 className="font-display text-xl font-semibold tracking-tight text-surface sm:text-2xl">
-                Inspect dark-store capacity, order queues, and rider progress
+              <h2 className="font-display text-[22px] font-semibold leading-[1.2] text-surface">
+                Operations Control Tower and Simulation Lab
               </h2>
-              <p className="text-sm leading-relaxed text-soft-dark">
-                Enter the {APP_NAME} Operations Control Tower to inspect the
-                5-store South-East Bengaluru dispatch schematic, active order
-                pipeline, fleet progress, and incident alerts.
+              <p className="text-[14px] leading-relaxed text-soft-dark">
+                Monitor live dark-store workloads, trace delivery routes in 3D
+                or 2D, inspect delayed rider causes, and test operational
+                disruptions in a dedicated replay environment.
               </p>
             </div>
 
-            <Link
-              href="/ops"
-              className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-[4px] bg-pulse px-5 text-sm font-semibold text-void transition-colors hover:bg-amber-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pulse"
-            >
-              <span>Enter operations control tower</span>
-              <span aria-hidden="true">→</span>
-            </Link>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 lg:col-span-7">
+              <Link
+                href="/ops"
+                className="rounded-[6px] border border-rule-dark bg-track-dark p-4 transition-colors hover:border-surface"
+              >
+                <p className="font-display text-[15px] font-semibold text-surface">
+                  3D city overview
+                </p>
+                <p className="mt-1 text-[13px] leading-relaxed text-soft-dark">
+                  Watch active dark stores, street-level riders, and priority
+                  incidents across localities.
+                </p>
+              </Link>
+
+              <Link
+                href="/ops?tab=dark-stores"
+                className="rounded-[6px] border border-rule-dark bg-track-dark p-4 transition-colors hover:border-surface"
+              >
+                <p className="font-display text-[15px] font-semibold text-surface">
+                  Store &amp; order views
+                </p>
+                <p className="mt-1 text-[13px] leading-relaxed text-soft-dark">
+                  Inspect inventory health, picking queues, rider delay reasons,
+                  and recovery timelines.
+                </p>
+              </Link>
+
+              <Link
+                href="/ops?tab=simulation-lab"
+                className="rounded-[6px] border border-rule-dark bg-track-dark p-4 transition-colors hover:border-surface"
+              >
+                <p className="font-display text-[15px] font-semibold text-surface">
+                  Simulation lab
+                </p>
+                <p className="mt-1 text-[13px] leading-relaxed text-soft-dark">
+                  Configure scenarios, replay 3D disruptions, and review verified
+                  benchmark datasets.
+                </p>
+              </Link>
+            </div>
           </div>
         </section>
       </main>
 
       <footer className="border-t border-rule-dark bg-void">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-5 text-xs text-soft-dark sm:px-6 lg:px-8">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-4 text-[13px] text-soft-dark sm:px-6 lg:px-8">
           <span>
             {APP_NAME} — {APP_FULL_NAME}
           </span>
-          <span className="font-mono text-[11px] text-muted-dark">
-            Simulated network schematic · Verified SC-01 benchmarks · Backend
-            telemetry not connected
-          </span>
+          <span>Simulated urban digital twin · South-East Bengaluru</span>
         </div>
       </footer>
     </div>

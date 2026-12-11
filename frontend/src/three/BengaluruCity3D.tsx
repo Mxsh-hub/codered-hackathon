@@ -1,0 +1,1200 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import {
+  ARTERIAL_X_ROADS,
+  ARTERIAL_Z_ROADS,
+} from "@/services/simulation/cityGraph";
+import { BENGALURU_DARK_STORES } from "@/services/simulation/scenarios";
+import type { PolicySnapshot, RiderStatus } from "@/services/simulation/types";
+import type { SelectedMapEntity } from "@/stores/PulseOpsContext";
+import {
+  buildBengaluruCityEnvironment,
+  buildDarkStoreModel,
+  buildRiderModel,
+  KM_TO_WORLD,
+  kmToWorldX,
+  kmToWorldZ,
+  type DarkStoreVisualRig,
+  type RiderVisualRig,
+} from "./cityModels";
+import {
+  createContactShadowTexture,
+  createGroundTextures,
+  createRoadTexture,
+} from "./proceduralTextures";
+
+export type CameraPresetId =
+  | "overview"
+  | "topdown"
+  | "ds0"
+  | "ds1"
+  | "ds2"
+  | "ds3"
+  | "ds4"
+  | "street";
+
+interface BengaluruCity3DProps {
+  snapshotRef: React.MutableRefObject<PolicySnapshot>;
+  snapshot: PolicySnapshot;
+  cameraPreset?: CameraPresetId;
+  cameraPresetTrigger?: number;
+  zoomStepTrigger?: { dir: "in" | "out"; seq: number } | null;
+  selectedEntity?: SelectedMapEntity | null;
+  onSelectEntity?: (entity: SelectedMapEntity | null) => void;
+  showStores?: boolean;
+  showRiders?: boolean;
+  showDestinations?: boolean;
+  showRoutes?: boolean;
+  showBatchedOnly?: boolean;
+  showDelayedOnly?: boolean;
+  showDisruptions?: boolean;
+  showLabels?: boolean;
+  filterLocality?: string;
+  reducedMotion?: boolean;
+  interactive?: boolean;
+}
+
+const CAMERA_PRESETS: Record<
+  CameraPresetId,
+  { pos: [number, number, number]; target: [number, number, number] }
+> = {
+  overview: { pos: [-6, 76, 94], target: [1, 0, 2] },
+  topdown: { pos: [0, 128, 1.5], target: [0, 0, 0] },
+  ds0: {
+    pos: [
+      kmToWorldX(BENGALURU_DARK_STORES[0].pos.x) + 18,
+      24,
+      kmToWorldZ(BENGALURU_DARK_STORES[0].pos.z) + 22,
+    ],
+    target: [
+      kmToWorldX(BENGALURU_DARK_STORES[0].pos.x),
+      1.5,
+      kmToWorldZ(BENGALURU_DARK_STORES[0].pos.z),
+    ],
+  },
+  ds1: {
+    pos: [
+      kmToWorldX(BENGALURU_DARK_STORES[1].pos.x) + 18,
+      24,
+      kmToWorldZ(BENGALURU_DARK_STORES[1].pos.z) + 22,
+    ],
+    target: [
+      kmToWorldX(BENGALURU_DARK_STORES[1].pos.x),
+      1.5,
+      kmToWorldZ(BENGALURU_DARK_STORES[1].pos.z),
+    ],
+  },
+  ds2: {
+    pos: [
+      kmToWorldX(BENGALURU_DARK_STORES[2].pos.x) + 18,
+      24,
+      kmToWorldZ(BENGALURU_DARK_STORES[2].pos.z) + 22,
+    ],
+    target: [
+      kmToWorldX(BENGALURU_DARK_STORES[2].pos.x),
+      1.5,
+      kmToWorldZ(BENGALURU_DARK_STORES[2].pos.z),
+    ],
+  },
+  ds3: {
+    pos: [
+      kmToWorldX(BENGALURU_DARK_STORES[3].pos.x) + 18,
+      24,
+      kmToWorldZ(BENGALURU_DARK_STORES[3].pos.z) + 22,
+    ],
+    target: [
+      kmToWorldX(BENGALURU_DARK_STORES[3].pos.x),
+      1.5,
+      kmToWorldZ(BENGALURU_DARK_STORES[3].pos.z),
+    ],
+  },
+  ds4: {
+    pos: [
+      kmToWorldX(BENGALURU_DARK_STORES[4].pos.x) + 18,
+      24,
+      kmToWorldZ(BENGALURU_DARK_STORES[4].pos.z) + 22,
+    ],
+    target: [
+      kmToWorldX(BENGALURU_DARK_STORES[4].pos.x),
+      1.5,
+      kmToWorldZ(BENGALURU_DARK_STORES[4].pos.z),
+    ],
+  },
+  street: { pos: [-4, 15, 22], target: [-12, 1.5, -6] },
+};
+
+const RIDER_STATUS_COLORS: Record<RiderStatus, number> = {
+  OFF_SHIFT: 0x475569,
+  IDLE: 0x3a9470,
+  APPROACHING_STORE: 0x458996,
+  DELIVERING_SINGLE: 0x458996,
+  DELIVERING_BATCH: 0xd99b26,
+  REPOSITIONING: 0x68859a,
+  ON_BREAK: 0x687785,
+};
+
+const _dummy = new THREE.Object3D();
+const _color = new THREE.Color();
+const _targetSky = new THREE.Color();
+const _camGoalPos = new THREE.Vector3();
+const _camGoalTarget = new THREE.Vector3();
+const _pointerNdc = new THREE.Vector2();
+const _projVec = new THREE.Vector3();
+
+const MAX_ORDER_PINS = 420;
+const MAX_ROUTE_VERTICES = 2800;
+const RAIN_PARTICLE_COUNT = 800;
+
+interface LabelScreenPos {
+  id: number;
+  code: string;
+  zone: string;
+  x: number;
+  y: number;
+  visible: boolean;
+  stockout: boolean;
+  utilPct: number;
+}
+
+/**
+ * Clean 2D SVG fallback rendered automatically if WebGL context cannot be created.
+ */
+function BengaluruCityFallback2D({
+  snapshot,
+  selectedEntity,
+  onSelectEntity,
+  showRoutes,
+}: {
+  snapshot: PolicySnapshot;
+  selectedEntity?: SelectedMapEntity | null;
+  onSelectEntity?: (entity: SelectedMapEntity | null) => void;
+  showRoutes: boolean;
+}) {
+  const toSvg = (kmX: number, kmZ: number) => ({
+    x: ((kmX + 3.0) / 6.0) * 920 + 40,
+    y: ((kmZ + 3.0) / 6.0) * 480 + 40,
+  });
+
+  return (
+    <div className="relative h-full w-full overflow-hidden bg-[#141a22]">
+      <svg
+        viewBox="0 0 1000 560"
+        className="h-full w-full select-none"
+        role="img"
+        aria-label="Simulated 2D South-East Bengaluru operations map fallback"
+      >
+        <rect width="1000" height="560" fill="#DCE3E0" />
+        {ARTERIAL_X_ROADS.map((rx) => {
+          const p = toSvg(rx, 0);
+          return (
+            <line
+              key={`x-${rx}`}
+              x1={p.x}
+              y1={20}
+              x2={p.x}
+              y2={540}
+              stroke="#B8C5C4"
+              strokeWidth="12"
+            />
+          );
+        })}
+        {ARTERIAL_Z_ROADS.map((rz) => {
+          const p = toSvg(0, rz);
+          return (
+            <line
+              key={`z-${rz}`}
+              x1={20}
+              y1={p.y}
+              x2={980}
+              y2={p.y}
+              stroke="#B8C5C4"
+              strokeWidth="12"
+            />
+          );
+        })}
+        {showRoutes &&
+          snapshot.activeOrders.slice(0, 60).map((ord) => {
+            if (!ord.routePoints || ord.routePoints.length < 2) return null;
+            const d = ord.routePoints
+              .map((pt, idx) => {
+                const s = toSvg(pt.x, pt.z);
+                return `${idx === 0 ? "M" : "L"} ${s.x.toFixed(1)} ${s.y.toFixed(1)}`;
+              })
+              .join(" ");
+            return (
+              <path
+                key={ord.id}
+                d={d}
+                fill="none"
+                stroke={ord.batchSize > 1 ? "#E8A317" : "#2F7F86"}
+                strokeWidth="2"
+                strokeOpacity="0.7"
+              />
+            );
+          })}
+        {snapshot.stores.map((st) => {
+          const p = toSvg(st.pos.x, st.pos.z);
+          const sel =
+            selectedEntity?.type === "store" && selectedEntity.id === st.id;
+          return (
+            <g
+              key={st.id}
+              transform={`translate(${p.x}, ${p.y})`}
+              onClick={() => onSelectEntity?.({ type: "store", id: st.id })}
+              className="cursor-pointer"
+            >
+              <rect
+                x="-12"
+                y="-12"
+                width="24"
+                height="24"
+                rx="4"
+                fill={st.stockoutActive ? "#D2452B" : "#12202B"}
+                stroke={sel ? "#E8A317" : "#F7F9F8"}
+                strokeWidth="2"
+              />
+              <text
+                x="18"
+                y="4"
+                className="fill-[#12202B] text-[12px] font-semibold"
+              >
+                {st.code} {st.zone}
+              </text>
+            </g>
+          );
+        })}
+        {snapshot.riders
+          .filter((r) => r.status !== "OFF_SHIFT")
+          .slice(0, 60)
+          .map((r) => {
+            const p = toSvg(r.pos.x, r.pos.z);
+            return (
+              <circle
+                key={r.id}
+                cx={p.x}
+                cy={p.y}
+                r="4.5"
+                fill={r.batchSize > 1 ? "#2F7F86" : "#E8A317"}
+                stroke="#F7F9F8"
+                strokeWidth="1.5"
+                onClick={() => onSelectEntity?.({ type: "rider", id: r.id })}
+                className="cursor-pointer"
+              />
+            );
+          })}
+      </svg>
+    </div>
+  );
+}
+
+export function BengaluruCity3D({
+  snapshotRef,
+  snapshot,
+  cameraPreset = "overview",
+  cameraPresetTrigger = 0,
+  zoomStepTrigger = null,
+  selectedEntity = null,
+  onSelectEntity,
+  showStores = true,
+  showRiders = true,
+  showDestinations = true,
+  showRoutes = true,
+  showBatchedOnly = false,
+  showDelayedOnly = false,
+  showDisruptions = true,
+  showLabels = true,
+  filterLocality = "All locations",
+  reducedMotion = false,
+  interactive = true,
+}: BengaluruCity3DProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [webglFailed, setWebglFailed] = useState(false);
+  const [storeLabels, setStoreLabels] = useState<LabelScreenPos[]>([]);
+  const [selectedLabel, setSelectedLabel] = useState<{
+    text: string;
+    x: number;
+    y: number;
+  } | null>(null);
+
+  const onSelectRef = useRef(onSelectEntity);
+  onSelectRef.current = onSelectEntity;
+
+  const propsRef = useRef({
+    showStores,
+    showRiders,
+    showDestinations,
+    showRoutes,
+    showBatchedOnly,
+    showDelayedOnly,
+    showDisruptions,
+    showLabels,
+    filterLocality,
+    reducedMotion,
+    selectedEntity,
+  });
+  propsRef.current = {
+    showStores,
+    showRiders,
+    showDestinations,
+    showRoutes,
+    showBatchedOnly,
+    showDelayedOnly,
+    showDisruptions,
+    showLabels,
+    filterLocality,
+    reducedMotion,
+    selectedEntity,
+  };
+
+  const camTransitionRef = useRef<{
+    active: boolean;
+    pos: THREE.Vector3;
+    target: THREE.Vector3;
+  }>({
+    active: false,
+    pos: new THREE.Vector3(...CAMERA_PRESETS.overview.pos),
+    target: new THREE.Vector3(...CAMERA_PRESETS.overview.target),
+  });
+
+  const zoomRequestRef = useRef<"in" | "out" | null>(null);
+
+  useEffect(() => {
+    const preset = CAMERA_PRESETS[cameraPreset] ?? CAMERA_PRESETS.overview;
+    camTransitionRef.current.pos.set(...preset.pos);
+    camTransitionRef.current.target.set(...preset.target);
+    camTransitionRef.current.active = true;
+  }, [cameraPreset, cameraPresetTrigger]);
+
+  useEffect(() => {
+    if (zoomStepTrigger) {
+      zoomRequestRef.current = zoomStepTrigger.dir;
+    }
+  }, [zoomStepTrigger]);
+
+  const localityTargetStoreId = useMemo(() => {
+    if (filterLocality === "All locations") return null;
+    const match = BENGALURU_DARK_STORES.find((s) => s.zone === filterLocality);
+    return match ? match.id : null;
+  }, [filterLocality]);
+  const localityStoreIdRef = useRef<number | null>(localityTargetStoreId);
+  localityStoreIdRef.current = localityTargetStoreId;
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    let renderer: THREE.WebGLRenderer;
+    try {
+      const probeCanvas = document.createElement("canvas");
+      const gl = probeCanvas.getContext("webgl2") ?? probeCanvas.getContext("webgl");
+      if (!gl) {
+        setWebglFailed(true);
+        return;
+      }
+      gl.getExtension("WEBGL_lose_context")?.loseContext();
+
+      const width = Math.max(320, container.clientWidth);
+      const height = Math.max(240, container.clientHeight);
+
+      renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        powerPreference: "high-performance",
+      });
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.1;
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.setSize(width, height, false);
+      renderer.domElement.style.width = "100%";
+      renderer.domElement.style.height = "100%";
+      renderer.domElement.style.display = "block";
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      container.appendChild(renderer.domElement);
+    } catch {
+      setWebglFailed(true);
+      return;
+    }
+
+    const width = Math.max(320, container.clientWidth);
+    const height = Math.max(240, container.clientHeight);
+
+    const scene = new THREE.Scene();
+    const baseSky = new THREE.Color(0xd6dfdc);
+    scene.background = baseSky.clone();
+    scene.fog = new THREE.FogExp2(0xd6dfdc, 0.0034);
+
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
+    const envTex = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environment = envTex;
+    pmremGenerator.dispose();
+
+    const camera = new THREE.PerspectiveCamera(44, width / height, 0.5, 420);
+    camera.position.set(...CAMERA_PRESETS.overview.pos);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(...CAMERA_PRESETS.overview.target);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.07;
+    controls.enableZoom = interactive;
+    controls.enablePan = interactive;
+    controls.enableRotate = interactive;
+    controls.maxPolarAngle = Math.PI / 2 - 0.06;
+    controls.minPolarAngle = 0.02; // Allows true zenith 2D top-down mode
+    controls.minDistance = 16;
+    controls.maxDistance = 165;
+    controls.update();
+
+    const onControlStart = () => {
+      camTransitionRef.current.active = false;
+    };
+    controls.addEventListener("start", onControlStart);
+
+    // Daylight-neutral outdoor lighting so architectural buildings & asphalt roads stay crisp
+    const hemiLight = new THREE.HemisphereLight(0xdce6f0, 0x3b434d, 1.18);
+    scene.add(hemiLight);
+
+    const keyLight = new THREE.DirectionalLight(0xfff6ea, 1.72);
+    keyLight.position.set(48, 82, 42);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.width = 1024;
+    keyLight.shadow.mapSize.height = 1024;
+    keyLight.shadow.camera.near = 10;
+    keyLight.shadow.camera.far = 210;
+    const d = 74;
+    keyLight.shadow.camera.left = -d;
+    keyLight.shadow.camera.right = d;
+    keyLight.shadow.camera.top = d;
+    keyLight.shadow.camera.bottom = -d;
+    keyLight.shadow.bias = -0.0005;
+    keyLight.shadow.normalBias = 0.02;
+    scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight(0x9fb8d1, 0.48);
+    rimLight.position.set(-55, 42, -50);
+    scene.add(rimLight);
+
+    const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
+
+    const { map: groundMap, bumpMap: groundBump } =
+      createGroundTextures(maxAnisotropy);
+    const groundMat = new THREE.MeshStandardMaterial({
+      map: groundMap,
+      bumpMap: groundBump,
+      bumpScale: 0.08,
+      color: 0xffffff,
+      roughness: 0.88,
+      metalness: 0.04,
+    });
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(420, 420), groundMat);
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    const roadTex = createRoadTexture(maxAnisotropy);
+    const { roadMaterials } = buildBengaluruCityEnvironment(
+      scene,
+      roadTex,
+      maxAnisotropy,
+    );
+    const contactShadowTex = createContactShadowTexture();
+
+    const storeRigs: DarkStoreVisualRig[] = [];
+    const pickableProxies: THREE.Object3D[] = [];
+
+    for (const cfg of BENGALURU_DARK_STORES) {
+      const rig = buildDarkStoreModel(
+        cfg.id,
+        cfg.code,
+        cfg.zone,
+        maxAnisotropy,
+        contactShadowTex,
+      );
+      rig.group.position.set(
+        kmToWorldX(cfg.pos.x),
+        0,
+        kmToWorldZ(cfg.pos.z),
+      );
+      scene.add(rig.group);
+      storeRigs.push(rig);
+      pickableProxies.push(rig.hitProxy);
+    }
+
+    const initialRiders = snapshotRef.current.riders;
+    const riderRigs = new Map<number, RiderVisualRig>();
+    const riderSmoothPos = new Map<
+      number,
+      { x: number; z: number; yaw: number }
+    >();
+
+    for (const r of initialRiders) {
+      const rig = buildRiderModel(r.id, contactShadowTex);
+      const wx = kmToWorldX(r.pos.x);
+      const wz = kmToWorldZ(r.pos.z);
+      rig.group.position.set(wx, 0, wz);
+      rig.group.visible = r.status !== "OFF_SHIFT";
+      scene.add(rig.group);
+      riderRigs.set(r.id, rig);
+      riderSmoothPos.set(r.id, { x: wx, z: wz, yaw: 0 });
+      pickableProxies.push(rig.hitProxy);
+    }
+
+    // Subtle destination marker pins
+    const pinGeo = new THREE.OctahedronGeometry(0.42, 0);
+    const pinMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.35,
+      metalness: 0.2,
+    });
+    const orderPinMesh = new THREE.InstancedMesh(
+      pinGeo,
+      pinMat,
+      MAX_ORDER_PINS,
+    );
+    orderPinMesh.frustumCulled = false;
+    orderPinMesh.count = 0;
+    scene.add(orderPinMesh);
+
+    // Dynamic road-following delivery route lines
+    const routePosArr = new Float32Array(MAX_ROUTE_VERTICES * 3);
+    const routeColArr = new Float32Array(MAX_ROUTE_VERTICES * 3);
+    const routeGeo = new THREE.BufferGeometry();
+    routeGeo.setAttribute(
+      "position",
+      new THREE.BufferAttribute(routePosArr, 3),
+    );
+    routeGeo.setAttribute("color", new THREE.BufferAttribute(routeColArr, 3));
+    routeGeo.setDrawRange(0, 0);
+
+    const routeLineMat = new THREE.LineBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.85,
+    });
+    const routeLines = new THREE.LineSegments(routeGeo, routeLineMat);
+    routeLines.frustumCulled = false;
+    scene.add(routeLines);
+
+    // Restrained selection highlight ring
+    const selRing = new THREE.Mesh(
+      new THREE.RingGeometry(1.5, 1.95, 28),
+      new THREE.MeshBasicMaterial({
+        color: 0xd99b26,
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
+      }),
+    );
+    selRing.rotation.x = -Math.PI / 2;
+    selRing.position.y = 0.14;
+    selRing.visible = false;
+    scene.add(selRing);
+
+    // Subtle rain streaks during monsoon window
+    const rainPositions = new Float32Array(RAIN_PARTICLE_COUNT * 2 * 3);
+    for (let i = 0; i < RAIN_PARTICLE_COUNT; i++) {
+      const rx = (Math.random() - 0.5) * 145;
+      const ry = Math.random() * 48;
+      const rz = (Math.random() - 0.5) * 145;
+      const base = i * 6;
+      rainPositions[base] = rx;
+      rainPositions[base + 1] = ry;
+      rainPositions[base + 2] = rz;
+      rainPositions[base + 3] = rx - 0.5;
+      rainPositions[base + 4] = ry - 2.1;
+      rainPositions[base + 5] = rz;
+    }
+    const rainGeo = new THREE.BufferGeometry();
+    rainGeo.setAttribute(
+      "position",
+      new THREE.BufferAttribute(rainPositions, 3),
+    );
+    const rainMat = new THREE.LineBasicMaterial({
+      color: 0x5b7c8e,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    });
+    const rainPoints = new THREE.LineSegments(rainGeo, rainMat);
+    rainPoints.visible = false;
+    scene.add(rainPoints);
+
+    const raycaster = new THREE.Raycaster();
+    let pointerDownPos = { x: 0, y: 0 };
+
+    const onPointerDown = (e: PointerEvent) => {
+      pointerDownPos = { x: e.clientX, y: e.clientY };
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      if (!interactive) return;
+      const moved = Math.hypot(
+        e.clientX - pointerDownPos.x,
+        e.clientY - pointerDownPos.y,
+      );
+      if (moved > 6) return;
+
+      const rect = renderer.domElement.getBoundingClientRect();
+      _pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      _pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(_pointerNdc, camera);
+      const hits = raycaster.intersectObjects(pickableProxies, false);
+      if (hits.length > 0) {
+        const ud = hits[0].object.userData;
+        if (ud.entityType === "store") {
+          onSelectRef.current?.({ type: "store", id: ud.storeId });
+        } else if (ud.entityType === "rider") {
+          onSelectRef.current?.({ type: "rider", id: ud.riderId });
+        }
+      } else {
+        onSelectRef.current?.(null);
+      }
+    };
+
+    renderer.domElement.addEventListener("pointerdown", onPointerDown);
+    renderer.domElement.addEventListener("pointerup", onPointerUp);
+
+    let contextLost = false;
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      contextLost = true;
+    };
+    const onContextRestored = () => {
+      contextLost = false;
+    };
+    renderer.domElement.addEventListener("webglcontextlost", onContextLost);
+    renderer.domElement.addEventListener(
+      "webglcontextrestored",
+      onContextRestored,
+    );
+
+    let lastW = Math.round(width);
+    let lastH = Math.round(height);
+    const resizeObserver = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const w = Math.max(320, Math.round(entry.contentRect.width));
+        const h = Math.max(240, Math.round(entry.contentRect.height));
+        if (w === lastW && h === lastH) continue;
+        lastW = w;
+        lastH = h;
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        renderer.setSize(w, h, false);
+      }
+    });
+    resizeObserver.observe(container);
+
+    let frameId = 0;
+    let disposed = false;
+    let lastTime = performance.now();
+    let labelTickCounter = 0;
+
+    function tick() {
+      if (disposed) return;
+      const now = performance.now();
+      const dt = Math.min(0.1, Math.max(0.008, (now - lastTime) / 1000));
+      lastTime = now;
+
+      if (!contextLost) {
+        const snap = snapshotRef.current;
+        const p = propsRef.current;
+        const locStoreId = localityStoreIdRef.current;
+
+        // Handle zoom step button requests
+        if (zoomRequestRef.current) {
+          const offset = camera.position.clone().sub(controls.target);
+          const factor = zoomRequestRef.current === "in" ? 0.78 : 1.28;
+          const nextDist = THREE.MathUtils.clamp(
+            offset.length() * factor,
+            controls.minDistance,
+            controls.maxDistance,
+          );
+          offset.setLength(nextDist);
+          camera.position.copy(controls.target).add(offset);
+          zoomRequestRef.current = null;
+        }
+
+        if (camTransitionRef.current.active) {
+          const k = p.reducedMotion ? 1 : 1 - Math.exp(-5.5 * dt);
+          _camGoalPos.copy(camTransitionRef.current.pos);
+          _camGoalTarget.copy(camTransitionRef.current.target);
+          camera.position.lerp(_camGoalPos, k);
+          controls.target.lerp(_camGoalTarget, k);
+          if (
+            camera.position.distanceTo(_camGoalPos) < 0.25 &&
+            controls.target.distanceTo(_camGoalTarget) < 0.25
+          ) {
+            camera.position.copy(_camGoalPos);
+            controls.target.copy(_camGoalTarget);
+            camTransitionRef.current.active = false;
+          }
+        }
+        controls.update();
+
+        // Neutral daylight-to-overcast lighting transition
+        const raining = snap.isRaining && p.showDisruptions;
+        _targetSky.setHex(raining ? 0xb5c2c5 : 0xd6dfdc);
+        if (scene.background instanceof THREE.Color) {
+          scene.background.lerp(_targetSky, 1 - Math.exp(-3 * dt));
+        }
+        if (scene.fog instanceof THREE.FogExp2) {
+          scene.fog.color.lerp(_targetSky, 1 - Math.exp(-3 * dt));
+          scene.fog.density = THREE.MathUtils.damp(
+            scene.fog.density,
+            raining ? 0.0048 : 0.0034,
+            3,
+            dt,
+          );
+        }
+
+        const targetRoadRough = raining ? 0.3 : 0.78;
+        for (const rm of roadMaterials) {
+          rm.roughness = THREE.MathUtils.damp(
+            rm.roughness,
+            targetRoadRough,
+            3,
+            dt,
+          );
+        }
+
+        rainPoints.visible = raining && !p.reducedMotion;
+        if (rainPoints.visible) {
+          const posAttr = rainGeo.getAttribute(
+            "position",
+          ) as THREE.BufferAttribute;
+          const arr = posAttr.array as Float32Array;
+          const dxRain = -10 * dt;
+          const dyRain = -46 * dt;
+          for (let i = 0; i < RAIN_PARTICLE_COUNT; i++) {
+            const base = i * 6;
+            let x = arr[base] + dxRain;
+            let y = arr[base + 1] + dyRain;
+            if (y < 0) {
+              y = 45 + (i % 7);
+              x = ((i * 37) % 145) - 72.5;
+            }
+            arr[base] = x;
+            arr[base + 1] = y;
+            arr[base + 3] = x - 0.5;
+            arr[base + 4] = y - 2.1;
+          }
+          posAttr.needsUpdate = true;
+        }
+
+        // Update 5 Dark Stores
+        for (let i = 0; i < storeRigs.length; i++) {
+          const rig = storeRigs[i];
+          const st = snap.stores[i];
+          if (!st) continue;
+
+          rig.group.visible = p.showStores;
+          const isSelectedStore =
+            p.selectedEntity?.type === "store" &&
+            p.selectedEntity.id === st.id;
+          const hex =
+            st.stockoutActive && p.showDisruptions
+              ? 0xd2452b
+              : isSelectedStore
+                ? 0xe8a317
+                : st.pickerUtilization > 0.78
+                  ? 0xe8a317
+                  : 0x2e7d5b;
+
+          rig.ringMat.color.setHex(hex);
+          rig.ringMat.opacity =
+            locStoreId !== null && locStoreId !== st.id ? 0.25 : 0.72;
+          rig.beaconCapMat.color.setHex(hex);
+          rig.beaconCapMat.emissive.setHex(hex);
+          rig.stockoutHalo.visible = st.stockoutActive && p.showDisruptions;
+        }
+
+        // Update Riders along road-following routes
+        const lerpAlpha = p.reducedMotion ? 1 : 1 - Math.exp(-8.5 * dt);
+        for (const r of snap.riders) {
+          const rig = riderRigs.get(r.id);
+          if (!rig) continue;
+
+          let visible = p.showRiders && r.status !== "OFF_SHIFT";
+          if (visible && locStoreId !== null && r.assignedStoreId !== locStoreId && r.homeStoreId !== locStoreId) {
+            visible = false;
+          }
+          if (visible && p.showBatchedOnly && r.batchSize <= 1) {
+            visible = false;
+          }
+          if (visible && p.showDelayedOnly) {
+            const hasDelayed = snap.activeOrders.some(
+              (o) =>
+                r.assignedOrderIds.includes(o.id) &&
+                snap.simMin > o.deadlineMin - 1.0,
+            );
+            if (!hasDelayed) visible = false;
+          }
+
+          rig.group.visible = visible;
+          if (!visible) continue;
+
+          const targetX = kmToWorldX(r.pos.x);
+          const targetZ = kmToWorldZ(r.pos.z);
+          const smooth = riderSmoothPos.get(r.id)!;
+
+          const dx = targetX - smooth.x;
+          const dz = targetZ - smooth.z;
+          if (Math.hypot(dx, dz) > 8.0 || p.reducedMotion) {
+            smooth.x = targetX;
+            smooth.z = targetZ;
+          } else {
+            smooth.x += dx * lerpAlpha;
+            smooth.z += dz * lerpAlpha;
+            if (Math.hypot(dx, dz) > 0.04) {
+              const targetYaw = Math.atan2(dx, dz);
+              let diff = targetYaw - smooth.yaw;
+              while (diff > Math.PI) diff -= Math.PI * 2;
+              while (diff < -Math.PI) diff += Math.PI * 2;
+              smooth.yaw += diff * Math.min(1, lerpAlpha * 1.4);
+            }
+          }
+
+          rig.group.position.set(smooth.x, 0, smooth.z);
+          rig.group.rotation.y = smooth.yaw;
+
+          const isSelectedRider =
+            p.selectedEntity?.type === "rider" && p.selectedEntity.id === r.id;
+          const isDelayedRider = snap.activeOrders.some(
+            (o) =>
+              r.assignedOrderIds.includes(o.id) &&
+              snap.simMin > o.deadlineMin - 0.5,
+          );
+          const hex = isSelectedRider
+            ? 0xd99b26
+            : isDelayedRider && p.showDisruptions
+              ? 0xc94a38
+              : (RIDER_STATUS_COLORS[r.status] ?? 0x458996);
+          rig.boxMat.color.setHex(hex);
+          rig.boxMat.emissive.setHex(hex);
+        }
+
+        // Update Order Destination Pins & Routes
+        const orders = snap.activeOrders;
+        let pinCount = 0;
+        let vIdx = 0;
+
+        for (let i = 0; i < orders.length; i++) {
+          const ord = orders[i];
+          if (locStoreId !== null && ord.assignedStoreId !== locStoreId) {
+            continue;
+          }
+          if (p.showBatchedOnly && ord.batchSize <= 1) continue;
+          const slackMin = ord.deadlineMin - snap.simMin;
+          if (p.showDelayedOnly && slackMin > 0.5) continue;
+
+          const wx = kmToWorldX(ord.pos.x);
+          const wz = kmToWorldZ(ord.pos.z);
+
+          if (p.showDestinations && pinCount < MAX_ORDER_PINS) {
+            const scale = ord.isCustomerInjected ? 1.85 : 1.0;
+            _dummy.position.set(wx, 0.75, wz);
+            _dummy.rotation.set(0, 0, 0);
+            _dummy.scale.set(scale, scale * 1.25, scale);
+            _dummy.updateMatrix();
+            orderPinMesh.setMatrixAt(pinCount, _dummy.matrix);
+
+            if (ord.isCustomerInjected) {
+              _color.setHex(0xebb64e);
+            } else if (slackMin < 0 && p.showDisruptions) {
+              _color.setHex(0xc94a38);
+            } else if (ord.batchSize > 1) {
+              _color.setHex(0xd99b26);
+            } else {
+              _color.setHex(0x458996);
+            }
+            orderPinMesh.setColorAt(pinCount, _color);
+            pinCount++;
+          }
+
+          if (
+            p.showRoutes &&
+            ord.routePoints &&
+            ord.routePoints.length >= 2 &&
+            (ord.status === "OUT_FOR_DELIVERY" ||
+              ord.status === "ASSIGNED_JIT")
+          ) {
+            const matchesSel =
+              !p.selectedEntity ||
+              (p.selectedEntity.type === "store" &&
+                p.selectedEntity.id === ord.assignedStoreId) ||
+              (p.selectedEntity.type === "rider" &&
+                p.selectedEntity.id === ord.riderId) ||
+              (p.selectedEntity.type === "order" &&
+                p.selectedEntity.id === ord.id);
+
+            if (!matchesSel && p.selectedEntity) continue;
+
+            const isBatch = ord.batchSize > 1;
+            const isDelayed = slackMin < 0 && p.showDisruptions;
+            const rCol = isDelayed
+              ? 0.79
+              : isBatch || ord.isCustomerInjected
+                ? 0.85
+                : 0.27;
+            const gCol = isDelayed
+              ? 0.29
+              : isBatch || ord.isCustomerInjected
+                ? 0.61
+                : 0.54;
+            const bCol = isDelayed
+              ? 0.22
+              : isBatch || ord.isCustomerInjected
+                ? 0.15
+                : 0.59;
+            const yHeight = ord.isCustomerInjected
+              ? 0.52
+              : isBatch
+                ? 0.34
+                : 0.22;
+
+            for (let k = 0; k < ord.routePoints.length - 1; k++) {
+              if (vIdx + 2 >= MAX_ROUTE_VERTICES) break;
+              const a = ord.routePoints[k];
+              const b = ord.routePoints[k + 1];
+
+              routePosArr[vIdx * 3] = a.x * KM_TO_WORLD;
+              routePosArr[vIdx * 3 + 1] = yHeight;
+              routePosArr[vIdx * 3 + 2] = a.z * KM_TO_WORLD;
+              routeColArr[vIdx * 3] = rCol;
+              routeColArr[vIdx * 3 + 1] = gCol;
+              routeColArr[vIdx * 3 + 2] = bCol;
+              vIdx++;
+
+              routePosArr[vIdx * 3] = b.x * KM_TO_WORLD;
+              routePosArr[vIdx * 3 + 1] = yHeight;
+              routePosArr[vIdx * 3 + 2] = b.z * KM_TO_WORLD;
+              routeColArr[vIdx * 3] = rCol;
+              routeColArr[vIdx * 3 + 1] = gCol;
+              routeColArr[vIdx * 3 + 2] = bCol;
+              vIdx++;
+            }
+          }
+        }
+
+        orderPinMesh.count = pinCount;
+        orderPinMesh.instanceMatrix.needsUpdate = true;
+        if (orderPinMesh.instanceColor)
+          orderPinMesh.instanceColor.needsUpdate = true;
+
+        routeGeo.setDrawRange(0, vIdx);
+        (
+          routeGeo.getAttribute("position") as THREE.BufferAttribute
+        ).needsUpdate = true;
+        (routeGeo.getAttribute("color") as THREE.BufferAttribute).needsUpdate =
+          true;
+
+        // Selection ring + projected HTML labels (throttled every 3 frames for zero React overhead)
+        const sel = p.selectedEntity;
+        let selWorld: THREE.Vector3 | null = null;
+        let selText = "";
+
+        if (sel) {
+          if (sel.type === "store") {
+            const st = snap.stores[sel.id];
+            if (st) {
+              selRing.visible = true;
+              selRing.position.set(
+                kmToWorldX(st.pos.x),
+                0.16,
+                kmToWorldZ(st.pos.z),
+              );
+              selRing.scale.set(3.2, 3.2, 1);
+            }
+          } else if (sel.type === "rider") {
+            const smooth = riderSmoothPos.get(sel.id);
+            const r = snap.riders.find((x) => x.id === sel.id);
+            if (smooth && r && r.status !== "OFF_SHIFT") {
+              selRing.visible = true;
+              selRing.position.set(smooth.x, 0.16, smooth.z);
+              selRing.scale.set(1.0, 1.0, 1);
+              selWorld = new THREE.Vector3(smooth.x, 2.4, smooth.z);
+              selText = `${r.name} · ${r.status.replace(/_/g, " ")}`;
+            } else {
+              selRing.visible = false;
+            }
+          } else if (sel.type === "order") {
+            const ord = snap.activeOrders.find((o) => o.id === sel.id);
+            if (ord) {
+              const ox = kmToWorldX(ord.pos.x);
+              const oz = kmToWorldZ(ord.pos.z);
+              selRing.visible = true;
+              selRing.position.set(ox, 0.16, oz);
+              selRing.scale.set(1.25, 1.25, 1);
+              selWorld = new THREE.Vector3(ox, 2.2, oz);
+              selText = `Order #${ord.id}`;
+            } else {
+              selRing.visible = false;
+            }
+          }
+        } else {
+          selRing.visible = false;
+        }
+
+        renderer.render(scene, camera);
+
+        labelTickCounter++;
+        if (labelTickCounter % 3 === 0) {
+          const cw = containerRef.current?.clientWidth ?? 0;
+          const ch = containerRef.current?.clientHeight ?? 0;
+          if (p.showLabels && p.showStores && cw > 0 && ch > 0) {
+            const nextLabels: LabelScreenPos[] = snap.stores.map((st) => {
+              _projVec.set(
+                kmToWorldX(st.pos.x),
+                6.2,
+                kmToWorldZ(st.pos.z),
+              );
+              _projVec.project(camera);
+              const inFront = _projVec.z < 1;
+              const sx = ((_projVec.x + 1) / 2) * cw;
+              const sy = ((-_projVec.y + 1) / 2) * ch;
+              const inBounds =
+                inFront && sx > 40 && sx < cw - 40 && sy > 20 && sy < ch - 20;
+              return {
+                id: st.id,
+                code: st.code,
+                zone: st.zone,
+                x: Math.round(sx),
+                y: Math.round(sy),
+                visible: inBounds,
+                stockout: st.stockoutActive && p.showDisruptions,
+                utilPct: Math.round(st.pickerUtilization * 100),
+              };
+            });
+            setStoreLabels(nextLabels);
+          } else {
+            setStoreLabels([]);
+          }
+
+          if (selWorld && cw > 0 && ch > 0) {
+            selWorld.project(camera);
+            if (selWorld.z < 1) {
+              setSelectedLabel({
+                text: selText,
+                x: Math.round(((selWorld.x + 1) / 2) * cw),
+                y: Math.round(((-selWorld.y + 1) / 2) * ch),
+              });
+            } else {
+              setSelectedLabel(null);
+            }
+          } else {
+            setSelectedLabel(null);
+          }
+        }
+      }
+
+      frameId = requestAnimationFrame(tick);
+    }
+
+    tick();
+
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(frameId);
+      resizeObserver.disconnect();
+      controls.removeEventListener("start", onControlStart);
+      controls.dispose();
+      renderer.domElement.removeEventListener("pointerdown", onPointerDown);
+      renderer.domElement.removeEventListener("pointerup", onPointerUp);
+      renderer.domElement.removeEventListener(
+        "webglcontextlost",
+        onContextLost,
+      );
+      renderer.domElement.removeEventListener(
+        "webglcontextrestored",
+        onContextRestored,
+      );
+
+      envTex.dispose();
+      groundMap.dispose();
+      groundBump.dispose();
+      roadTex.dispose();
+      contactShadowTex.dispose();
+      pinGeo.dispose();
+      pinMat.dispose();
+      routeGeo.dispose();
+      routeLineMat.dispose();
+      rainGeo.dispose();
+      rainMat.dispose();
+      renderer.dispose();
+      if (renderer.domElement.parentNode === container) {
+        container.removeChild(renderer.domElement);
+      }
+    };
+  }, [snapshotRef, interactive]);
+
+  if (webglFailed) {
+    return (
+      <BengaluruCityFallback2D
+        snapshot={snapshot}
+        selectedEntity={selectedEntity}
+        onSelectEntity={onSelectEntity}
+        showRoutes={showRoutes}
+      />
+    );
+  }
+
+  return (
+    <div
+      ref={containerRef}
+      data-testid="threejs-city-canvas"
+      className="relative h-full w-full overflow-hidden bg-[#d6dfdc]"
+      aria-label="Interactive 3D South-East Bengaluru Urban Logistics Simulation"
+    >
+      {/* Projected Dark-Store Architectural Labels */}
+      {storeLabels.map((lbl) =>
+        lbl.visible ? (
+          <button
+            key={lbl.id}
+            type="button"
+            onClick={() =>
+              interactive && onSelectEntity?.({ type: "store", id: lbl.id })
+            }
+            style={{
+              transform: `translate(${lbl.x}px, ${lbl.y}px) translate(-50%, -100%)`,
+            }}
+            className={`absolute top-0 left-0 z-10 flex items-center gap-1.5 rounded-[6px] border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+              lbl.stockout
+                ? "border-alarm bg-[#F7DBD5]/95 text-[#B2321B]"
+                : selectedEntity?.type === "store" &&
+                    selectedEntity.id === lbl.id
+                  ? "border-[#12202B] bg-[#FBEFD0]/95 text-[#12202B]"
+                  : "border-[#B6C4C3] bg-[#ECF0EE]/95 text-[#12202B] hover:border-[#12202B]"
+            }`}
+          >
+            <span className="font-semibold">{lbl.code}</span>
+            <span className="text-[#475A66]">{lbl.zone}</span>
+            {lbl.stockout && (
+              <span className="rounded-full bg-[#D2452B] px-1.5 text-[10px] font-medium text-[#F7F9F8]">
+                Stock-out
+              </span>
+            )}
+          </button>
+        ) : null,
+      )}
+
+      {/* Selected Rider / Order Floating Callout */}
+      {selectedLabel && (
+        <div
+          style={{
+            transform: `translate(${selectedLabel.x}px, ${selectedLabel.y}px) translate(-50%, -120%)`,
+          }}
+          className="pointer-events-none absolute top-0 left-0 z-10 rounded-[6px] border border-[#12202B] bg-[#ECF0EE]/95 px-2.5 py-1 text-[11px] font-medium text-[#12202B]"
+        >
+          {selectedLabel.text}
+        </div>
+      )}
+    </div>
+  );
+}

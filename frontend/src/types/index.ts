@@ -11,12 +11,15 @@ export type OpsNavSection =
   | "simulation-lab"
   | "settings";
 
+export type OpsNavGroup = "OPERATIONS" | "INTELLIGENCE" | "PREFERENCES";
+
 export type HealthTone = "healthy" | "warning" | "critical" | "neutral";
 
 export interface NavItem {
   id: OpsNavSection;
   label: string;
   description: string;
+  group?: OpsNavGroup;
   badge?: string;
 }
 
@@ -34,15 +37,15 @@ export interface DarkStoreNode {
   code: string;
   name: string;
   zone: string;
-  x: number; // Relative schematic percentage coordinate (0-100)
-  y: number; // Relative schematic percentage coordinate (0-100)
+  x: number;
+  y: number;
   status: HealthTone;
   statusLabel: string;
   activeOrders: number;
   capacityPercent: number;
   stockHealthPercent: number;
   dispatchersOnline: number;
-  simCoordsLabel?: string; // Relative simulator (x, y) km grid reference
+  simCoordsLabel?: string;
 }
 
 export interface RiderMapNode {
@@ -110,7 +113,7 @@ export interface RiderRecord {
   assignedOrders: string[];
   status: "On Route" | "Delayed" | "Picking Up" | "Standby";
   tone: HealthTone;
-  deliveryProgress: number; // 0-100
+  deliveryProgress: number;
   etaLabel: string;
   vehicleType: string;
   continuousWorkMin?: number;
