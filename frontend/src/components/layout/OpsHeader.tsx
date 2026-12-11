@@ -3,19 +3,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Bell,
-  ChevronDown,
   MapPin,
   Menu,
   Pause,
   Play,
   Search,
-  Settings,
-  ShieldAlert,
-  UserCheck,
   X,
 } from "lucide-react";
 import { OPS_NAV_ITEMS } from "@/constants";
-import { cn } from "@/lib";
 import { resolveLocalityForPos } from "@/services/simulation/operationalAdapter";
 import { LOCALITY_FILTERS } from "@/services/simulation/scenarios";
 import { usePulseOps } from "@/stores/PulseOpsContext";
@@ -43,19 +38,14 @@ export function OpsHeader({ onOpenMobileMenu }: OpsHeaderProps) {
 
   const [searchQuery, setSearchQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
-  const [profileOpen, setProfileOpen] = useState(false);
 
   const searchRef = useRef<HTMLDivElement>(null);
-  const profileRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
       const t = e.target as Node;
       if (searchRef.current && !searchRef.current.contains(t)) {
         setSearchOpen(false);
-      }
-      if (profileRef.current && !profileRef.current.contains(t)) {
-        setProfileOpen(false);
       }
     };
     document.addEventListener("mousedown", onDocClick);
@@ -158,7 +148,7 @@ export function OpsHeader({ onOpenMobileMenu }: OpsHeaderProps) {
         </div>
 
         {/* Right controls */}
-        <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2 sm:flex-initial">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2.5 sm:flex-initial">
           <div className="hidden h-9 items-center gap-1.5 rounded-[10px] border border-rule-dark bg-panel-dark px-2.5 md:flex">
             <MapPin className="h-3.5 w-3.5 text-soft-dark" />
             <label htmlFor="header-locality-select" className="sr-only">
@@ -183,7 +173,7 @@ export function OpsHeader({ onOpenMobileMenu }: OpsHeaderProps) {
 
           <div
             ref={searchRef}
-            className="relative min-w-0 flex-1 sm:w-60 sm:flex-initial"
+            className="relative min-w-0 flex-1 sm:w-64 sm:flex-initial lg:w-72"
           >
             <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-soft-dark" />
             <input
@@ -420,91 +410,6 @@ export function OpsHeader({ onOpenMobileMenu }: OpsHeaderProps) {
               </span>
             )}
           </button>
-
-          <div ref={profileRef} className="relative">
-            <button
-              type="button"
-              onClick={() => setProfileOpen((p) => !p)}
-              aria-expanded={profileOpen}
-              className="flex h-9 items-center gap-2 rounded-[10px] border border-rule-dark bg-panel-dark pr-2.5 pl-1.5 text-left transition-colors hover:bg-track-dark"
-            >
-              <span className="flex h-6 w-6 items-center justify-center rounded-[7px] bg-forest text-[11px] font-semibold text-sidebar-ink">
-                SL
-              </span>
-              <span className="hidden text-[13px] font-medium text-surface md:inline">
-                Shift lead
-              </span>
-              <ChevronDown
-                className={cn(
-                  "h-3.5 w-3.5 text-soft-dark transition-transform",
-                  profileOpen && "rotate-180",
-                )}
-              />
-            </button>
-
-            {profileOpen && (
-              <div className="absolute right-0 z-50 mt-1.5 w-72 rounded-[12px] border border-rule-dark bg-panel-dark p-4 shadow-[0_6px_18px_rgba(25,44,38,0.08)]">
-                <div className="flex items-start justify-between border-b border-rule-dark pb-3">
-                  <div>
-                    <div className="flex items-center gap-1.5">
-                      <UserCheck className="h-3.5 w-3.5 text-rain" />
-                      <p className="font-display text-[14px] font-semibold text-surface">
-                        Control desk 01 · Shift lead
-                      </p>
-                    </div>
-                    <p className="mt-0.5 text-[12px] text-soft-dark">
-                      Demo operator profile (no login needed)
-                    </p>
-                  </div>
-                  <span className="rounded-full bg-mint px-2 py-0.5 text-[11px] font-medium text-surface">
-                    Demo
-                  </span>
-                </div>
-
-                <dl className="mt-3 space-y-2 text-[13px]">
-                  <div className="flex justify-between">
-                    <dt className="text-soft-dark">Role</dt>
-                    <dd className="font-medium text-surface">
-                      City operations supervisor
-                    </dd>
-                  </div>
-                  <div className="flex justify-between">
-                    <dt className="text-soft-dark">Active shift</dt>
-                    <dd className="font-medium tabular-nums text-surface">
-                      17:30–23:00
-                    </dd>
-                  </div>
-                  <div className="flex justify-between">
-                    <dt className="text-soft-dark">Region</dt>
-                    <dd className="font-medium text-surface">
-                      SE Bengaluru (5 stores)
-                    </dd>
-                  </div>
-                  <div className="flex justify-between">
-                    <dt className="text-soft-dark">Data source</dt>
-                    <dd className="inline-flex items-center gap-1 text-teal-text">
-                      <ShieldAlert className="h-3 w-3" />
-                      Local digital twin
-                    </dd>
-                  </div>
-                </dl>
-
-                <div className="mt-3 border-t border-rule-dark pt-3">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveSection("settings");
-                      setProfileOpen(false);
-                    }}
-                    className="flex h-8 w-full items-center justify-center gap-1.5 rounded-[8px] border border-rule-dark bg-track-dark text-[13px] font-medium text-surface transition-colors hover:border-surface"
-                  >
-                    <Settings className="h-3.5 w-3.5 text-soft-dark" />
-                    Workspace settings
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
         </div>
       </div>
     </header>
