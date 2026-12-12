@@ -1,14 +1,22 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { AlertTriangle, Compass, Search, X } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowRightLeft,
+  Compass,
+  MapPin,
+  Search,
+  ShieldCheck,
+  Users,
+  X,
+} from "lucide-react";
 import { TELEMETRY_TONE_BADGE } from "@/constants";
 import { cn } from "@/lib";
 import {
   deriveRiderDelayInfo,
   resolveLocalityForPos,
 } from "@/services/simulation/operationalAdapter";
-import { LOCALITY_FILTERS } from "@/services/simulation/scenarios";
 import { usePulseOps } from "@/stores/PulseOpsContext";
 
 const RIDER_STATUS_LABEL: Record<string, string> = {
@@ -25,10 +33,10 @@ function WorkTimeGuardrailGauge({ consecMin }: { consecMin: number }) {
   const overBreakThreshold = consecMin >= 90;
 
   return (
-    <div className="space-y-1.5 rounded-[6px] border border-rule-dark bg-track-dark p-3">
+    <div className="space-y-1.5 rounded-[10px] border border-rule-dark bg-track-dark p-3.5">
       <div className="flex items-baseline justify-between text-[13px]">
-        <span className="text-soft-dark">Continuous work</span>
-        <span className="font-medium tabular-nums text-surface">
+        <span className="text-soft-dark">Continuous work safety</span>
+        <span className="font-semibold tabular-nums text-surface">
           {consecMin.toFixed(1)} min
         </span>
       </div>
@@ -47,7 +55,6 @@ function WorkTimeGuardrailGauge({ consecMin }: { consecMin: number }) {
           )}
           style={{ width: `${pct}%` }}
         />
-        {/* Guardrail tick marks: break at 90 (75%), trip cap 118 (98.3%) */}
         <span
           className="absolute -top-1 h-4 w-px bg-soft-dark"
           style={{ left: "75%" }}
@@ -82,27 +89,91 @@ export function RidersModule() {
 
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
-  const [delayedOnly, setDelayedOnly] = useState(false);
+  const [attentionOnly, setAttentionOnly] = useState(false);
 
-  const fleetSummary = useMemo(() => {
+  // Workforce status & locality balance calculations directly from live twin state
+  const workforceIntel = useMemo(() => {
     const onShift = snapshot.riders.filter((r) => r.status !== "OFF_SHIFT");
-    const available = onShift.filter((r) => r.status === "IDLE").length;
-    const delivering = onShift.filter(
-      (r) =>
-        r.status === "DELIVERING_SINGLE" || r.status === "DELIVERING_BATCH",
+    const idle = onShift.filter((r) => r.status === "IDLE").length;
+    const deliveringSingle = onShift.filter(
+      (r) => r.status === "DELIVERING_SINGLE",
     ).length;
-    const pickingUp = onShift.filter(
-      (r) => r.status === "APPROACHING_STORE",
+    const deliveringBatch = onShift.filter(
+      (r) => r.status === "DELIVERING_BATCH",
     ).length;
-    const delayed = onShift.filter(
-      (r) => deriveRiderDelayInfo(r, snapshot).isDelayed,
+    const approaching = onShift.filter(
+      (r) => r.status === "APPROACHING_STORE" || r.status === "REPOSITIONING",
     ).length;
-    const utilizationPct =
-      onShift.length > 0
-        ? Math.round(((delivering + pickingUp) / onShift.length) * 100)
-        : 0;
+    const onBreak = onShift.filter((r) => r.status === "ON_BREAK").length;
 
-    return { available, delivering, pickingUp, delayed, utilizationPct };
+    const delayedRiders = onShift.filter(
+      (r) => deriveRiderDelayInfo(r, snapshot).isDelayed,
+    );
+    const highFatigueRiders = onShift.filter(
+      (r) => r.consecWorkMin >= 82 && r.status !== "ON_BREAK",
+    );
+
+    const activeDuty = deliveringSingle + deliveringBatch + approaching;
+    const utilizationPct =
+      onShift.length > 0 ? Math.round((activeDuty / onShift.length) * 100) : 0;
+
+    // Locality balancing per hub
+    const zones = snapshot.stores.map((store) => {
+      const zoneRiders = onShift.filter(
+        (r) => (r.assignedStoreId ?? r.homeStoreId) === store.id,
+      );
+      const idleZone = zoneRiders.filter(
+        (r) => r.status === "IDLE" && r.consecWorkMin < 105,
+      ).length;
+      const workingZone = zoneRiders.filter(
+        (r) =>
+          r.status === "DELIVERING_SINGLE" ||
+          r.status === "DELIVERING_BATCH" ||
+          r.status === "APPROACHING_STORE",
+      ).length;
+      const queuedOrders = store.queueCount + store.packedWaitCount;
+
+      const balanceStatus: "Needs relief" | "Surplus standby" | "Balanced" =
+        queuedOrders >= 5 && idleZone <= 1
+          ? "Needs relief"
+          : idleZone >= 3 && queuedOrders <= 4
+            ? "Surplus standby"
+            : "Balanced";
+
+      return {
+        store,
+        total: zoneRiders.length,
+        idleZone,
+        workingZone,
+        queuedOrders,
+        balanceStatus,
+      };
+    });
+
+    const surplusHubs = zones.filter((z) => z.balanceStatus === "Surplus standby");
+    const pressuredHubs = zones.filter((z) => z.balanceStatus === "Needs relief");
+
+    // Top urgent riders for attention-needed strip
+    const attentionList = onShift
+      .map((r) => ({ rider: r, delay: deriveRiderDelayInfo(r, snapshot) }))
+      .filter((x) => x.delay.isDelayed || x.rider.consecWorkMin >= 85)
+      .slice(0, 4);
+
+    return {
+      totalOnShift: onShift.length,
+      idle,
+      deliveringSingle,
+      deliveringBatch,
+      approaching,
+      onBreak,
+      delayedCount: delayedRiders.length,
+      highFatigueCount: highFatigueRiders.length,
+      utilizationPct,
+      zones,
+      surplusHubs,
+      pressuredHubs,
+      attentionList,
+    };
   }, [snapshot]);
 
   const filteredRiders = useMemo(() => {
@@ -116,7 +187,9 @@ export function RidersModule() {
       if (statusFilter !== "ALL" && r.status !== statusFilter) return false;
 
       const delay = deriveRiderDelayInfo(r, snapshot);
-      if (delayedOnly && !delay.isDelayed) return false;
+      if (attentionOnly && !delay.isDelayed && r.consecWorkMin < 85) {
+        return false;
+      }
 
       if (!q) return true;
       return (
@@ -127,7 +200,7 @@ export function RidersModule() {
         r.assignedOrderIds.some((id) => String(id).includes(q))
       );
     });
-  }, [snapshot, query, selectedLocality, statusFilter, delayedOnly]);
+  }, [snapshot, query, selectedLocality, statusFilter, attentionOnly]);
 
   const inspectedRider = useMemo(() => {
     if (selectedRiderId === null) return null;
@@ -139,15 +212,20 @@ export function RidersModule() {
     const assignedOrders = snapshot.activeOrders.filter((o) =>
       rider.assignedOrderIds.includes(o.id),
     );
-    const alternatives = snapshot.riders
+    const reliefCandidates = snapshot.riders
       .filter(
         (other) =>
           other.id !== rider.id &&
           other.status === "IDLE" &&
-          other.homeStoreId === storeId &&
-          other.consecWorkMin < 105,
+          other.consecWorkMin < 95,
       )
-      .slice(0, 3);
+      .sort((a, b) => {
+        const aSame = a.homeStoreId === storeId ? 0 : 1;
+        const bSame = b.homeStoreId === storeId ? 0 : 1;
+        if (aSame !== bSame) return aSame - bSame;
+        return a.consecWorkMin - b.consecWorkMin;
+      })
+      .slice(0, 4);
 
     return {
       rider,
@@ -155,111 +233,315 @@ export function RidersModule() {
       store,
       locality: resolveLocalityForPos(rider.pos, storeId),
       assignedOrders,
-      alternatives,
+      reliefCandidates,
     };
   }, [selectedRiderId, snapshot]);
 
   return (
     <div className="space-y-4">
-      {/* Muted Mint Fleet Summary Panel */}
-      <div className="rounded-[14px] border border-rule-dark bg-mint p-4 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-          <div className="rounded-[10px] border border-rule-dark/80 bg-panel-dark/85 p-3.5">
-            <p className="text-[12px] text-soft-dark">Available riders</p>
-            <p className="mt-1 font-display text-[26px] font-semibold leading-none tabular-nums text-ok-text">
-              {fleetSummary.available}
-            </p>
-          </div>
-          <div className="rounded-[10px] border border-rule-dark/80 bg-panel-dark/85 p-3.5">
-            <p className="text-[12px] text-soft-dark">Delivering</p>
-            <p className="mt-1 font-display text-[26px] font-semibold leading-none tabular-nums text-surface">
-              {fleetSummary.delivering}
-            </p>
-          </div>
-          <div className="rounded-[10px] border border-rule-dark/80 bg-panel-dark/85 p-3.5">
-            <p className="text-[12px] text-soft-dark">Approaching hub</p>
-            <p className="mt-1 font-display text-[26px] font-semibold leading-none tabular-nums text-teal-text">
-              {fleetSummary.pickingUp}
-            </p>
-          </div>
-          <div className="rounded-[10px] border border-rule-dark/80 bg-panel-dark/85 p-3.5">
-            <p className="text-[12px] text-soft-dark">Delayed riders</p>
-            <p
-              className={cn(
-                "mt-1 font-display text-[26px] font-semibold leading-none tabular-nums",
-                fleetSummary.delayed > 0 ? "text-alarm-text" : "text-ok-text",
-              )}
+      {/* 1. Fleet Page Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="font-display text-[20px] font-semibold text-surface">
+            Fleet workforce &amp; locality balancing
+          </h2>
+          <p className="text-[13px] text-soft-dark">
+            Monitor active rider utilization, shift safety limits, corridor delays, and cross-store reassignment capacity.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <span className="rounded-full bg-mint px-3 py-1 text-[12px] font-medium text-surface">
+            {workforceIntel.totalOnShift} riders on shift
+          </span>
+          <span className="rounded-full bg-ok-wash px-3 py-1 text-[12px] font-medium text-ok-text">
+            {workforceIntel.idle} idle standby
+          </span>
+        </div>
+      </div>
+
+      {/* 2. Fleet Health + 3. Locality Balancing & Reassignment Split */}
+      <section
+        aria-label="Workforce health and locality balance"
+        className="grid grid-cols-1 gap-4 xl:grid-cols-12"
+      >
+        {/* Left: Muted Mint Fleet Health & Status Breakdown */}
+        <div className="flex flex-col justify-between space-y-4 rounded-[14px] border border-rule-dark bg-mint p-5 shadow-[0_1px_2px_rgba(25,44,38,0.04)] xl:col-span-5">
+          <div>
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-surface">
+                <Users className="h-4 w-4 text-teal-text" />
+                Fleet utilization
+              </span>
+              <span className="inline-flex items-center gap-1 text-[12px] font-medium text-ok-text">
+                <ShieldCheck className="h-3.5 w-3.5" />
+                Max shift {snapshot.kpis.maxConsecWorkMin.toFixed(0)} / 120m
+              </span>
+            </div>
+
+            <div className="mt-2 flex items-baseline gap-2.5">
+              <span className="font-display text-[36px] font-semibold leading-none tabular-nums text-surface">
+                {workforceIntel.utilizationPct}%
+              </span>
+              <span className="text-[13px] text-soft-dark">
+                active on delivery or hub approach (
+                {snapshot.kpis.ordersPerRiderHour.toFixed(1)} orders/rider-hr)
+              </span>
+            </div>
+
+            {/* Stacked Fleet Mix Bar */}
+            <div
+              className="mt-4 flex h-3 overflow-hidden rounded-full bg-panel-dark"
+              aria-hidden="true"
             >
-              {fleetSummary.delayed}
-            </p>
+              {[
+                {
+                  v: workforceIntel.deliveringBatch,
+                  cls: "bg-rain",
+                  title: "Batched trip",
+                },
+                {
+                  v: workforceIntel.deliveringSingle,
+                  cls: "bg-forest",
+                  title: "Delivering",
+                },
+                {
+                  v: workforceIntel.approaching,
+                  cls: "bg-pulse",
+                  title: "Approaching hub",
+                },
+                {
+                  v: workforceIntel.idle,
+                  cls: "bg-ok",
+                  title: "Idle standby",
+                },
+                {
+                  v: workforceIntel.onBreak,
+                  cls: "bg-alarm",
+                  title: "On break",
+                },
+              ].map((seg) => (
+                <div
+                  key={seg.title}
+                  className={cn(
+                    "h-full transition-[width] duration-500",
+                    seg.cls,
+                  )}
+                  style={{
+                    width: `${(seg.v / Math.max(1, workforceIntel.totalOnShift)) * 100}%`,
+                  }}
+                  title={`${seg.title}: ${seg.v}`}
+                />
+              ))}
+            </div>
           </div>
-          <div className="col-span-2 rounded-[10px] border border-rule-dark/80 bg-panel-dark/85 p-3.5 sm:col-span-1">
-            <p className="text-[12px] text-soft-dark">Fleet use</p>
-            <p className="mt-1 font-display text-[26px] font-semibold leading-none tabular-nums text-amber-text">
-              {fleetSummary.utilizationPct}%
-            </p>
+
+          <div className="grid grid-cols-2 gap-2.5 text-[12px] sm:grid-cols-3">
+            {[
+              {
+                label: "Delivering",
+                count: workforceIntel.deliveringSingle,
+                dot: "bg-forest",
+              },
+              {
+                label: "Batched trip",
+                count: workforceIntel.deliveringBatch,
+                dot: "bg-rain",
+              },
+              {
+                label: "Approaching",
+                count: workforceIntel.approaching,
+                dot: "bg-pulse",
+              },
+              {
+                label: "Idle standby",
+                count: workforceIntel.idle,
+                dot: "bg-ok",
+              },
+              {
+                label: "On break",
+                count: workforceIntel.onBreak,
+                dot: "bg-alarm",
+              },
+              {
+                label: "Near 90m break",
+                count: workforceIntel.highFatigueCount,
+                dot: "bg-alarm",
+              },
+            ].map((item) => (
+              <div
+                key={item.label}
+                className="flex items-center justify-between rounded-[8px] border border-rule-dark/80 bg-panel-dark/85 px-2.5 py-2"
+              >
+                <span className="inline-flex items-center gap-1.5 text-soft-dark">
+                  <span className={cn("h-2 w-2 rounded-full", item.dot)} />
+                  {item.label}
+                </span>
+                <b className="font-semibold tabular-nums text-surface">
+                  {item.count}
+                </b>
+              </div>
+            ))}
           </div>
         </div>
-      </div>
 
-      {/* Filters */}
-      <div className="flex flex-wrap items-center gap-2.5 rounded-[14px] border border-rule-dark bg-panel-dark p-3.5 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
-        <div className="relative min-w-[200px] flex-1">
-          <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-soft-dark" />
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search rider ID (e.g. R-04), order #, or delay reason..."
-            aria-label="Filter riders table"
-            className="h-9 w-full rounded-[9px] border border-rule-dark bg-track-dark pr-3 pl-8 text-[13px] text-surface placeholder:text-soft-dark focus:border-surface focus:outline-none"
-          />
+        {/* Right: Soft Ivory 5-Locality Balancing & Reassignment Matrix */}
+        <div className="space-y-3 rounded-[14px] border border-rule-dark bg-panel-dark p-5 shadow-[0_1px_2px_rgba(25,44,38,0.04)] xl:col-span-7">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rule-dark pb-2.5">
+            <div>
+              <h3 className="font-display text-[16px] font-semibold text-surface">
+                Locality balancing &amp; reassignment readiness
+              </h3>
+              <p className="text-[13px] text-soft-dark">
+                Standby riders vs. store pick queues across all 5 Bengaluru zones
+              </p>
+            </div>
+            {selectedLocality !== "All locations" && (
+              <button
+                type="button"
+                onClick={() => setSelectedLocality("All locations")}
+                className="text-[12px] font-medium text-teal-text hover:underline"
+              >
+                Reset locality filter
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            {workforceIntel.zones.map((z) => {
+              const isZoneSelected = selectedLocality === z.store.zone;
+              return (
+                <button
+                  key={z.store.id}
+                  type="button"
+                  onClick={() =>
+                    setSelectedLocality(
+                      isZoneSelected ? "All locations" : z.store.zone,
+                    )
+                  }
+                  className={cn(
+                    "rounded-[10px] border p-3 text-left transition-colors",
+                    isZoneSelected
+                      ? "border-forest bg-mint/65 ring-1 ring-forest"
+                      : "border-rule-dark bg-track-dark/65 hover:border-soft-dark hover:bg-track-dark",
+                  )}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="text-[13px] font-semibold text-surface">
+                      {z.store.code} · {z.store.zone}
+                    </span>
+                    <span
+                      className={cn(
+                        "shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium",
+                        z.balanceStatus === "Needs relief"
+                          ? "bg-alarm-wash text-alarm-text"
+                          : z.balanceStatus === "Surplus standby"
+                            ? "bg-ok-wash text-ok-text"
+                            : "bg-base-wash text-soft-dark",
+                      )}
+                    >
+                      {z.balanceStatus}
+                    </span>
+                  </div>
+                  <div className="mt-2 flex items-center justify-between text-[12px] tabular-nums text-soft-dark">
+                    <span>
+                      {z.idleZone} idle / {z.total} fleet
+                    </span>
+                    <span>{z.queuedOrders} queued</span>
+                  </div>
+                </button>
+              );
+            })}
+
+            {/* Reassignment Opportunity Card */}
+            <div className="flex flex-col justify-between rounded-[10px] border border-rule-dark bg-track-dark p-3">
+              <div className="flex items-center gap-1.5 text-[12px] font-semibold text-teal-text">
+                <ArrowRightLeft className="h-3.5 w-3.5" />
+                Reassignment cue
+              </div>
+              <p className="mt-1 text-[12px] leading-snug text-surface">
+                {workforceIntel.pressuredHubs.length > 0 &&
+                workforceIntel.surplusHubs.length > 0
+                  ? `${workforceIntel.surplusHubs
+                      .map((h) => h.store.code)
+                      .join(", ")} have standby capacity to relieve ${workforceIntel.pressuredHubs
+                      .map((h) => h.store.code)
+                      .join(", ")}.`
+                  : workforceIntel.idle > 0
+                    ? `${workforceIntel.idle} idle riders available for immediate cross-hub dispatch.`
+                    : "All available riders committed; monitor fatigue approaching 90m."}
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 4. Attention-Needed Strip (Delayed Riders & Near-Break Alerts) */}
+      <section
+        aria-label="Riders needing immediate attention"
+        className="rounded-[14px] border border-rule-dark bg-panel-dark p-4 shadow-[0_1px_2px_rgba(25,44,38,0.04)]"
+      >
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 text-alarm-text" />
+            <h3 className="font-display text-[15px] font-semibold text-surface">
+              Attention needed ({workforceIntel.delayedCount} delayed ·{" "}
+              {workforceIntel.highFatigueCount} near break threshold)
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={() => setAttentionOnly((v) => !v)}
+            className={cn(
+              "rounded-[8px] border px-3 py-1 text-[12px] font-medium transition-colors",
+              attentionOnly
+                ? "border-forest bg-forest text-sidebar-ink"
+                : "border-rule-dark bg-track-dark text-soft-dark hover:text-surface",
+            )}
+          >
+            {attentionOnly ? "Showing attention only" : "Filter roster to attention"}
+          </button>
         </div>
 
-        <select
-          aria-label="Filter riders by locality"
-          value={selectedLocality}
-          onChange={(e) => setSelectedLocality(e.target.value)}
-          className="h-9 rounded-[9px] border border-rule-dark bg-track-dark px-2.5 text-[13px] text-surface focus:outline-none"
-        >
-          {LOCALITY_FILTERS.map((loc) => (
-            <option key={loc} value={loc}>
-              {loc}
-            </option>
-          ))}
-        </select>
+        {workforceIntel.attentionList.length === 0 ? (
+          <p className="text-[13px] text-soft-dark">
+            No delayed or high-fatigue riders flagged across active routes.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+            {workforceIntel.attentionList.map(({ rider, delay }) => (
+              <div
+                key={rider.id}
+                onClick={() => setSelectedRiderId(rider.id)}
+                className="cursor-pointer rounded-[10px] border border-rule-dark bg-alarm-wash/55 p-3 transition-colors hover:border-alarm"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-display text-[14px] font-semibold tabular-nums text-surface">
+                    {rider.name}
+                  </span>
+                  <span className="text-[11px] font-medium tabular-nums text-alarm-text">
+                    {delay.isDelayed
+                      ? `+${delay.delayMinutes}m delay`
+                      : `${Math.round(rider.consecWorkMin)}m work`}
+                  </span>
+                </div>
+                <p className="mt-1 truncate text-[12px] text-surface">
+                  {delay.isDelayed ? delay.reason : "Approaching 90m break"}
+                </p>
+                <p className="mt-0.5 truncate text-[11px] text-soft-dark">
+                  {resolveLocalityForPos(
+                    rider.pos,
+                    rider.assignedStoreId ?? rider.homeStoreId,
+                  )}{" "}
+                  · {rider.assignedOrderIds.length} orders
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
 
-        <select
-          aria-label="Filter riders by status"
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-          className="h-9 rounded-[9px] border border-rule-dark bg-track-dark px-2.5 text-[13px] text-surface focus:outline-none"
-        >
-          <option value="ALL">All statuses</option>
-          <option value="IDLE">Idle</option>
-          <option value="APPROACHING_STORE">Approaching hub</option>
-          <option value="DELIVERING_SINGLE">Delivering</option>
-          <option value="DELIVERING_BATCH">Batched trip</option>
-          <option value="REPOSITIONING">Repositioning</option>
-          <option value="ON_BREAK">On break</option>
-        </select>
-
-        <button
-          type="button"
-          onClick={() => setDelayedOnly((d) => !d)}
-          className={cn(
-            "inline-flex h-9 items-center gap-1.5 rounded-[9px] border px-3 text-[12px] font-medium transition-colors",
-            delayedOnly
-              ? "border-forest bg-forest text-sidebar-ink"
-              : "border-rule-dark bg-track-dark text-soft-dark hover:text-surface",
-          )}
-        >
-          <AlertTriangle className="h-3.5 w-3.5" />
-          Delayed only ({fleetSummary.delayed})
-        </button>
-      </div>
-
-      {/* Table + Rider Inspector Drawer */}
+      {/* 5. Rider Roster Table + 6. Rider Detail & Reassignment Drawer */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
         <div
           className={cn(
@@ -267,14 +549,55 @@ export function RidersModule() {
             inspectedRider ? "xl:col-span-8" : "xl:col-span-12",
           )}
         >
+          {/* Compact Filter Controls Inside Roster Header */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-rule-dark px-4 py-3">
+            <div className="flex items-center gap-2">
+              <h3 className="font-display text-[15px] font-semibold text-surface">
+                Active rider roster
+              </h3>
+              <span className="rounded-full bg-track-dark px-2.5 py-0.5 text-[12px] font-medium tabular-nums text-soft-dark">
+                {filteredRiders.length} riders
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative min-w-[190px] sm:w-56">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-soft-dark" />
+                <input
+                  type="search"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Rider ID, order #, delay..."
+                  aria-label="Filter rider roster"
+                  className="h-8 w-full rounded-[8px] border border-rule-dark bg-track-dark pr-2.5 pl-8 text-[13px] text-surface placeholder:text-soft-dark focus:border-surface focus:outline-none"
+                />
+              </div>
+
+              <select
+                aria-label="Filter riders by status"
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="h-8 rounded-[8px] border border-rule-dark bg-track-dark px-2.5 text-[12px] text-surface focus:outline-none"
+              >
+                <option value="ALL">All work states</option>
+                <option value="IDLE">Idle standby</option>
+                <option value="APPROACHING_STORE">Approaching hub</option>
+                <option value="DELIVERING_SINGLE">Delivering</option>
+                <option value="DELIVERING_BATCH">Batched trip</option>
+                <option value="REPOSITIONING">Repositioning</option>
+                <option value="ON_BREAK">On break</option>
+              </select>
+            </div>
+          </div>
+
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left text-[13px]">
               <thead>
                 <tr className="border-b border-rule-dark bg-track-dark text-[12px] font-medium text-soft-dark">
-                  <th className="px-4 py-3">Rider ID</th>
-                  <th className="px-4 py-3">Locality</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3">Assigned orders</th>
+                  <th className="px-4 py-3">Rider</th>
+                  <th className="px-4 py-3">Zone / hub</th>
+                  <th className="px-4 py-3">Work state</th>
+                  <th className="px-4 py-3">Load</th>
                   <th className="px-4 py-3">Continuous work</th>
                   <th className="px-4 py-3">Delay reason</th>
                   <th className="px-4 py-3 text-right">Map</th>
@@ -293,10 +616,8 @@ export function RidersModule() {
                 ) : (
                   filteredRiders.map((rider) => {
                     const delay = deriveRiderDelayInfo(rider, snapshot);
-                    const loc = resolveLocalityForPos(
-                      rider.pos,
-                      rider.assignedStoreId ?? rider.homeStoreId,
-                    );
+                    const hubId = rider.assignedStoreId ?? rider.homeStoreId;
+                    const loc = resolveLocalityForPos(rider.pos, hubId);
                     const fatiguePct = Math.min(
                       100,
                       Math.round((rider.consecWorkMin / 120) * 100),
@@ -319,7 +640,14 @@ export function RidersModule() {
                             ({rider.currentSpeedKmh.toFixed(0)} km/h)
                           </span>
                         </td>
-                        <td className="px-4 py-3.5 text-soft-dark">{loc}</td>
+                        <td className="px-4 py-3.5">
+                          <span className="font-medium text-surface">
+                            {loc}
+                          </span>
+                          <span className="block text-[11px] text-soft-dark">
+                            Hub DS-{hubId + 1}
+                          </span>
+                        </td>
                         <td className="px-4 py-3.5">
                           <span
                             className={cn(
@@ -353,7 +681,7 @@ export function RidersModule() {
                             ? rider.assignedOrderIds
                                 .map((id) => `#${id}`)
                                 .join(", ")
-                            : "None"}
+                            : "Standby"}
                         </td>
                         <td className="px-4 py-3.5">
                           <div className="flex items-center gap-2">
@@ -387,7 +715,7 @@ export function RidersModule() {
                               e.stopPropagation();
                               viewEntityOnMap({ type: "rider", id: rider.id });
                             }}
-                            className="inline-flex h-8 items-center gap-1 rounded-[8px] border border-rule-dark bg-track-dark px-2.5 text-[12px] font-medium text-teal-text hover:border-surface"
+                            className="inline-flex h-8 items-center gap-1 rounded-[8px] border border-rule-dark bg-track-dark px-2.5 text-[12px] font-medium text-teal-text hover:border-forest"
                           >
                             <Compass className="h-3 w-3" />
                             Map
@@ -402,18 +730,19 @@ export function RidersModule() {
           </div>
         </div>
 
-        {/* Rider Detail Panel with Style Guide Work-Time Guardrail Gauge */}
+        {/* 6. Rider Detail & Reassignment Drawer */}
         {inspectedRider && (
           <aside className="space-y-4 rounded-[14px] border border-rule-dark bg-panel-dark p-5 shadow-[0_1px_2px_rgba(25,44,38,0.04)] xl:col-span-4">
             <div className="flex items-start justify-between border-b border-rule-dark pb-3">
               <div>
                 <span className="text-[12px] font-medium text-teal-text">
-                  Rider inspector
+                  Rider workforce detail
                 </span>
                 <h3 className="font-display text-[20px] font-semibold tabular-nums text-surface">
                   {inspectedRider.rider.name}
                 </h3>
-                <p className="text-[13px] text-soft-dark">
+                <p className="inline-flex items-center gap-1 text-[13px] text-soft-dark">
+                  <MapPin className="h-3.5 w-3.5" />
                   {inspectedRider.locality} · Home hub{" "}
                   {inspectedRider.store?.code ??
                     `DS-${inspectedRider.rider.homeStoreId + 1}`}
@@ -423,7 +752,7 @@ export function RidersModule() {
                 type="button"
                 onClick={() => setSelectedRiderId(null)}
                 aria-label="Close rider detail panel"
-                className="flex h-8 w-8 items-center justify-center rounded-[6px] text-soft-dark hover:bg-track-dark hover:text-surface"
+                className="flex h-8 w-8 items-center justify-center rounded-[8px] text-soft-dark hover:bg-track-dark hover:text-surface"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -433,7 +762,7 @@ export function RidersModule() {
               consecMin={inspectedRider.rider.consecWorkMin}
             />
 
-            <dl className="space-y-2 rounded-[6px] border border-rule-dark bg-track-dark p-3 text-[13px]">
+            <dl className="space-y-2 rounded-[10px] border border-rule-dark bg-track-dark p-3.5 text-[13px]">
               <div className="flex justify-between">
                 <dt className="text-soft-dark">Current speed</dt>
                 <dd className="font-medium tabular-nums text-surface">
@@ -444,6 +773,16 @@ export function RidersModule() {
                 <dt className="text-soft-dark">Completed today</dt>
                 <dd className="font-medium tabular-nums text-surface">
                   {inspectedRider.rider.ordersDelivered} orders
+                </dd>
+              </div>
+              <div className="flex justify-between">
+                <dt className="text-soft-dark">Shift headroom left</dt>
+                <dd className="font-medium tabular-nums text-surface">
+                  {Math.max(
+                    0,
+                    Math.round(90 - inspectedRider.rider.consecWorkMin),
+                  )}{" "}
+                  min before break
                 </dd>
               </div>
               <div className="flex justify-between">
@@ -463,9 +802,9 @@ export function RidersModule() {
               </div>
             </dl>
 
-            <div className="space-y-1.5 rounded-[6px] border border-rule-dark bg-track-dark p-3 text-[13px]">
+            <div className="space-y-1.5 rounded-[10px] border border-rule-dark bg-mint/70 p-3.5 text-[13px]">
               <p className="text-[12px] font-medium text-soft-dark">
-                Operational explanation & recovery
+                Operational explanation &amp; recovery
               </p>
               <p className="leading-relaxed text-surface">
                 {inspectedRider.delay.explanation}
@@ -488,7 +827,7 @@ export function RidersModule() {
                       setSelectedOrderId(o.id);
                       setActiveSection("orders");
                     }}
-                    className="flex w-full items-center justify-between rounded-[6px] border border-rule-dark bg-track-dark px-3 py-2 text-[13px] hover:border-surface"
+                    className="flex w-full items-center justify-between rounded-[9px] border border-rule-dark bg-track-dark px-3 py-2 text-[13px] hover:border-forest"
                   >
                     <span className="font-semibold tabular-nums text-surface">
                       Order #{o.id}
@@ -505,19 +844,26 @@ export function RidersModule() {
               </div>
             )}
 
-            {inspectedRider.alternatives.length > 0 && (
+            {inspectedRider.reliefCandidates.length > 0 && (
               <div className="space-y-1.5">
                 <p className="text-[12px] font-medium text-soft-dark">
-                  Standby hub relief riders
+                  Reassignment &amp; relief candidates
                 </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {inspectedRider.alternatives.map((alt) => (
-                    <span
+                <div className="space-y-1.5">
+                  {inspectedRider.reliefCandidates.map((alt) => (
+                    <button
                       key={alt.id}
-                      className="rounded-full bg-ok-wash px-2.5 py-0.5 text-[12px] font-medium text-ok-text"
+                      type="button"
+                      onClick={() => setSelectedRiderId(alt.id)}
+                      className="flex w-full items-center justify-between rounded-[9px] border border-rule-dark bg-ok-wash/60 px-3 py-1.5 text-left text-[12px] hover:border-ok"
                     >
-                      {alt.name} (idle · {Math.round(alt.consecWorkMin)}m)
-                    </span>
+                      <span className="font-semibold text-surface">
+                        {alt.name} · Hub DS-{alt.homeStoreId + 1}
+                      </span>
+                      <span className="tabular-nums text-ok-text">
+                        Idle · {Math.round(90 - alt.consecWorkMin)}m to break
+                      </span>
+                    </button>
                   ))}
                 </div>
               </div>
@@ -531,10 +877,10 @@ export function RidersModule() {
                   id: inspectedRider.rider.id,
                 })
               }
-              className="flex h-10 w-full items-center justify-center gap-2 rounded-[6px] bg-pulse text-[14px] font-medium text-ink transition-colors hover:bg-pulse-deep hover:text-[#F7F9F8]"
+              className="flex h-10 w-full items-center justify-center gap-2 rounded-[10px] bg-pulse text-[14px] font-semibold text-ink transition-colors hover:bg-pulse-deep hover:text-[#F4F5F0]"
             >
               <Compass className="h-4 w-4" />
-              Locate rider on map
+              Locate rider on live map
             </button>
           </aside>
         )}

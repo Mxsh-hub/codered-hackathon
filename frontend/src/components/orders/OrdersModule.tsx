@@ -1,7 +1,20 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Compass, Filter, Search, ShoppingBag, X } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowRight,
+  ChevronRight,
+  Clock,
+  CloudRain,
+  Compass,
+  PackageCheck,
+  Search,
+  ShoppingBag,
+  Shuffle,
+  X,
+} from "lucide-react";
+import { CustomerOrderDemoModal } from "@/components/customer/CustomerOrderDemoModal";
 import { TELEMETRY_TONE_BADGE } from "@/constants";
 import { cn } from "@/lib";
 import {
@@ -11,14 +24,15 @@ import {
 import { LOCALITY_FILTERS } from "@/services/simulation/scenarios";
 import type { ActiveOrderState } from "@/services/simulation/types";
 import { usePulseOps } from "@/stores/PulseOpsContext";
-import { CustomerOrderDemoModal } from "@/components/customer/CustomerOrderDemoModal";
 
 type OrderFilterMode =
   | "ALL"
-  | "ACTIVE"
-  | "PENDING"
-  | "DELAYED"
+  | "QUEUED_PICK"
+  | "PICKING"
+  | "READY"
+  | "OUT_FOR_DELIVERY"
   | "DELIVERED"
+  | "DELAYED"
   | "DISRUPTED";
 
 const STATUS_LABEL: Record<string, string> = {
@@ -30,6 +44,50 @@ const STATUS_LABEL: Record<string, string> = {
   DELIVERED: "Delivered",
   CANCELLED_STOCKOUT: "Stock-out cancelled",
 };
+
+const PIPELINE_STEPS: Array<{
+  filterKey: OrderFilterMode;
+  label: string;
+  barColor: string;
+  dotColor: string;
+  description: string;
+}> = [
+  {
+    filterKey: "QUEUED_PICK",
+    label: "In queue",
+    barColor: "bg-base",
+    dotColor: "bg-base",
+    description: "Awaiting picker",
+  },
+  {
+    filterKey: "PICKING",
+    label: "Picking",
+    barColor: "bg-pulse",
+    dotColor: "bg-pulse",
+    description: "In dark-store aisles",
+  },
+  {
+    filterKey: "READY",
+    label: "Ready for pickup",
+    barColor: "bg-rain",
+    dotColor: "bg-rain",
+    description: "Packed / rider JIT",
+  },
+  {
+    filterKey: "OUT_FOR_DELIVERY",
+    label: "On the way",
+    barColor: "bg-forest",
+    dotColor: "bg-forest",
+    description: "Last-mile transit",
+  },
+  {
+    filterKey: "DELIVERED",
+    label: "Delivered",
+    barColor: "bg-ok",
+    dotColor: "bg-ok",
+    description: "Completed today",
+  },
+];
 
 export function OrdersModule() {
   const {
@@ -55,24 +113,58 @@ export function OrdersModule() {
     return merged.sort((a, b) => b.placedMin - a.placedMin);
   }, [snapshot.activeOrders, snapshot.recentDelivered]);
 
-  const pipelineCounts = useMemo(() => {
-    let queued = 0;
-    let picking = 0;
-    let ready = 0;
-    let outForDelivery = 0;
-    const delivered = snapshot.kpis.completedOrders;
-    let delayed = 0;
+  const pipelineMetrics = useMemo(() => {
+    const stageOrders: Record<
+      "QUEUED_PICK" | "PICKING" | "READY" | "OUT_FOR_DELIVERY" | "DELIVERED",
+      ActiveOrderState[]
+    > = {
+      QUEUED_PICK: [],
+      PICKING: [],
+      READY: [],
+      OUT_FOR_DELIVERY: [],
+      DELIVERED: snapshot.recentDelivered,
+    };
+
+    let delayedCount = 0;
+    let recoveryAdaptedCount = 0;
+    let rainTransitCount = 0;
 
     for (const o of snapshot.activeOrders) {
-      if (o.status === "QUEUED_PICK") queued++;
-      else if (o.status === "PICKING") picking++;
+      if (o.status === "QUEUED_PICK") stageOrders.QUEUED_PICK.push(o);
+      else if (o.status === "PICKING") stageOrders.PICKING.push(o);
       else if (o.status === "PACKED_WAIT" || o.status === "ASSIGNED_JIT")
-        ready++;
-      else if (o.status === "OUT_FOR_DELIVERY") outForDelivery++;
-      if (deriveOrderDelayInfo(o, snapshot).isDelayed) delayed++;
+        stageOrders.READY.push(o);
+      else if (o.status === "OUT_FOR_DELIVERY") {
+        stageOrders.OUT_FOR_DELIVERY.push(o);
+        if (snapshot.isRaining) rainTransitCount++;
+      }
+
+      if (deriveOrderDelayInfo(o, snapshot).isDelayed) delayedCount++;
+      if (o.wasFailoverStore || o.wasSubstituted || o.wasFlexNudged) {
+        recoveryAdaptedCount++;
+      }
     }
 
-    return { queued, picking, ready, outForDelivery, delivered, delayed };
+    const counts: Record<OrderFilterMode, number> = {
+      ALL: snapshot.activeOrders.length + snapshot.kpis.completedOrders,
+      QUEUED_PICK: stageOrders.QUEUED_PICK.length,
+      PICKING: stageOrders.PICKING.length,
+      READY: stageOrders.READY.length,
+      OUT_FOR_DELIVERY: stageOrders.OUT_FOR_DELIVERY.length,
+      DELIVERED: snapshot.kpis.completedOrders,
+      DELAYED: delayedCount,
+      DISRUPTED: recoveryAdaptedCount,
+    };
+
+    const inFlightTotal = Math.max(1, snapshot.activeOrders.length);
+    return {
+      counts,
+      stageOrders,
+      inFlightTotal,
+      delayedCount,
+      recoveryAdaptedCount,
+      rainTransitCount,
+    };
   }, [snapshot]);
 
   const filteredOrders = useMemo(() => {
@@ -91,23 +183,31 @@ export function OrdersModule() {
 
         const delay = deriveOrderDelayInfo(ord, snapshot);
 
-        if (filterMode === "ACTIVE" && ord.status === "DELIVERED") return false;
+        if (filterMode === "QUEUED_PICK" && ord.status !== "QUEUED_PICK")
+          return false;
+        if (filterMode === "PICKING" && ord.status !== "PICKING") return false;
         if (
-          filterMode === "PENDING" &&
-          ord.status !== "QUEUED_PICK" &&
-          ord.status !== "PICKING" &&
-          ord.status !== "PACKED_WAIT"
+          filterMode === "READY" &&
+          ord.status !== "PACKED_WAIT" &&
+          ord.status !== "ASSIGNED_JIT"
         ) {
           return false;
         }
-        if (filterMode === "DELAYED" && !delay.isDelayed) return false;
+        if (
+          filterMode === "OUT_FOR_DELIVERY" &&
+          ord.status !== "OUT_FOR_DELIVERY"
+        ) {
+          return false;
+        }
         if (filterMode === "DELIVERED" && ord.status !== "DELIVERED")
           return false;
+        if (filterMode === "DELAYED" && !delay.isDelayed) return false;
         if (
           filterMode === "DISRUPTED" &&
           !delay.isDelayed &&
           !ord.wasFailoverStore &&
-          !ord.wasSubstituted
+          !ord.wasSubstituted &&
+          !ord.wasFlexNudged
         ) {
           return false;
         }
@@ -120,6 +220,7 @@ export function OrdersModule() {
           loc.toLowerCase().includes(q) ||
           storeCode.includes(q) ||
           ord.status.toLowerCase().includes(q) ||
+          delay.reason.toLowerCase().includes(q) ||
           (ord.customerLabel?.toLowerCase().includes(q) ?? false)
         );
       })
@@ -135,24 +236,38 @@ export function OrdersModule() {
     const rider = ord.riderId
       ? snapshot.riders.find((r) => r.id === ord.riderId)
       : undefined;
+
+    const stageIdx =
+      ord.status === "QUEUED_PICK"
+        ? 0
+        : ord.status === "PICKING"
+          ? 1
+          : ord.status === "PACKED_WAIT" || ord.status === "ASSIGNED_JIT"
+            ? 2
+            : ord.status === "OUT_FOR_DELIVERY"
+              ? 3
+              : 4;
+
     return {
       ord,
       delay,
       store,
       rider,
+      stageIdx,
       locality: resolveLocalityForPos(ord.pos, ord.assignedStoreId),
     };
   }, [selectedOrderId, allOrders, snapshot]);
 
   return (
     <div className="space-y-4">
+      {/* 1. Order-Centric Page Header + Customer Demo CTA */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="font-display text-[20px] font-semibold text-surface">
-            Fulfillment pipeline &amp; order directory
+            Fulfilment pipeline &amp; order exceptions
           </h2>
           <p className="text-[13px] text-soft-dark">
-            Live synchronization across picking queues, dispatch batching, and corridor exceptions.
+            Track progression from dark-store pick queues to doorstep delivery, surface SLA exceptions, and test live customer checkout.
           </p>
         </div>
 
@@ -168,141 +283,211 @@ export function OrdersModule() {
         </button>
       </div>
 
-      {/* Muted Mint Unified Pipeline Summary */}
-      <div className="rounded-[14px] border border-rule-dark bg-mint p-4 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-          {[
-            {
-              label: "In queue",
-              value: pipelineCounts.queued,
-              tone: "text-surface",
-              filter: "PENDING" as OrderFilterMode,
-            },
-            {
-              label: "Picking",
-              value: pipelineCounts.picking,
-              tone: "text-surface",
-              filter: "PENDING" as OrderFilterMode,
-            },
-            {
-              label: "Ready for pickup",
-              value: pipelineCounts.ready,
-              tone: "text-teal-text",
-              filter: "ACTIVE" as OrderFilterMode,
-            },
-            {
-              label: "On the way",
-              value: pipelineCounts.outForDelivery,
-              tone: "text-amber-text",
-              filter: "ACTIVE" as OrderFilterMode,
-            },
-            {
-              label: "Delivered today",
-              value: pipelineCounts.delivered.toLocaleString("en-IN"),
-              tone: "text-ok-text",
-              filter: "DELIVERED" as OrderFilterMode,
-            },
-            {
-              label: "Delayed / at risk",
-              value: pipelineCounts.delayed,
-              tone:
-                pipelineCounts.delayed > 0
-                  ? "text-alarm-text"
-                  : "text-ok-text",
-              filter: "DELAYED" as OrderFilterMode,
-            },
-          ].map((stage) => (
+      {/* 2. Visual Fulfilment Pipeline (Primary Top Process Centrepiece) */}
+      <section
+        aria-label="Order fulfilment stages pipeline"
+        className="rounded-[14px] border border-rule-dark bg-panel-dark p-5 shadow-[0_1px_2px_rgba(25,44,38,0.04)]"
+      >
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="font-display text-[16px] font-semibold text-surface">
+              End-to-end fulfilment flow
+            </h3>
+            <p className="text-[13px] text-soft-dark">
+              {snapshot.activeOrders.length} active orders in pipeline ·{" "}
+              {snapshot.kpis.withinSlaPct.toFixed(1)}% within promised SLA · Click any stage to filter
+            </p>
+          </div>
+
+          {filterMode !== "ALL" && (
             <button
-              key={stage.label}
               type="button"
-              onClick={() => setFilterMode(stage.filter)}
-              className="rounded-[10px] border border-rule-dark/80 bg-panel-dark/85 p-3.5 text-left transition-colors hover:bg-panel-dark"
+              onClick={() => setFilterMode("ALL")}
+              className="rounded-[9px] border border-rule-dark bg-track-dark px-3 py-1 text-[12px] font-medium text-surface hover:border-forest"
             >
-              <p className="text-[12px] text-soft-dark">{stage.label}</p>
-              <p
-                className={cn(
-                  "mt-1 font-display text-[24px] font-semibold leading-none tabular-nums",
-                  stage.tone,
-                )}
-              >
-                {stage.value}
-              </p>
+              Show all orders
             </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Filter & Search Toolbar */}
-      <div className="flex flex-wrap items-center gap-2.5 rounded-[14px] border border-rule-dark bg-panel-dark p-3.5 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
-        <div className="relative min-w-[200px] flex-1">
-          <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-soft-dark" />
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Filter by order ID, locality, store..."
-            aria-label="Filter orders table"
-            className="h-9 w-full rounded-[9px] border border-rule-dark bg-track-dark pr-3 pl-8 text-[13px] text-surface placeholder:text-soft-dark focus:border-surface focus:outline-none"
-          />
+          )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 text-[13px]">
-          <Filter className="h-3.5 w-3.5 text-soft-dark" />
-          {(
-            [
-              ["ALL", "All"],
-              ["ACTIVE", "Active"],
-              ["PENDING", "Pending"],
-              ["DELAYED", "Delayed"],
-              ["DISRUPTED", "Disrupted"],
-              ["DELIVERED", "Delivered"],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setFilterMode(id)}
+        {/* Continuous Stage Proportion Bar across Active Pipeline */}
+        <div
+          className="mb-4 flex h-2.5 overflow-hidden rounded-full bg-track-dark"
+          aria-hidden="true"
+        >
+          {PIPELINE_STEPS.slice(0, 4).map((step) => {
+            const c = pipelineMetrics.counts[step.filterKey];
+            const pct = (c / pipelineMetrics.inFlightTotal) * 100;
+            return (
+              <div
+                key={step.filterKey}
+                className={cn(
+                  "h-full transition-[width] duration-500",
+                  step.barColor,
+                )}
+                style={{ width: `${pct}%` }}
+                title={`${step.label}: ${c}`}
+              />
+            );
+          })}
+        </div>
+
+        {/* Connected 5-Stage Horizontal Process Cards */}
+        <div className="grid grid-cols-1 gap-2.5 md:grid-cols-5">
+          {PIPELINE_STEPS.map((step, idx) => {
+            const count = pipelineMetrics.counts[step.filterKey];
+            const isSelected = filterMode === step.filterKey;
+            const previewList =
+              pipelineMetrics.stageOrders[
+                step.filterKey as keyof typeof pipelineMetrics.stageOrders
+              ]?.slice(0, 2) ?? [];
+
+            return (
+              <div key={step.filterKey} className="relative flex items-stretch">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setFilterMode(isSelected ? "ALL" : step.filterKey)
+                  }
+                  className={cn(
+                    "flex w-full flex-col justify-between rounded-[12px] border p-3.5 text-left transition-colors",
+                    isSelected
+                      ? "border-forest bg-mint/75 ring-1 ring-forest"
+                      : "border-rule-dark bg-track-dark/65 hover:border-soft-dark hover:bg-track-dark",
+                  )}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-soft-dark">
+                        <span
+                          className={cn("h-2 w-2 rounded-full", step.dotColor)}
+                        />
+                        {step.label}
+                      </span>
+                      <span className="text-[11px] text-muted-dark">
+                        0{idx + 1}
+                      </span>
+                    </div>
+
+                    <p className="mt-2 font-display text-[28px] font-semibold leading-none tabular-nums text-surface">
+                      {count.toLocaleString("en-IN")}
+                    </p>
+                    <p className="mt-1 text-[12px] text-soft-dark">
+                      {step.description}
+                    </p>
+                  </div>
+
+                  {previewList.length > 0 && (
+                    <div className="mt-3 flex flex-wrap gap-1 border-t border-rule-dark/60 pt-2">
+                      {previewList.map((ord) => (
+                        <span
+                          key={ord.id}
+                          className="rounded-full bg-panel-dark px-2 py-0.5 text-[11px] font-medium tabular-nums text-surface"
+                        >
+                          #{ord.id} · DS-{ord.assignedStoreId + 1}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </button>
+
+                {idx < PIPELINE_STEPS.length - 1 && (
+                  <ArrowRight
+                    className="pointer-events-none absolute top-1/2 -right-2 z-10 hidden h-3.5 w-3.5 -translate-y-1/2 text-soft-dark md:block"
+                    aria-hidden="true"
+                  />
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* 3. Exceptions & Disruption Strip (Muted Mint / Terracotta highlight) */}
+      <section
+        aria-label="Order exceptions and disruption summary"
+        className="rounded-[14px] border border-rule-dark bg-mint p-4 shadow-[0_1px_2px_rgba(25,44,38,0.04)]"
+      >
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+          <button
+            type="button"
+            onClick={() =>
+              setFilterMode(filterMode === "DELAYED" ? "ALL" : "DELAYED")
+            }
+            className={cn(
+              "flex items-center justify-between gap-3 rounded-[10px] border p-3.5 text-left transition-colors",
+              filterMode === "DELAYED"
+                ? "border-alarm bg-alarm-wash"
+                : "border-rule-dark/80 bg-panel-dark/90 hover:bg-panel-dark",
+            )}
+          >
+            <div>
+              <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-alarm-text">
+                <AlertTriangle className="h-3.5 w-3.5" />
+                Delayed / SLA risk
+              </span>
+              <p className="mt-1 text-[13px] text-soft-dark">
+                Orders exceeding promised arrival window
+              </p>
+            </div>
+            <span className="font-display text-[26px] font-semibold leading-none tabular-nums text-alarm-text">
+              {pipelineMetrics.delayedCount}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              setFilterMode(filterMode === "DISRUPTED" ? "ALL" : "DISRUPTED")
+            }
+            className={cn(
+              "flex items-center justify-between gap-3 rounded-[10px] border p-3.5 text-left transition-colors",
+              filterMode === "DISRUPTED"
+                ? "border-forest bg-pulse-wash"
+                : "border-rule-dark/80 bg-panel-dark/90 hover:bg-panel-dark",
+            )}
+          >
+            <div>
+              <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-amber-text">
+                <Shuffle className="h-3.5 w-3.5" />
+                Stock-out / failover recovered
+              </span>
+              <p className="mt-1 text-[13px] text-soft-dark">
+                Auto item swaps, hub failovers, or flex nudges
+              </p>
+            </div>
+            <span className="font-display text-[26px] font-semibold leading-none tabular-nums text-surface">
+              {pipelineMetrics.recoveryAdaptedCount}
+            </span>
+          </button>
+
+          <div className="flex items-center justify-between gap-3 rounded-[10px] border border-rule-dark/80 bg-panel-dark/90 p-3.5">
+            <div>
+              <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-teal-text">
+                <CloudRain className="h-3.5 w-3.5" />
+                Weather corridor status
+              </span>
+              <p className="mt-1 text-[13px] text-soft-dark">
+                {snapshot.isRaining
+                  ? `${pipelineMetrics.rainTransitCount} in-transit under 16 km/h monsoon cap`
+                  : `Dry corridors active · ${snapshot.kpis.avgDeliveryMin.toFixed(1)}m avg`}
+              </p>
+            </div>
+            <span
               className={cn(
-                "rounded-[9px] border px-3 py-1.5 text-[12px] font-medium transition-colors",
-                filterMode === id
-                  ? "border-forest bg-forest text-sidebar-ink"
-                  : "border-rule-dark bg-track-dark text-soft-dark hover:text-surface",
+                "rounded-full px-2.5 py-0.5 text-[12px] font-medium",
+                snapshot.isRaining
+                  ? "bg-rain-wash text-teal-text"
+                  : "bg-ok-wash text-ok-text",
               )}
             >
-              {label}
-            </button>
-          ))}
+              {snapshot.isRaining ? "Monsoon" : "Clear"}
+            </span>
+          </div>
         </div>
+      </section>
 
-        <select
-          aria-label="Filter orders by locality"
-          value={selectedLocality}
-          onChange={(e) => setSelectedLocality(e.target.value)}
-          className="h-9 rounded-[9px] border border-rule-dark bg-track-dark px-2.5 text-[13px] text-surface focus:outline-none"
-        >
-          {LOCALITY_FILTERS.map((loc) => (
-            <option key={loc} value={loc}>
-              {loc}
-            </option>
-          ))}
-        </select>
-
-        <select
-          aria-label="Filter orders by dark store"
-          value={storeFilter}
-          onChange={(e) => setStoreFilter(e.target.value)}
-          className="h-9 rounded-[9px] border border-rule-dark bg-track-dark px-2.5 text-[13px] text-surface focus:outline-none"
-        >
-          <option value="ALL">All dark stores</option>
-          {snapshot.stores.map((s) => (
-            <option key={s.id} value={String(s.id)}>
-              {s.code} · {s.name}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {/* Spacious Soft Ivory Table + Detail Drawer */}
+      {/* 4. Order Directory Table & 5. Order Detail Drawer */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
         <div
           className={cn(
@@ -310,18 +495,71 @@ export function OrdersModule() {
             inspectedOrder ? "xl:col-span-8" : "xl:col-span-12",
           )}
         >
+          {/* Compact Inline Search & Catchment Controls inside Directory Header */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-rule-dark px-4 py-3">
+            <div className="flex items-center gap-2">
+              <h3 className="font-display text-[15px] font-semibold text-surface">
+                Order directory
+              </h3>
+              <span className="rounded-full bg-track-dark px-2.5 py-0.5 text-[12px] font-medium tabular-nums text-soft-dark">
+                {filteredOrders.length} shown
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative min-w-[200px] sm:w-56">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-soft-dark" />
+                <input
+                  type="search"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Order #, store, exception..."
+                  aria-label="Filter orders directory"
+                  className="h-8 w-full rounded-[8px] border border-rule-dark bg-track-dark pr-2.5 pl-8 text-[13px] text-surface placeholder:text-soft-dark focus:border-surface focus:outline-none"
+                />
+              </div>
+
+              <select
+                aria-label="Filter orders by locality"
+                value={selectedLocality}
+                onChange={(e) => setSelectedLocality(e.target.value)}
+                className="h-8 rounded-[8px] border border-rule-dark bg-track-dark px-2.5 text-[12px] text-surface focus:outline-none"
+              >
+                {LOCALITY_FILTERS.map((loc) => (
+                  <option key={loc} value={loc}>
+                    {loc}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="Filter orders by dark store"
+                value={storeFilter}
+                onChange={(e) => setStoreFilter(e.target.value)}
+                className="h-8 rounded-[8px] border border-rule-dark bg-track-dark px-2.5 text-[12px] text-surface focus:outline-none"
+              >
+                <option value="ALL">All hubs</option>
+                {snapshot.stores.map((s) => (
+                  <option key={s.id} value={String(s.id)}>
+                    {s.code} · {s.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left text-[13px]">
               <thead>
                 <tr className="border-b border-rule-dark bg-track-dark text-[12px] font-medium text-soft-dark">
-                  <th className="px-4 py-3">Order ID</th>
-                  <th className="px-4 py-3">Dark store</th>
-                  <th className="px-4 py-3">Locality</th>
-                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3">Order</th>
+                  <th className="px-4 py-3">Stage</th>
+                  <th className="px-4 py-3">Fulfilment hub</th>
+                  <th className="px-4 py-3">Basket</th>
                   <th className="px-4 py-3">Rider</th>
-                  <th className="px-4 py-3">Delivery window</th>
-                  <th className="px-4 py-3">Delay &amp; reason</th>
-                  <th className="px-4 py-3 text-right">Map</th>
+                  <th className="px-4 py-3">ETA / SLA</th>
+                  <th className="px-4 py-3">Exception status</th>
+                  <th className="px-4 py-3 text-right">Details</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-rule-dark/80">
@@ -331,7 +569,7 @@ export function OrdersModule() {
                       colSpan={8}
                       className="px-4 py-10 text-center text-[13px] text-soft-dark"
                     >
-                      No orders match the current filters.
+                      No orders match the current stage or search filters.
                     </td>
                   </tr>
                 ) : (
@@ -366,10 +604,6 @@ export function OrdersModule() {
                             </span>
                           )}
                         </td>
-                        <td className="px-4 py-3.5 text-surface">
-                          {store?.code ?? `DS-${ord.assignedStoreId + 1}`}
-                        </td>
-                        <td className="px-4 py-3.5 text-soft-dark">{loc}</td>
                         <td className="px-4 py-3.5">
                           <span
                             className={cn(
@@ -394,8 +628,19 @@ export function OrdersModule() {
                             {STATUS_LABEL[ord.status] ?? ord.status}
                           </span>
                         </td>
+                        <td className="px-4 py-3.5">
+                          <span className="font-medium text-surface">
+                            {store?.code ?? `DS-${ord.assignedStoreId + 1}`}
+                          </span>
+                          <span className="block text-[12px] text-soft-dark">
+                            {loc}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3.5 tabular-nums text-soft-dark">
+                          {ord.itemCount} items · ₹{ord.basketValueInr}
+                        </td>
                         <td className="px-4 py-3.5 tabular-nums text-surface">
-                          {rider?.name ?? "Pending"}
+                          {rider?.name ?? "Queued"}
                         </td>
                         <td className="px-4 py-3.5 tabular-nums text-surface">
                           {ord.status === "DELIVERED"
@@ -407,6 +652,12 @@ export function OrdersModule() {
                             <span className="font-medium text-alarm-text">
                               +{delay.delayMinutes}m · {delay.reason}
                             </span>
+                          ) : ord.wasFailoverStore ? (
+                            <span className="text-teal-text">
+                              Failover routed
+                            </span>
+                          ) : ord.wasSubstituted ? (
+                            <span className="text-amber-text">SKU swapped</span>
                           ) : (
                             <span className="text-ok-text">On schedule</span>
                           )}
@@ -416,12 +667,12 @@ export function OrdersModule() {
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              viewEntityOnMap({ type: "order", id: ord.id });
+                              setSelectedOrderId(ord.id);
                             }}
-                            className="inline-flex h-8 items-center gap-1 rounded-[8px] border border-rule-dark bg-track-dark px-2.5 text-[12px] font-medium text-teal-text hover:border-surface"
+                            className="inline-flex h-7 items-center gap-1 rounded-[7px] border border-rule-dark bg-track-dark px-2.5 text-[12px] font-medium text-surface hover:border-forest"
                           >
-                            <Compass className="h-3 w-3" />
-                            Map
+                            Inspect
+                            <ChevronRight className="h-3 w-3" />
                           </button>
                         </td>
                       </tr>
@@ -433,13 +684,13 @@ export function OrdersModule() {
           </div>
         </div>
 
-        {/* Order Detail Inspector */}
+        {/* 5. Order Detail Drawer */}
         {inspectedOrder && (
           <aside className="space-y-4 rounded-[14px] border border-rule-dark bg-panel-dark p-5 shadow-[0_1px_2px_rgba(25,44,38,0.04)] xl:col-span-4">
             <div className="flex items-start justify-between border-b border-rule-dark pb-3">
               <div>
                 <span className="text-[12px] font-medium text-amber-text">
-                  Order detail
+                  Order timeline &amp; exception detail
                 </span>
                 <h3 className="font-display text-[20px] font-semibold tabular-nums text-surface">
                   Order #{inspectedOrder.ord.id}
@@ -454,13 +705,46 @@ export function OrdersModule() {
                 type="button"
                 onClick={() => setSelectedOrderId(null)}
                 aria-label="Close order drawer"
-                className="flex h-8 w-8 items-center justify-center rounded-[6px] text-soft-dark hover:bg-track-dark hover:text-surface"
+                className="flex h-8 w-8 items-center justify-center rounded-[8px] text-soft-dark hover:bg-track-dark hover:text-surface"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <dl className="space-y-2 rounded-[6px] border border-rule-dark bg-track-dark p-3 text-[13px]">
+            {/* Stage Progress Stepper */}
+            <div className="rounded-[10px] border border-rule-dark bg-track-dark p-3.5">
+              <p className="mb-2.5 flex items-center gap-1.5 text-[12px] font-medium text-soft-dark">
+                <PackageCheck className="h-3.5 w-3.5 text-teal-text" />
+                Order stage progression
+              </p>
+              <div className="grid grid-cols-5 gap-1">
+                {PIPELINE_STEPS.map((st, i) => {
+                  const done = i <= inspectedOrder.stageIdx;
+                  return (
+                    <div key={st.filterKey} className="space-y-1">
+                      <div
+                        className={cn(
+                          "h-1.5 rounded-full",
+                          done ? "bg-forest" : "bg-void",
+                        )}
+                      />
+                      <span
+                        className={cn(
+                          "block truncate text-[10px]",
+                          i === inspectedOrder.stageIdx
+                            ? "font-semibold text-surface"
+                            : "text-soft-dark",
+                        )}
+                      >
+                        {st.label}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <dl className="space-y-2 rounded-[10px] border border-rule-dark bg-track-dark p-3.5 text-[13px]">
               <div className="flex justify-between">
                 <dt className="text-soft-dark">Current stage</dt>
                 <dd className="font-semibold text-surface">
@@ -509,7 +793,7 @@ export function OrdersModule() {
                 </dd>
               </div>
               <div className="flex justify-between">
-                <dt className="text-soft-dark">Promised SLA target</dt>
+                <dt className="text-soft-dark">Original SLA target</dt>
                 <dd className="tabular-nums text-surface">
                   {inspectedOrder.ord.promisedSlaMin} min
                 </dd>
@@ -533,30 +817,32 @@ export function OrdersModule() {
               </div>
             </dl>
 
-            <div className="space-y-1.5 rounded-[6px] border border-rule-dark bg-track-dark p-3 text-[13px]">
-              <p className="text-[12px] font-medium text-soft-dark">
-                Delay & recovery context
+            <div className="space-y-1.5 rounded-[10px] border border-rule-dark bg-mint/70 p-3.5 text-[13px]">
+              <p className="flex items-center gap-1.5 text-[12px] font-medium text-surface">
+                <Clock className="h-3.5 w-3.5 text-teal-text" />
+                Delay &amp; recovery note
               </p>
-              <p className="font-medium text-surface">
+              <p className="font-semibold text-surface">
                 {inspectedOrder.delay.reason}
               </p>
-              <p className="text-[13px] leading-relaxed text-soft-dark">
+              <p className="leading-relaxed text-soft-dark">
                 {inspectedOrder.delay.explanation}
               </p>
-              <p className="pt-1 text-[13px] text-teal-text">
+              <p className="pt-1 text-teal-text">
                 Action: {inspectedOrder.delay.recoveryAction}
               </p>
             </div>
 
+            {/* Secondary Map Context Link inside Drawer */}
             <button
               type="button"
               onClick={() =>
                 viewEntityOnMap({ type: "order", id: inspectedOrder.ord.id })
               }
-              className="flex h-10 w-full items-center justify-center gap-2 rounded-[6px] bg-pulse text-[14px] font-medium text-ink transition-colors hover:bg-pulse-deep hover:text-[#F7F9F8]"
+              className="flex h-9 w-full items-center justify-center gap-1.5 rounded-[9px] border border-rule-dark bg-track-dark text-[13px] font-medium text-surface transition-colors hover:border-forest"
             >
-              <Compass className="h-4 w-4" />
-              View on live map
+              <Compass className="h-3.5 w-3.5 text-teal-text" />
+              View route context on live map
             </button>
           </aside>
         )}
