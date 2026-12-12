@@ -340,9 +340,11 @@ def build_copilot_user_prompt(question: str, context_bundle: Dict[str, Any]) -> 
     ctx_json = json.dumps(compact_ctx, ensure_ascii=False, separators=(",", ":"))
     if len(ctx_json) > MAX_CONTEXT_JSON_CHARS:
         # Progressively drop secondary samples before truncating if huge
-        for drop_key in ("active_orders_summary", "orders_summary"):
+        for drop_key in ("active_orders_summary", "orders_summary", "db_views"):
             compact_ctx.pop(drop_key, None)
-        ctx_json = json.dumps(compact_ctx, ensure_ascii=False, separators=(",", ":"))
+            ctx_json = json.dumps(compact_ctx, ensure_ascii=False, separators=(",", ":"))
+            if len(ctx_json) <= MAX_CONTEXT_JSON_CHARS:
+                break
         if len(ctx_json) > MAX_CONTEXT_JSON_CHARS:
             ctx_json = ctx_json[: MAX_CONTEXT_JSON_CHARS - 32] + "...[TRUNCATED]"
 
@@ -398,13 +400,94 @@ def build_gemini_config(model_name: str = DEFAULT_COPILOT_MODEL) -> Dict[str, An
     }
 
 
-def parse_copilot_insight_json(raw_text: str) -> CopilotInsight:
-    """Parse raw Gemini JSON text (stripping optional markdown fences) into ``CopilotInsight``."""
+def _extract_json_object_text(raw_text: str) -> str:
+    """Strip <think> reasoning tags, markdown fences, and prose around outermost JSON."""
     cleaned = (raw_text or "").strip()
-    if cleaned.startswith("```"):
+    cleaned = re.sub(
+        r"<think>.*?</think>", "", cleaned, flags=re.DOTALL | re.IGNORECASE
+    ).strip()
+    if "<think>" in cleaned.lower():
+        cleaned = re.sub(
+            r"<think>.*$", "", cleaned, flags=re.DOTALL | re.IGNORECASE
+        ).strip()
+
+    fence_match = re.search(
+        r"```(?:json)?\s*(\{.*\})\s*```", cleaned, flags=re.DOTALL | re.IGNORECASE
+    )
+    if fence_match:
+        cleaned = fence_match.group(1).strip()
+    elif cleaned.startswith("```"):
         cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
-        cleaned = re.sub(r"\s*```$", "", cleaned)
-    return CopilotInsight.model_validate_json(cleaned)
+        cleaned = re.sub(r"\s*```$", "", cleaned).strip()
+
+    if not cleaned.startswith("{"):
+        start = cleaned.find("{")
+        end = cleaned.rfind("}")
+        if start != -1 and end > start:
+            cleaned = cleaned[start : end + 1]
+    else:
+        end = cleaned.rfind("}")
+        if end > 0:
+            cleaned = cleaned[: end + 1]
+    return cleaned
+
+
+def _normalize_insight_dict(data: Dict[str, Any]) -> Dict[str, Any]:
+    """Normalize minor LLM JSON type variations into strict CopilotInsight fields."""
+    norm = dict(data)
+    if "summary" in norm and "root_cause_summary" not in norm:
+        norm["root_cause_summary"] = str(norm.pop("summary"))
+    for str_field in ("root_cause_summary", "regime_analysis", "safety_status", "confidence_note"):
+        if str_field in norm and norm[str_field] is not None and not isinstance(norm[str_field], str):
+            norm[str_field] = str(norm[str_field])
+
+    for list_field in (
+        "active_obstacle_impacts",
+        "pulse_mitigations_active",
+        "recommended_operator_actions",
+    ):
+        raw_list = norm.get(list_field)
+        if isinstance(raw_list, list):
+            norm[list_field] = [
+                json.dumps(item, ensure_ascii=False)
+                if isinstance(item, dict)
+                else str(item)
+                for item in raw_list
+                if item is not None
+            ]
+
+    raw_cited = norm.get("cited_metrics")
+    if isinstance(raw_cited, list):
+        clean_cited: List[Dict[str, Any]] = []
+        for item in raw_cited:
+            if isinstance(item, dict) and "metric" in item:
+                entry = dict(item)
+                entry["metric"] = str(entry["metric"])
+                entry["value"] = str(entry.get("value", "insufficient telemetry"))
+                if entry.get("unit") is not None:
+                    entry["unit"] = str(entry["unit"])
+                if entry.get("source") is not None:
+                    entry["source"] = str(entry["source"])
+                clean_cited.append(entry)
+        norm["cited_metrics"] = clean_cited
+
+    if norm.get("root_cause_summary"):
+        norm.setdefault("regime_analysis", "insufficient telemetry")
+        norm.setdefault("safety_status", "insufficient telemetry")
+        norm.setdefault("confidence_note", "Grounded in read-only session telemetry.")
+    return norm
+
+
+def parse_copilot_insight_json(raw_text: str) -> CopilotInsight:
+    """Parse raw LLM JSON text (stripping <think> tags, fences, and prose) into ``CopilotInsight``."""
+    cleaned = _extract_json_object_text(raw_text)
+    try:
+        return CopilotInsight.model_validate_json(cleaned)
+    except Exception:
+        parsed = json.loads(cleaned)
+        if not isinstance(parsed, dict):
+            raise ValueError("Copilot response JSON must be an object")
+        return CopilotInsight.model_validate(_normalize_insight_dict(parsed))
 
 
 __all__ = [

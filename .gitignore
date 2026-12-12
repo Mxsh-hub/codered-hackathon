@@ -9,8 +9,15 @@ coverage/
 .env
 .env*
 !.env.example
+frontend/.env*
+!frontend/.env.example
 *.pem
 *.key
+
+# Next.js build artifacts
+frontend/.next/
+frontend/.turbo/
+frontend/out/
 
 # Python & test artifacts
 .venv/

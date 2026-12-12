@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Bike,
   CheckCircle2,
@@ -10,12 +10,17 @@ import {
   Minus,
   PackageCheck,
   Plus,
+  RefreshCw,
   ShoppingBag,
   Store,
   X,
 } from "lucide-react";
 import { TELEMETRY_TONE_BADGE } from "@/constants";
 import { cn } from "@/lib";
+import {
+  latlonToLocalKm,
+  mapCheckoutQuoteToDecomposedETA,
+} from "@/services/api";
 import {
   deriveOrderDelayInfo,
   resolveLocalityForPos,
@@ -26,6 +31,7 @@ import {
 } from "@/services/simulation/scenarios";
 import type { DecomposedETA, OrderStatus } from "@/services/simulation/types";
 import { usePulseOps } from "@/stores/PulseOpsContext";
+import type { CheckoutQuoteResult } from "@/types";
 
 interface CustomerOrderDemoModalProps {
   open: boolean;
@@ -166,8 +172,13 @@ export function CustomerOrderDemoModal({
   const {
     snapshot,
     estimateCustomerQuote,
-    placeDemoCustomerOrder,
+    quoteCheckout,
+    placeOrder,
+    trackedOrder: backendTrackedOrder,
+    refreshOrderTrack,
     lastCustomerOrderId,
+    connectionMode,
+    sessionId,
     setSelectedOrderId,
     viewEntityOnMap,
   } = usePulseOps();
@@ -184,6 +195,12 @@ export function CustomerOrderDemoModal({
   const [viewTab, setViewTab] = useState<"order" | "track">(
     lastCustomerOrderId ? "track" : "order",
   );
+  const [quoteResult, setQuoteResult] = useState<CheckoutQuoteResult | null>(
+    null,
+  );
+  const [quoteLoading, setQuoteLoading] = useState(false);
+  const [placingOrder, setPlacingOrder] = useState(false);
+  const [orderError, setOrderError] = useState<string | null>(null);
 
   const selectedPin = useMemo(
     () =>
@@ -200,8 +217,16 @@ export function CustomerOrderDemoModal({
       0,
     );
     const hasHighVel = items.some((i) => i.isHighVelocity);
+    const skuIds: string[] = [];
+    for (const item of items) {
+      const qty = cart[item.id] ?? 0;
+      for (let i = 0; i < qty; i++) {
+        skuIds.push(item.id);
+      }
+    }
     return {
       items,
+      skuIds,
       totalCount,
       totalInr,
       hasHighVel,
@@ -209,8 +234,62 @@ export function CustomerOrderDemoModal({
     };
   }, [cart]);
 
+  useEffect(() => {
+    if (!open || viewTab !== "order" || cartSummary.totalCount === 0) return;
+    let cancelled = false;
+    setQuoteLoading(true);
+    const timer = window.setTimeout(() => {
+      void quoteCheckout({
+        pos: selectedPin.pos,
+        x_km: selectedPin.pos.x,
+        z_km: selectedPin.pos.z,
+        sku_ids: cartSummary.skuIds,
+        item_count: cartSummary.totalCount,
+        basket_value_inr: cartSummary.totalInr,
+        is_gated_society: selectedPin.isGatedSociety,
+        accepts_substitution: acceptSubstitution,
+        accepts_flex_nudge: acceptFlexSlot,
+        hasHighVelSku: cartSummary.hasHighVel,
+      })
+        .then((res) => {
+          if (!cancelled) {
+            setQuoteResult(res);
+          }
+        })
+        .catch(() => {
+          // Local sync fallback already handles quote display
+        })
+        .finally(() => {
+          if (!cancelled) {
+            setQuoteLoading(false);
+          }
+        });
+    }, 180);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    open,
+    viewTab,
+    cartSummary.totalCount,
+    cartSummary.totalInr,
+    cartSummary.hasHighVel,
+    cartSummary.skuIds,
+    selectedPin,
+    acceptSubstitution,
+    acceptFlexSlot,
+    quoteCheckout,
+    connectionMode,
+    sessionId,
+  ]);
+
   const quote = useMemo(() => {
     if (cartSummary.totalCount === 0) return null;
+    if (quoteResult) {
+      return mapCheckoutQuoteToDecomposedETA(quoteResult);
+    }
     return estimateCustomerQuote({
       pos: selectedPin.pos,
       itemCount: cartSummary.totalCount,
@@ -222,6 +301,7 @@ export function CustomerOrderDemoModal({
   }, [
     cartSummary.totalCount,
     cartSummary.hasHighVel,
+    quoteResult,
     estimateCustomerQuote,
     selectedPin,
     acceptSubstitution,
@@ -237,17 +317,38 @@ export function CustomerOrderDemoModal({
     );
   }, [lastCustomerOrderId, snapshot.activeOrders, snapshot.recentDelivered]);
 
+  const activeTrackId =
+    trackedOrder?.id ?? backendTrackedOrder?.order_id ?? lastCustomerOrderId;
+  const activeTrackStatus =
+    backendTrackedOrder?.status ?? trackedOrder?.status ?? null;
+
+  useEffect(() => {
+    if (!open || viewTab !== "track" || !activeTrackId) return;
+    void refreshOrderTrack(activeTrackId);
+    if (
+      activeTrackStatus === "DELIVERED" ||
+      activeTrackStatus === "CANCELLED_STOCKOUT"
+    ) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      void refreshOrderTrack(activeTrackId);
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [open, viewTab, activeTrackId, activeTrackStatus, refreshOrderTrack]);
+
   const trackedStore = useMemo(() => {
-    if (!trackedOrder) return null;
-    return (
-      snapshot.stores.find((s) => s.id === trackedOrder.assignedStoreId) ?? null
-    );
-  }, [trackedOrder, snapshot.stores]);
+    const storeId =
+      backendTrackedOrder?.assigned_store_id ?? trackedOrder?.assignedStoreId;
+    if (storeId === null || storeId === undefined) return null;
+    return snapshot.stores.find((s) => s.id === storeId) ?? null;
+  }, [backendTrackedOrder, trackedOrder, snapshot.stores]);
 
   const trackedRider = useMemo(() => {
-    if (!trackedOrder?.riderId) return null;
-    return snapshot.riders.find((r) => r.id === trackedOrder.riderId) ?? null;
-  }, [trackedOrder, snapshot.riders]);
+    const riderId = backendTrackedOrder?.rider_id ?? trackedOrder?.riderId;
+    if (riderId === null || riderId === undefined) return null;
+    return snapshot.riders.find((r) => r.id === riderId) ?? null;
+  }, [backendTrackedOrder, trackedOrder, snapshot.riders]);
 
   const trackedDelay = useMemo(() => {
     if (!trackedOrder) return null;
@@ -263,20 +364,38 @@ export function CustomerOrderDemoModal({
     });
   };
 
-  const handlePlaceOrder = () => {
-    if (cartSummary.totalCount === 0) return;
-    placeDemoCustomerOrder({
-      pos: selectedPin.pos,
-      label: selectedPin.label,
-      itemCount: cartSummary.totalCount,
-      basketValueInr: cartSummary.totalInr,
-      skuNames: cartSummary.skuNames,
-      hasHighVelSku: cartSummary.hasHighVel,
-      acceptSubstitution,
-      acceptFlexSlot,
-      isGatedSociety: selectedPin.isGatedSociety,
-    });
-    setViewTab("track");
+  const flexCreditInr = quoteResult?.flex_slot_nudge?.credit_inr ?? 15;
+
+  const handlePlaceOrder = async () => {
+    if (cartSummary.totalCount === 0 || placingOrder) return;
+    setPlacingOrder(true);
+    setOrderError(null);
+    try {
+      await placeOrder({
+        pos: selectedPin.pos,
+        x_km: selectedPin.pos.x,
+        z_km: selectedPin.pos.z,
+        sku_ids: cartSummary.skuIds,
+        skuNames: cartSummary.skuNames,
+        item_count: cartSummary.totalCount,
+        basket_value_inr: Math.max(
+          0,
+          cartSummary.totalInr - (acceptFlexSlot ? flexCreditInr : 0),
+        ),
+        is_gated_society: selectedPin.isGatedSociety,
+        accepts_substitution: acceptSubstitution,
+        accepts_flex_nudge: acceptFlexSlot,
+        hasHighVelSku: cartSummary.hasHighVel,
+        customer_label: selectedPin.label,
+      });
+      setViewTab("track");
+    } catch (err) {
+      setOrderError(
+        err instanceof Error ? err.message : "Unable to place customer order",
+      );
+    } finally {
+      setPlacingOrder(false);
+    }
   };
 
   const toSvg = (p: { x: number; z: number }) => ({
@@ -304,7 +423,9 @@ export function CustomerOrderDemoModal({
                 Customer order prototype
               </h2>
               <span className="rounded-full bg-rain-wash px-2.5 py-0.5 text-[12px] font-medium text-teal-text">
-                Local twin demo · no payment
+                {connectionMode === "backend" && sessionId
+                  ? `Live FastAPI checkout · ${sessionId.slice(0, 8)}`
+                  : "Local twin fallback · no payment"}
               </span>
             </div>
             <p className="mt-0.5 text-[13px] text-soft-dark">
@@ -329,7 +450,7 @@ export function CustomerOrderDemoModal({
               <button
                 type="button"
                 onClick={() => setViewTab("track")}
-                disabled={!trackedOrder}
+                disabled={!trackedOrder && !backendTrackedOrder}
                 className={cn(
                   "rounded-[4px] px-3 font-medium transition-colors disabled:opacity-40",
                   viewTab === "track"
@@ -337,7 +458,8 @@ export function CustomerOrderDemoModal({
                     : "text-soft-dark hover:text-surface",
                 )}
               >
-                2. Live tracking{trackedOrder ? ` (#${trackedOrder.id})` : ""}
+                2. Live tracking
+                {activeTrackId ? ` (#${activeTrackId})` : ""}
               </button>
             </div>
 
@@ -476,10 +598,11 @@ export function CustomerOrderDemoModal({
                 {(snapshot.isRaining || quote?.flexNudgeAvailable) && (
                   <div className="space-y-2 rounded-[6px] border border-rain bg-rain-wash p-4">
                     <h4 className="font-display text-[15px] font-semibold text-surface">
-                      Deliver 6 minutes later, get ₹15 credit
+                      {quoteResult?.flex_slot_nudge?.label ??
+                        `Deliver 6 minutes later, get ₹${flexCreditInr} credit`}
                     </h4>
                     <p className="text-[13px] text-soft-dark">
-                      Heavy rain: riders are slower and batching. Pick a slot 6 minutes later to smooth dispatch.
+                      Heavy rain: riders are slower and batching. Pick a flexible slot to smooth dispatch.
                     </p>
                     <button
                       type="button"
@@ -487,13 +610,29 @@ export function CustomerOrderDemoModal({
                       className="h-8 rounded-[6px] border border-surface bg-panel-dark px-3 text-[13px] font-medium text-surface transition-colors hover:bg-track-dark"
                     >
                       {acceptFlexSlot
-                        ? "Later slot selected (-₹15 applied)"
+                        ? `Later slot selected (-₹${flexCreditInr} applied)`
                         : "Choose later slot"}
                     </button>
                   </div>
                 )}
 
-                {quote && <DeliveryTimeDecomposition quote={quote} />}
+                {quote && (
+                  <div className="space-y-2">
+                    <DeliveryTimeDecomposition quote={quote} />
+                    {quoteResult && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-rule-dark bg-track-dark px-3 py-1.5 text-[11px] text-soft-dark">
+                        <span>
+                          Hub: <strong className="text-surface">{quoteResult.store_name}</strong> ({quoteResult.reason.replaceAll("_", " ")})
+                        </span>
+                        <span className="tabular-nums">
+                          {quoteLoading
+                            ? "Quoting..."
+                            : `${quoteResult.quote_latency_ms.toFixed(1)} ms · ${quoteResult.regime}`}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <div className="space-y-3 rounded-[6px] border border-rule-dark bg-track-dark p-4">
                   <div className="flex items-center justify-between">
@@ -501,71 +640,110 @@ export function CustomerOrderDemoModal({
                       Cart total ({cartSummary.totalCount} items)
                     </span>
                     <span className="font-display text-[22px] font-semibold tabular-nums text-surface">
-                      ₹{Math.max(0, cartSummary.totalInr - (acceptFlexSlot ? 15 : 0))}
+                      ₹
+                      {Math.max(
+                        0,
+                        cartSummary.totalInr -
+                          (acceptFlexSlot ? flexCreditInr : 0),
+                      )}
                     </span>
                   </div>
 
                   {quote?.stockoutDetected && (
                     <p className="text-[12px] text-teal-text">
-                      One item is low at nearest hub — routed via{" "}
-                      {quote.substitutionAvailable
-                        ? "verified item swap"
-                        : quote.assignedStoreName}
-                      .
+                      {quoteResult && quoteResult.stockout_swaps.length > 0
+                        ? `Stock-out swap: ${quoteResult.stockout_swaps
+                            .map(
+                              (sw) =>
+                                `${sw.original_name ?? sw.original_sku_id} → ${sw.substitute_name ?? sw.substitute_sku_id}`,
+                            )
+                            .join(", ")}`
+                        : `One item is low at nearest hub — routed via ${
+                            quote.substitutionAvailable
+                              ? "verified item swap"
+                              : quote.assignedStoreName
+                          }.`}
+                    </p>
+                  )}
+
+                  {orderError && (
+                    <p className="rounded-[6px] bg-alarm-wash px-2.5 py-1.5 text-[12px] text-alarm-text">
+                      {orderError}
                     </p>
                   )}
 
                   <button
                     type="button"
-                    disabled={cartSummary.totalCount === 0}
-                    onClick={handlePlaceOrder}
+                    disabled={cartSummary.totalCount === 0 || placingOrder}
+                    onClick={() => void handlePlaceOrder()}
                     className="flex h-10 w-full items-center justify-center gap-2 rounded-[6px] bg-pulse px-4 text-[14px] font-medium text-ink transition-colors hover:bg-pulse-deep hover:text-[#F7F9F8] disabled:opacity-40"
                   >
                     <PackageCheck className="h-4 w-4" />
-                    Place order
-                    {quote ? `, arrives in ~${Math.round(quote.totalMin)} min` : ""}
+                    {placingOrder ? "Placing order..." : "Place order"}
+                    {!placingOrder && quote
+                      ? `, arrives in ~${Math.round(quote.totalMin)} min`
+                      : ""}
                   </button>
                 </div>
               </div>
             </div>
           )}
 
-          {viewTab === "track" && trackedOrder && (
+          {viewTab === "track" && (trackedOrder || backendTrackedOrder) && (
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
               <div className="space-y-3 lg:col-span-6">
                 <div className="rounded-[6px] border border-rule-dark bg-track-dark p-4">
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <span className="text-[12px] font-medium text-teal-text">
-                        Order confirmation · local twin
+                        {connectionMode === "backend"
+                          ? `Live order tracking · ${backendTrackedOrder?.session_id?.slice(0, 8) ?? sessionId?.slice(0, 8) ?? "backend"}`
+                          : "Order confirmation · local twin"}
                       </span>
                       <h3 className="mt-0.5 font-display text-[20px] font-semibold tabular-nums text-surface">
-                        Order #{trackedOrder.id}
+                        Order #{activeTrackId}
                       </h3>
                       <p className="text-[13px] text-soft-dark">
-                        {trackedOrder.customerLabel ??
-                          resolveLocalityForPos(
-                            trackedOrder.pos,
-                            trackedOrder.assignedStoreId,
-                          )}
+                        {trackedOrder?.customerLabel ??
+                          (trackedOrder
+                            ? resolveLocalityForPos(
+                                trackedOrder.pos,
+                                trackedOrder.assignedStoreId,
+                              )
+                            : backendTrackedOrder?.assigned_store_name)}
                       </p>
                     </div>
-                    <span
-                      className={cn(
-                        "rounded-full px-2.5 py-0.5 text-[12px] font-medium",
-                        trackedDelay?.isDelayed
-                          ? TELEMETRY_TONE_BADGE.warning
-                          : TELEMETRY_TONE_BADGE.healthy,
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={cn(
+                          "rounded-full px-2.5 py-0.5 text-[12px] font-medium",
+                          trackedDelay?.isDelayed
+                            ? TELEMETRY_TONE_BADGE.warning
+                            : TELEMETRY_TONE_BADGE.healthy,
+                        )}
+                      >
+                        {(activeTrackStatus ?? "QUEUED_PICK")
+                          .replaceAll("_", " ")
+                          .toLowerCase()}
+                      </span>
+                      {activeTrackId && (
+                        <button
+                          type="button"
+                          onClick={() => void refreshOrderTrack(activeTrackId)}
+                          title="Refresh tracking status"
+                          aria-label="Refresh tracking status"
+                          className="flex h-7 w-7 items-center justify-center rounded-[6px] border border-rule-dark bg-panel-dark text-soft-dark hover:text-surface"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" />
+                        </button>
                       )}
-                    >
-                      {trackedOrder.status.replaceAll("_", " ").toLowerCase()}
-                    </span>
+                    </div>
                   </div>
 
                   <ol className="mt-4 space-y-2.5">
                     {CUSTOMER_STAGES.map((stage, idx) => {
                       const activeIdx = mapOrderStatusToStageIndex(
-                        trackedOrder.status,
+                        (activeTrackStatus ?? "QUEUED_PICK") as OrderStatus,
                       );
                       const completed = idx <= activeIdx;
                       const isCurrent = idx === activeIdx;
@@ -603,26 +781,72 @@ export function CustomerOrderDemoModal({
                   </ol>
                 </div>
 
-                {trackedOrder.etaBreakdown && (
-                  <DeliveryTimeDecomposition quote={trackedOrder.etaBreakdown} />
+                {(trackedOrder?.etaBreakdown ||
+                  backendTrackedOrder?.decomposed_stages) && (
+                  <DeliveryTimeDecomposition
+                    quote={
+                      trackedOrder?.etaBreakdown ?? {
+                        pickQueueMin:
+                          backendTrackedOrder!.decomposed_stages!
+                            .pick_queue_min,
+                        pickPackMin:
+                          backendTrackedOrder!.decomposed_stages!.pick_pack_min,
+                        riderSyncMin:
+                          backendTrackedOrder!.decomposed_stages!
+                            .rider_sync_min,
+                        transitMin:
+                          backendTrackedOrder!.decomposed_stages!.transit_min,
+                        handoverMin:
+                          backendTrackedOrder!.decomposed_stages!.handover_min,
+                        residualAdjustMin:
+                          backendTrackedOrder!.decomposed_stages!
+                            .residual_adjust_min,
+                        totalMin: backendTrackedOrder!.predicted_eta_min ?? 10,
+                        lowMin: Math.max(
+                          4,
+                          Math.round(
+                            (backendTrackedOrder!.predicted_eta_min ?? 10) - 2,
+                          ),
+                        ),
+                        highMin: Math.round(
+                          (backendTrackedOrder!.predicted_eta_min ?? 10) + 2,
+                        ),
+                        assignedStoreId:
+                          backendTrackedOrder!.assigned_store_id ?? 0,
+                        assignedStoreName:
+                          backendTrackedOrder!.assigned_store_name,
+                        stockoutDetected: backendTrackedOrder!.was_substituted,
+                        substitutionAvailable:
+                          backendTrackedOrder!.was_substituted,
+                        flexNudgeAvailable: backendTrackedOrder!.was_flex_nudged,
+                      }
+                    }
+                  />
                 )}
 
                 <div className="space-y-2.5 rounded-[6px] border border-rule-dark bg-track-dark p-4 text-[13px]">
                   <div className="flex items-center justify-between">
                     <span className="inline-flex items-center gap-1.5 text-soft-dark">
                       <Clock className="h-3.5 w-3.5" />
-                      {trackedDelay?.isDelayed ? "Revised delivery" : "Estimated delivery"}
+                      {trackedDelay?.isDelayed
+                        ? "Revised delivery"
+                        : "Remaining ETA"}
                     </span>
                     <span className="font-semibold tabular-nums text-surface">
-                      {trackedOrder.status === "DELIVERED"
+                      {activeTrackStatus === "DELIVERED" && trackedOrder
                         ? `Delivered in ${(trackedOrder.deliveredMin - trackedOrder.placedMin).toFixed(1)} min`
-                        : `${Math.max(
-                            1,
-                            Math.round(
-                              trackedOrder.predictedEtaMin +
-                                (trackedDelay?.delayMinutes ?? 0),
-                            ),
-                          )} min`}
+                        : backendTrackedOrder?.remaining_eta_min !== null &&
+                            backendTrackedOrder?.remaining_eta_min !== undefined
+                          ? `${backendTrackedOrder.remaining_eta_min.toFixed(1)} min remaining`
+                          : trackedOrder
+                            ? `${Math.max(
+                                1,
+                                Math.round(
+                                  trackedOrder.predictedEtaMin +
+                                    (trackedDelay?.delayMinutes ?? 0),
+                                ),
+                              )} min`
+                            : "Calculating..."}
                     </span>
                   </div>
 
@@ -634,7 +858,8 @@ export function CustomerOrderDemoModal({
                     <span className="font-medium text-surface">
                       {trackedStore
                         ? `${trackedStore.code} · ${trackedStore.name}`
-                        : `DS-${trackedOrder.assignedStoreId + 1}`}
+                        : backendTrackedOrder?.assigned_store_name ??
+                          `DS-${(trackedOrder?.assignedStoreId ?? 0) + 1}`}
                     </span>
                   </div>
 
@@ -646,7 +871,10 @@ export function CustomerOrderDemoModal({
                     <span className="font-medium text-surface">
                       {trackedRider
                         ? `${trackedRider.name} (${trackedRider.status.replaceAll("_", " ").toLowerCase()})`
-                        : "Allocating nearest rider..."}
+                        : backendTrackedOrder?.rider_id !== null &&
+                            backendTrackedOrder?.rider_id !== undefined
+                          ? `Rider #${backendTrackedOrder.rider_id}${backendTrackedOrder.rider_speed_kmh ? ` (${backendTrackedOrder.rider_speed_kmh.toFixed(0)} km/h)` : ""}`
+                          : "Allocating nearest rider..."}
                     </span>
                   </div>
 
@@ -658,29 +886,34 @@ export function CustomerOrderDemoModal({
                     </div>
                   )}
 
-                  <div className="flex flex-wrap gap-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedOrderId(trackedOrder.id);
-                        onClose();
-                      }}
-                      className="h-9 flex-1 rounded-[6px] border border-rule-dark bg-panel-dark text-[13px] font-medium text-surface hover:border-surface"
-                    >
-                      Inspect in orders table
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        viewEntityOnMap({ type: "order", id: trackedOrder.id });
-                        onClose();
-                      }}
-                      className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-[6px] bg-pulse text-[13px] font-medium text-ink hover:bg-pulse-deep hover:text-[#F7F9F8]"
-                    >
-                      <Compass className="h-3.5 w-3.5" />
-                      View on 3D city
-                    </button>
-                  </div>
+                  {activeTrackId && (
+                    <div className="flex flex-wrap gap-2 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedOrderId(activeTrackId);
+                          onClose();
+                        }}
+                        className="h-9 flex-1 rounded-[6px] border border-rule-dark bg-panel-dark text-[13px] font-medium text-surface hover:border-surface"
+                      >
+                        Inspect in orders table
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          viewEntityOnMap({
+                            type: "order",
+                            id: activeTrackId,
+                          });
+                          onClose();
+                        }}
+                        className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-[6px] bg-pulse text-[13px] font-medium text-ink hover:bg-pulse-deep hover:text-[#F7F9F8]"
+                      >
+                        <Compass className="h-3.5 w-3.5" />
+                        View on 3D city
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -688,18 +921,22 @@ export function CustomerOrderDemoModal({
                 <div className="flex items-center justify-between pb-3">
                   <div>
                     <h3 className="font-display text-[15px] font-semibold text-surface">
-                      Simplified delivery route
+                      Delivery corridor route
                     </h3>
                     <p className="text-[13px] text-soft-dark">
-                      Simulated twin corridor · not live GPS
+                      {connectionMode === "backend"
+                        ? "Live backend order-track coordinates"
+                        : "Simulated twin corridor · not live GPS"}
                     </p>
                   </div>
                   <span className="inline-flex items-center gap-1 text-[13px] text-teal-text">
                     <MapPin className="h-3.5 w-3.5" />
-                    {resolveLocalityForPos(
-                      trackedOrder.pos,
-                      trackedOrder.assignedStoreId,
-                    )}
+                    {trackedOrder
+                      ? resolveLocalityForPos(
+                          trackedOrder.pos,
+                          trackedOrder.assignedStoreId,
+                        )
+                      : selectedPin.zone}
                   </span>
                 </div>
 
@@ -708,10 +945,28 @@ export function CustomerOrderDemoModal({
                     const storePt = trackedStore
                       ? toSvg(trackedStore.pos)
                       : { x: 80, y: 80 };
-                    const destPt = toSvg(trackedOrder.pos);
-                    const riderPt = trackedRider
-                      ? toSvg(trackedRider.pos)
-                      : storePt;
+                    const custPos =
+                      backendTrackedOrder?.customer_lat !== null &&
+                      backendTrackedOrder?.customer_lat !== undefined &&
+                      backendTrackedOrder?.customer_lon !== null &&
+                      backendTrackedOrder?.customer_lon !== undefined
+                        ? latlonToLocalKm(
+                            backendTrackedOrder.customer_lat,
+                            backendTrackedOrder.customer_lon,
+                          )
+                        : trackedOrder?.pos ?? selectedPin.pos;
+                    const destPt = toSvg(custPos);
+                    const riderPos =
+                      backendTrackedOrder?.rider_lat !== null &&
+                      backendTrackedOrder?.rider_lat !== undefined &&
+                      backendTrackedOrder?.rider_lon !== null &&
+                      backendTrackedOrder?.rider_lon !== undefined
+                        ? latlonToLocalKm(
+                            backendTrackedOrder.rider_lat,
+                            backendTrackedOrder.rider_lon,
+                          )
+                        : trackedRider?.pos;
+                    const riderPt = riderPos ? toSvg(riderPos) : storePt;
                     const midPt = { x: destPt.x, y: storePt.y };
 
                     return (
@@ -802,7 +1057,7 @@ export function CustomerOrderDemoModal({
                           </text>
                         </g>
 
-                        {trackedRider && (
+                        {(trackedRider || riderPos) && (
                           <g transform={`translate(${riderPt.x},${riderPt.y})`}>
                             <circle
                               r="6"
@@ -818,7 +1073,8 @@ export function CustomerOrderDemoModal({
                               fontSize="9"
                               fontWeight="600"
                             >
-                              {trackedRider.name}
+                              {trackedRider?.name ??
+                                `Rider #${backendTrackedOrder?.rider_id ?? ""}`}
                             </text>
                           </g>
                         )}
@@ -827,7 +1083,7 @@ export function CustomerOrderDemoModal({
                   })()}
                 </div>
 
-                {trackedOrder.skuNames && trackedOrder.skuNames.length > 0 && (
+                {trackedOrder?.skuNames && trackedOrder.skuNames.length > 0 && (
                   <div className="mt-3 rounded-[6px] border border-rule-dark bg-panel-dark p-3 text-[13px]">
                     <p className="text-[12px] font-medium text-soft-dark">
                       Basket items ({trackedOrder.itemCount})

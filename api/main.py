@@ -29,8 +29,21 @@ logger = logging.getLogger(__name__)
 
 
 def _parse_cors_origins(raw: str) -> List[str]:
-    """Parse comma-separated CORS_ORIGINS setting into a clean list."""
-    origins = [item.strip() for item in (raw or "").split(",") if item.strip()]
+    """Parse comma-separated CORS_ORIGINS setting and ensure Next.js dev origins."""
+    origins: List[str] = []
+    for item in (raw or "").split(","):
+        cleaned = item.strip().rstrip("/")
+        if cleaned and cleaned not in origins:
+            origins.append(cleaned)
+    if "*" not in origins:
+        for dev_origin in (
+            "http://localhost:3000",
+            "http://127.0.0.1:3000",
+            "http://localhost:3001",
+            "http://127.0.0.1:3001",
+        ):
+            if dev_origin not in origins:
+                origins.append(dev_origin)
     return origins or ["*"]
 
 

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
+import time
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
@@ -40,13 +42,12 @@ _PLACEHOLDER_KEYS = {"", "MY_GEMINI_API_KEY", "YOUR_API_KEY", "REPLACE_ME"}
 
 
 def _resolve_api_key() -> Optional[str]:
-    """Return configured Gemini/OpenRouter Copilot API key from settings or env."""
-    for candidate in (
-        os.environ.get("GEMINI_API_KEY"),
-        os.environ.get("COPILOT_LLM_API_KEY"),
-        settings.GEMINI_API_KEY,
-        settings.COPILOT_LLM_API_KEY,
-    ):
+    """Return configured Gemini/OpenRouter Copilot API key from env or settings."""
+    for env_key in ("GEMINI_API_KEY", "COPILOT_LLM_API_KEY"):
+        if env_key in os.environ:
+            candidate = os.environ.get(env_key)
+        else:
+            candidate = getattr(settings, env_key, None)
         if candidate:
             cleaned = str(candidate).strip()
             if cleaned and cleaned not in _PLACEHOLDER_KEYS:
@@ -72,6 +73,8 @@ _OPENROUTER_FREE_FALLBACK_MODELS = (
     "nvidia/nemotron-3.5-lightning:free",
     "openrouter/free",
 )
+_COPILOT_TOTAL_LLM_BUDGET_SEC = 50.0
+_COPILOT_ATTEMPT_TIMEOUT_SEC = 38.0
 
 
 class _OpenRouterSimpleResponse:
@@ -121,8 +124,14 @@ class _OpenRouterAsyncModels:
         last_exc: Optional[Exception] = None
         data: Dict[str, Any] = {}
         used_model = or_model
-        async with httpx.AsyncClient(timeout=45.0) as client:
+        deadline = time.monotonic() + _COPILOT_TOTAL_LLM_BUDGET_SEC
+        timeout_exc_type = getattr(httpx, "TimeoutException", TimeoutError)
+        async with httpx.AsyncClient(timeout=_COPILOT_ATTEMPT_TIMEOUT_SEC) as client:
             for candidate_model in candidates:
+                remaining = deadline - time.monotonic()
+                if remaining <= 1.0:
+                    break
+                attempt_timeout = min(_COPILOT_ATTEMPT_TIMEOUT_SEC, remaining)
                 payload: Dict[str, Any] = {
                     "model": candidate_model,
                     "temperature": COPILOT_TEMPERATURE if temp is None else float(temp),
@@ -134,11 +143,32 @@ class _OpenRouterAsyncModels:
                 }
                 if not candidate_model.endswith(":free") and candidate_model != "openrouter/free":
                     payload["max_tokens"] = 4096
-                resp = await client.post(
-                    f"{self._base_url}/chat/completions",
-                    headers=headers,
-                    json=payload,
-                )
+                try:
+                    resp = await asyncio.wait_for(
+                        client.post(
+                            f"{self._base_url}/chat/completions",
+                            headers=headers,
+                            json=payload,
+                        ),
+                        timeout=attempt_timeout,
+                    )
+                    if resp.status_code == 400:
+                        rem_retry = deadline - time.monotonic()
+                        if rem_retry > 1.0:
+                            payload.pop("response_format", None)
+                            resp = await asyncio.wait_for(
+                                client.post(
+                                    f"{self._base_url}/chat/completions",
+                                    headers=headers,
+                                    json=payload,
+                                ),
+                                timeout=min(_COPILOT_ATTEMPT_TIMEOUT_SEC, rem_retry),
+                            )
+                except (asyncio.TimeoutError, timeout_exc_type) as exc:
+                    last_exc = exc
+                    if candidate_model != candidates[-1] and (deadline - time.monotonic()) > 2.0:
+                        continue
+                    raise
                 if resp.status_code in (402, 429) and candidate_model != candidates[-1]:
                     continue
                 try:
@@ -579,10 +609,13 @@ async def query_ops_copilot(
         generate_config = build_genai_generate_config()
         user_prompt = build_copilot_user_prompt(req.question, context_bundle)
         try:
-            response = await genai_client.aio.models.generate_content(
-                model=effective_model,
-                contents=user_prompt,
-                config=generate_config,
+            response = await asyncio.wait_for(
+                genai_client.aio.models.generate_content(
+                    model=effective_model,
+                    contents=user_prompt,
+                    config=generate_config,
+                ),
+                timeout=_COPILOT_TOTAL_LLM_BUDGET_SEC + 4.0,
             )
             insight = _extract_insight_from_response(response)
             raw_used_model = getattr(response, "used_model", None)
@@ -601,7 +634,7 @@ async def query_ops_copilot(
             )
         except Exception as exc:
             logger.warning("Gemini Copilot invocation failed; falling back offline: %s", exc)
-            fallback_reason = str(exc)
+            fallback_reason = str(exc) or type(exc).__name__
 
     offline_insight = analyze_offline_telemetry(
         req.question,

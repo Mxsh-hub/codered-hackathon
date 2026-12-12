@@ -66,9 +66,9 @@ export function AlertsPanel({
       </div>
 
       {/* Flat daylight surface list matching PULSE Style Guide alert feed */}
-      <div className="mt-4 flex-1 divide-y divide-rule rounded-[6px] border border-rule bg-surface text-ink">
+      <div className="mt-4 flex-1 divide-y divide-rule-dark rounded-[6px] border border-rule-dark bg-panel-dark text-surface">
         {visibleAlerts.length === 0 ? (
-          <div className="p-6 text-center text-xs text-soft">
+          <div className="p-6 text-center text-xs text-soft-dark">
             No alerts match your current search filter.
           </div>
         ) : (
@@ -98,7 +98,7 @@ export function AlertsPanel({
 
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[13px] text-soft">
+                    <span className="text-[13px] text-soft-dark">
                       {alert.timestampLabel} · {alert.targetRef}
                     </span>
 
@@ -106,18 +106,18 @@ export function AlertsPanel({
                       className={cn(
                         "rounded-full px-2 py-0.5 text-[11px] font-medium",
                         isCritical
-                          ? "bg-alarm-wash text-alarm"
-                          : "bg-pulse-wash text-pulse-deep",
+                          ? "bg-alarm-wash text-alarm-text"
+                          : "bg-pulse-wash text-amber-text",
                       )}
                     >
                       {isCritical ? "Critical" : "Warning"}
                     </span>
                   </div>
 
-                  <h3 className="mt-1 font-display text-sm font-semibold text-ink">
+                  <h3 className="mt-1 font-display text-sm font-semibold text-surface">
                     {alert.title}
                   </h3>
-                  <p className="mt-1 text-[13px] leading-snug text-soft">
+                  <p className="mt-1 text-[13px] leading-snug text-soft-dark">
                     {alert.description}
                   </p>
 
@@ -128,10 +128,10 @@ export function AlertsPanel({
                       className={cn(
                         "h-8 rounded-[6px] border px-3 text-xs font-medium transition-colors",
                         isAck
-                          ? "border-rule bg-sunken text-ink hover:border-ink"
+                          ? "border-rule-dark bg-track-dark text-surface hover:border-surface"
                           : isCritical
-                            ? "border-alarm bg-alarm text-surface hover:bg-ink hover:border-ink"
-                            : "border-rule bg-surface text-ink hover:bg-sunken",
+                            ? "border-alarm bg-alarm text-sidebar-ink hover:bg-surface hover:border-surface"
+                            : "border-rule-dark bg-panel-dark text-surface hover:bg-track-dark",
                       )}
                     >
                       {isAck ? "Reopen" : alert.actionLabel}

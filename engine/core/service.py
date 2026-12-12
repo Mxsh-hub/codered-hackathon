@@ -326,16 +326,24 @@ async def _handle_order_placed(
     payload.setdefault("placed_min", event.sim_min)
     if "nearest_store_id" not in payload or payload["nearest_store_id"] is None:
         payload["nearest_store_id"] = _nearest_store_id(x_km, z_km, snapshot.stores)
-    if "order_id" not in payload:
+    if "order_id" not in payload or payload["order_id"] is None:
         payload["order_id"] = len(snapshot.active_orders) + 1
-    if "sku_ids" in payload and "item_count" not in payload:
-        payload["item_count"] = max(1, len(payload["sku_ids"]))
-    if "basket_weight_kg" not in payload and payload.get("sku_ids"):
-        total_wt = sum(
-            (sku.weight_kg if (sku := rt.engine.sku_graph.get_sku(sid)) else 0.5)
-            for sid in payload["sku_ids"]
-        )
-        payload["basket_weight_kg"] = round(max(0.2, total_wt), 3)
+    if payload.get("item_count") is None:
+        payload["item_count"] = max(1, len(payload.get("sku_ids") or []))
+    if payload.get("basket_value_inr") is None:
+        payload["basket_value_inr"] = 350.0
+    if payload.get("basket_weight_kg") is None:
+        sku_ids = payload.get("sku_ids") or []
+        if sku_ids:
+            total_wt = sum(
+                (sku.weight_kg if (sku := rt.engine.sku_graph.get_sku(sid)) else 0.5)
+                for sid in sku_ids
+            )
+            payload["basket_weight_kg"] = round(max(0.2, total_wt), 3)
+        else:
+            payload["basket_weight_kg"] = 1.5
+    if payload.get("promised_sla_min") is None:
+        payload["promised_sla_min"] = 10.0
 
     order = OrderEvent.model_validate(payload)
     sku_stocks = await _load_all_sku_stocks(rt.state_store, session_id, snapshot.stores)

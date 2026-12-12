@@ -1,20 +1,37 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { Database } from "lucide-react";
 import { cn } from "@/lib";
 import { VERIFIED_SC01_BENCHMARKS } from "@/services/mock/opsControlTower";
+import { usePulseOps } from "@/stores/PulseOpsContext";
 import type {
   DeliveryPerformanceBand,
+  OrderDbItem,
   RiderUtilizationBand,
+  TickTelemetryPoint,
   TimeSeriesPoint,
   VerifiedBenchmarkMetric,
 } from "@/types";
 
 interface PerformanceAnalyticsSectionProps {
-  ordersSeries: TimeSeriesPoint[];
-  deliveryBands: DeliveryPerformanceBand[];
-  utilizationBands: RiderUtilizationBand[];
+  ordersSeries?: TimeSeriesPoint[];
+  deliveryBands?: DeliveryPerformanceBand[];
+  utilizationBands?: RiderUtilizationBand[];
   verifiedBenchmarks?: VerifiedBenchmarkMetric[];
+}
+
+function readNum(
+  rec: Record<string, unknown> | null | undefined,
+  keys: string[],
+  fallback = 0,
+): number {
+  if (!rec) return fallback;
+  for (const k of keys) {
+    const v = rec[k];
+    if (typeof v === "number" && Number.isFinite(v)) return v;
+  }
+  return fallback;
 }
 
 const BAND_BAR_COLORS: Record<DeliveryPerformanceBand["tone"], string> = {
@@ -25,14 +42,231 @@ const BAND_BAR_COLORS: Record<DeliveryPerformanceBand["tone"], string> = {
 };
 
 export function PerformanceAnalyticsSection({
-  ordersSeries,
-  deliveryBands,
-  utilizationBands,
-  verifiedBenchmarks = VERIFIED_SC01_BENCHMARKS,
-}: PerformanceAnalyticsSectionProps) {
-  const [hoveredIndex, setHoveredIndex] = useState<number | null>(
-    ordersSeries.length - 1,
-  );
+  ordersSeries: propOrdersSeries,
+  deliveryBands: propDeliveryBands,
+  utilizationBands: propUtilizationBands,
+  verifiedBenchmarks: propVerifiedBenchmarks,
+}: PerformanceAnalyticsSectionProps = {}) {
+  const {
+    snapshot,
+    baselineKpis,
+    benchmarkJob,
+    persistedRuns,
+    loadRunTelemetry,
+    connectionMode,
+  } = usePulseOps();
+
+  const [selectedRunId, setSelectedRunId] = useState<string>("LIVE");
+  const [runTelemetry, setRunTelemetry] = useState<{
+    ticks: TickTelemetryPoint[];
+    orders: OrderDbItem[];
+  } | null>(null);
+  const [loadingRun, setLoadingRun] = useState(false);
+
+  useEffect(() => {
+    if (selectedRunId === "LIVE") {
+      setRunTelemetry(null);
+      return;
+    }
+    let cancelled = false;
+    setLoadingRun(true);
+    void loadRunTelemetry(selectedRunId)
+      .then((res) => {
+        if (!cancelled) setRunTelemetry(res);
+      })
+      .catch(() => {
+        if (!cancelled) setRunTelemetry(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingRun(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedRunId, loadRunTelemetry]);
+
+  const ordersSeries = useMemo<TimeSeriesPoint[]>(() => {
+    if (selectedRunId !== "LIVE" && runTelemetry && runTelemetry.ticks.length > 0) {
+      const step = Math.max(1, Math.floor(runTelemetry.ticks.length / 10));
+      return runTelemetry.ticks
+        .filter((_, i) => i % step === 0)
+        .slice(0, 12)
+        .map((t) => {
+          const totalMin = Math.round(7 * 60 + t.sim_min);
+          const hh = String(Math.floor(totalMin / 60) % 24).padStart(2, "0");
+          const mm = String(totalMin % 60).padStart(2, "0");
+          return {
+            timeLabel: `${hh}:${mm}`,
+            orders: t.active_orders + t.backlog_count,
+            completed: Math.max(0, t.active_orders),
+          };
+        });
+    }
+    if (propOrdersSeries && propOrdersSeries.length > 0) {
+      return propOrdersSeries;
+    }
+    const hourly = snapshot.kpis.hourly
+      .filter((h) => h.orders > 0)
+      .map((h) => ({
+        timeLabel: h.label.slice(0, 5),
+        orders: h.orders,
+        completed: Math.round((h.orders * h.slaPct) / 100),
+      }));
+    if (hourly.length > 0) return hourly;
+    return [
+      { timeLabel: "18:00", orders: 210, completed: 198 },
+      { timeLabel: "18:30", orders: 340, completed: 318 },
+      { timeLabel: snapshot.clock, orders: Math.max(60, snapshot.activeOrders.length * 6), completed: snapshot.kpis.completedOrders },
+    ];
+  }, [selectedRunId, runTelemetry, propOrdersSeries, snapshot]);
+
+  const deliveryBands = useMemo<DeliveryPerformanceBand[]>(() => {
+    if (propDeliveryBands && propDeliveryBands.length > 0) {
+      return propDeliveryBands;
+    }
+    const sla = Math.min(100, Math.max(0, Math.round(snapshot.kpis.withinSlaPct)));
+    const near = Math.min(100 - sla, Math.max(3, Math.round((100 - sla) * 0.65)));
+    const late = Math.max(0, 100 - sla - near);
+    return [
+      {
+        label: "Within 10 min SLA",
+        percentage: sla,
+        countLabel: `${snapshot.kpis.completedOrders} orders`,
+        tone: "healthy",
+      },
+      {
+        label: "10–14 min recovery",
+        percentage: near,
+        countLabel: `${Math.round(snapshot.kpis.p90DeliveryMin)}m p90`,
+        tone: "warning",
+      },
+      {
+        label: "Cancelled / breached",
+        percentage: late,
+        countLabel: `${snapshot.kpis.cancelledStockout} cancels`,
+        tone: "critical",
+      },
+    ];
+  }, [propDeliveryBands, snapshot.kpis]);
+
+  const utilizationBands = useMemo<RiderUtilizationBand[]>(() => {
+    if (propUtilizationBands && propUtilizationBands.length > 0) {
+      return propUtilizationBands;
+    }
+    return snapshot.stores.map((st) => {
+      const pct = Math.min(100, Math.round(st.pickerUtilization * 100));
+      const ridersCount = snapshot.riders.filter(
+        (r) => (r.assignedStoreId ?? r.homeStoreId) === st.id,
+      ).length;
+      return {
+        segment: `${st.code} · ${st.zone}`,
+        utilizationPercent: pct,
+        ridersCount,
+        tone: st.stockoutActive || pct >= 85 ? "warning" : "healthy",
+      };
+    });
+  }, [propUtilizationBands, snapshot.stores, snapshot.riders]);
+
+  const verifiedBenchmarks = useMemo<VerifiedBenchmarkMetric[]>(() => {
+    if (propVerifiedBenchmarks && propVerifiedBenchmarks.length > 0) {
+      return propVerifiedBenchmarks;
+    }
+    const latestCompleted =
+      benchmarkJob?.status === "completed" ? benchmarkJob.results[0] : null;
+    if (latestCompleted && latestCompleted.baseline_kpis) {
+      const pSla = readNum(latestCompleted.pulse_kpis, ["within_sla_pct", "sla_pct"]);
+      const bSla = readNum(latestCompleted.baseline_kpis, ["within_sla_pct", "sla_pct"]);
+      const pAvg = readNum(latestCompleted.pulse_kpis, ["avg_delivery_min", "avg_deliv_min"]);
+      const bAvg = readNum(latestCompleted.baseline_kpis, ["avg_delivery_min", "avg_deliv_min"]);
+      const pMae = readNum(latestCompleted.pulse_kpis, ["eta_mae_min"]);
+      const bMae = readNum(latestCompleted.baseline_kpis, ["eta_mae_min"]);
+      const pCost = readNum(latestCompleted.pulse_kpis, ["cost_per_order_inr", "cost_inr"]);
+      const bCost = readNum(latestCompleted.baseline_kpis, ["cost_per_order_inr", "cost_inr"]);
+      return [
+        {
+          id: "sla",
+          label: `Within SLA (${latestCompleted.scenario_id})`,
+          baselineValue: `${bSla.toFixed(1)}%`,
+          pulseValue: `${pSla.toFixed(1)}%`,
+          deltaLabel: `${pSla >= bSla ? "+" : ""}${(pSla - bSla).toFixed(1)} pp`,
+          baselineBarPercent: Math.min(100, bSla),
+          pulseBarPercent: Math.min(100, pSla),
+        },
+        {
+          id: "avg-deliv",
+          label: "Avg delivery time",
+          baselineValue: `${bAvg.toFixed(1)}m`,
+          pulseValue: `${pAvg.toFixed(1)}m`,
+          deltaLabel: `${(pAvg - bAvg).toFixed(1)}m`,
+          baselineBarPercent: Math.min(100, bAvg * 5),
+          pulseBarPercent: Math.min(100, pAvg * 5),
+        },
+        {
+          id: "mae",
+          label: "Checkout ETA MAE",
+          baselineValue: `${bMae.toFixed(2)}m`,
+          pulseValue: `${pMae.toFixed(2)}m`,
+          deltaLabel: `${(pMae - bMae).toFixed(2)}m`,
+          baselineBarPercent: Math.min(100, bMae * 25),
+          pulseBarPercent: Math.min(100, pMae * 25),
+        },
+        {
+          id: "cost",
+          label: "Cost / order",
+          baselineValue: `₹${bCost.toFixed(1)}`,
+          pulseValue: `₹${pCost.toFixed(1)}`,
+          deltaLabel: `₹${(pCost - bCost).toFixed(1)}`,
+          baselineBarPercent: Math.min(100, bCost),
+          pulseBarPercent: Math.min(100, pCost),
+        },
+      ];
+    }
+    if (baselineKpis) {
+      const p = snapshot.kpis;
+      const b = baselineKpis;
+      return [
+        {
+          id: "sla",
+          label: "Live within SLA",
+          baselineValue: `${b.withinSlaPct.toFixed(1)}%`,
+          pulseValue: `${p.withinSlaPct.toFixed(1)}%`,
+          deltaLabel: `${p.withinSlaPct >= b.withinSlaPct ? "+" : ""}${(p.withinSlaPct - b.withinSlaPct).toFixed(1)} pp`,
+          baselineBarPercent: Math.min(100, b.withinSlaPct),
+          pulseBarPercent: Math.min(100, p.withinSlaPct),
+        },
+        {
+          id: "avg-deliv",
+          label: "Live avg delivery",
+          baselineValue: `${b.avgDeliveryMin.toFixed(1)}m`,
+          pulseValue: `${p.avgDeliveryMin.toFixed(1)}m`,
+          deltaLabel: `${(p.avgDeliveryMin - b.avgDeliveryMin).toFixed(1)}m`,
+          baselineBarPercent: Math.min(100, b.avgDeliveryMin * 5),
+          pulseBarPercent: Math.min(100, p.avgDeliveryMin * 5),
+        },
+        {
+          id: "p90",
+          label: "Live P90 tail",
+          baselineValue: `${b.p90DeliveryMin.toFixed(1)}m`,
+          pulseValue: `${p.p90DeliveryMin.toFixed(1)}m`,
+          deltaLabel: `${(p.p90DeliveryMin - b.p90DeliveryMin).toFixed(1)}m`,
+          baselineBarPercent: Math.min(100, b.p90DeliveryMin * 4),
+          pulseBarPercent: Math.min(100, p.p90DeliveryMin * 4),
+        },
+        {
+          id: "cancels",
+          label: "Stock-out cancels",
+          baselineValue: `${b.cancelledStockout}`,
+          pulseValue: `${p.cancelledStockout}`,
+          deltaLabel: `${p.cancelledStockout - b.cancelledStockout}`,
+          baselineBarPercent: Math.min(100, Math.max(5, b.cancelledStockout * 4)),
+          pulseBarPercent: Math.min(100, Math.max(5, p.cancelledStockout * 4)),
+        },
+      ];
+    }
+    return VERIFIED_SC01_BENCHMARKS;
+  }, [propVerifiedBenchmarks, benchmarkJob, baselineKpis, snapshot.kpis]);
+
+  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
 
   const chartWidth = 420;
   const chartHeight = 165;
@@ -42,7 +276,10 @@ export function PerformanceAnalyticsSection({
   const padBottom = 26;
   const plotW = chartWidth - padLeft - padRight;
   const plotH = chartHeight - padTop - padBottom;
-  const maxVal = 600;
+  const maxVal = Math.max(
+    100,
+    ...ordersSeries.map((p) => Math.max(p.orders, p.completed)),
+  );
 
   const getX = (index: number) =>
     padLeft +
@@ -100,34 +337,34 @@ export function PerformanceAnalyticsSection({
           {verifiedBenchmarks.map((item) => (
             <article
               key={item.id}
-              className="rounded-[6px] border border-rule bg-surface p-3.5 text-ink"
+              className="rounded-[6px] border border-[#2c4038] bg-surface p-3.5 text-sidebar-ink"
             >
               <div className="flex items-start justify-between gap-2">
-                <span className="text-xs font-medium text-soft">
+                <span className="text-xs font-medium text-[#a8bab1]">
                   {item.label}
                 </span>
-                <span className="rounded-full bg-ok-wash px-2 py-0.5 text-[11px] font-medium text-ok">
+                <span className="rounded-full bg-ok-wash px-2 py-0.5 text-[11px] font-medium text-ok-text">
                   {item.deltaLabel}
                 </span>
               </div>
 
               <div className="mt-2 flex items-baseline justify-between gap-2">
-                <span className="font-display text-2xl font-semibold leading-none text-ink">
+                <span className="font-display text-2xl font-semibold leading-none text-sidebar-ink">
                   {item.pulseValue}
                 </span>
-                <span className="text-[11px] text-soft">
+                <span className="text-[11px] text-[#a8bab1]">
                   Baseline {item.baselineValue}
                 </span>
               </div>
 
               <div className="mt-3 space-y-1" aria-hidden="true">
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-sunken">
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#243931]">
                   <div
                     style={{ width: `${item.pulseBarPercent}%` }}
                     className="h-full rounded-full bg-pulse transition-[width] duration-500 ease-out"
                   />
                 </div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-sunken">
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#243931]">
                   <div
                     style={{ width: `${item.baselineBarPercent}%` }}
                     className="h-full rounded-full bg-base transition-[width] duration-500 ease-out"
@@ -147,15 +384,47 @@ export function PerformanceAnalyticsSection({
               <h3 className="font-display text-[15px] font-semibold text-surface">
                 Shift telemetry curves
               </h3>
-              <span className="rounded-full bg-base-wash px-2.5 py-0.5 text-[11px] font-medium text-ink">
-                Simulated data · Illustrative curves
+              <span className="inline-flex items-center gap-1 rounded-full bg-base-wash px-2.5 py-0.5 text-[11px] font-medium text-ink">
+                <Database className="h-3 w-3 text-teal-text" />
+                {selectedRunId === "LIVE"
+                  ? connectionMode === "backend"
+                    ? "Live session stream"
+                    : "Simulated data"
+                  : loadingRun
+                    ? "Loading DB run..."
+                    : `DB run ${selectedRunId.slice(0, 8)}`}
               </span>
             </div>
             <p className="mt-1 text-xs text-soft-dark">
-              Simulated hourly order flow, delivery SLA distribution, and rider
-              fleet load across South-East Bengaluru hubs.
+              {selectedRunId === "LIVE"
+                ? "Hourly order flow, delivery SLA distribution, and hub load across South-East Bengaluru."
+                : `Persisted tick telemetry (${runTelemetry?.ticks.length ?? 0} ticks, ${runTelemetry?.orders.length ?? 0} orders) from /api/v1/db/runs.`}
             </p>
           </div>
+
+          {persistedRuns.length > 0 && (
+            <div className="flex items-center gap-2">
+              <label
+                htmlFor="analytics-run-select"
+                className="text-[12px] text-soft-dark"
+              >
+                History source:
+              </label>
+              <select
+                id="analytics-run-select"
+                value={selectedRunId}
+                onChange={(e) => setSelectedRunId(e.target.value)}
+                className="h-8 rounded-[6px] border border-rule-dark bg-track-dark px-2.5 text-[12px] text-surface focus:outline-none"
+              >
+                <option value="LIVE">Live twin session</option>
+                {persistedRuns.map((run) => (
+                  <option key={run.run_id} value={run.run_id}>
+                    {run.scenario_id} · {run.policy_mode} ({run.run_id.slice(0, 8)})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
 
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
@@ -202,7 +471,7 @@ export function PerformanceAnalyticsSection({
                   </linearGradient>
                 </defs>
 
-                {[0, 200, 400, 600].map((tick) => {
+                {[0, Math.round(maxVal * 0.33), Math.round(maxVal * 0.66), Math.round(maxVal)].map((tick) => {
                   const y = getY(tick);
                   return (
                     <g key={tick}>

@@ -51,7 +51,9 @@ from api.schemas import (
     StoreInventoryUpdateRequest,
     StoreInventoryUpdateResponse,
     WsAlertItem,
+    WsHourlyBucket,
     WsKpiSummary,
+    WsOrderSummary,
     WsRiderSummary,
     WsStoreSummary,
 )
@@ -177,8 +179,25 @@ async def _probe_redis(redis_url: str) -> Optional[aioredis.Redis]:
 
 
 def _kpi_summary_from_twin(twin: Any) -> WsKpiSummary:
-    """Compute a lightweight WsKpiSummary from a SimPyWorldTwin."""
+    """Compute a full WsKpiSummary from a SimPyWorldTwin."""
     kpis: SimulationKPIs = compute_kpis(twin)
+    breakdown = (
+        {k: float(v) for k, v in kpis.cost_breakdown.model_dump(mode="json").items()}
+        if kpis.cost_breakdown is not None
+        else {}
+    )
+    hourly = [
+        WsHourlyBucket(
+            hour=int(h.hour),
+            label=str(h.label),
+            orders=int(h.orders),
+            avg_delivery_min=float(h.avg_delivery_min),
+            sla_pct=float(h.sla_pct),
+            max_backlog=int(h.max_backlog),
+            is_rain_hour=bool(h.is_rain_hour),
+        )
+        for h in (kpis.hourly or [])
+    ]
     return WsKpiSummary(
         sla_pct=kpis.within_sla_pct,
         avg_deliv_min=kpis.avg_delivery_min,
@@ -189,6 +208,28 @@ def _kpi_summary_from_twin(twin: Any) -> WsKpiSummary:
         cancelled=kpis.cancelled_orders,
         p90_deliv_min=kpis.p90_delivery_min,
         safety_compliant=kpis.safety_compliant,
+        total_placed=kpis.total_placed,
+        max_backlog=kpis.max_backlog,
+        strict_10min_pct=kpis.strict_10min_pct,
+        peak_avg_delivery_min=kpis.peak_avg_delivery_min,
+        rain_avg_delivery_min=kpis.rain_avg_delivery_min,
+        rain_sla_pct=kpis.rain_sla_pct,
+        km_per_order=kpis.km_per_order,
+        orders_per_rider_hour=kpis.orders_per_rider_hour,
+        avg_batch_size=kpis.avg_batch_size,
+        rain_avg_batch_size=kpis.rain_avg_batch_size,
+        substituted_count=kpis.substituted_count,
+        failover_count=kpis.failover_count,
+        flex_nudged_count=kpis.flex_nudged_count,
+        gini_fairness=kpis.gini_fairness,
+        max_consec_work_min=kpis.max_consec_work_min,
+        mandatory_breaks_enforced=kpis.mandatory_breaks_enforced,
+        max_speed_dry_kmh=kpis.max_speed_dry_kmh,
+        max_speed_rain_kmh=kpis.max_speed_rain_kmh,
+        p50_decision_ms=kpis.p50_decision_ms,
+        p99_decision_ms=kpis.p99_decision_ms,
+        cost_breakdown=breakdown,
+        hourly=hourly,
     )
 
 
@@ -203,6 +244,7 @@ def _kpi_summary_from_snapshot(snap: WorldSnapshot) -> WsKpiSummary:
     cancelled = [
         o for o in snap.active_orders if o.status == OrderStatus.CANCELLED_STOCKOUT
     ]
+    max_consec = max((float(r.consec_work_min) for r in snap.riders), default=0.0)
     return WsKpiSummary(
         sla_pct=100.0,
         avg_deliv_min=0.0,
@@ -212,7 +254,48 @@ def _kpi_summary_from_snapshot(snap: WorldSnapshot) -> WsKpiSummary:
         completed=len(completed),
         cancelled=len(cancelled),
         p90_deliv_min=0.0,
-        safety_compliant=True,
+        safety_compliant=max_consec <= 120.0,
+        total_placed=len(snap.active_orders),
+        max_backlog=len(active_orders),
+        max_consec_work_min=round(max_consec, 2),
+    )
+
+
+def _order_to_ws_summary(order: OrderEvent) -> WsOrderSummary:
+    """Convert an engine OrderEvent into a compact WsOrderSummary for WebSocket streaming."""
+    if order.lat is not None and order.lon is not None:
+        lat_val, lon_val = float(order.lat), float(order.lon)
+    else:
+        lat_val, lon_val = local_km_to_latlon(order.x_km, order.z_km)
+    return WsOrderSummary(
+        id=int(order.order_id),
+        order_id=int(order.order_id),
+        placed_min=round(float(order.placed_min), 3),
+        x_km=round(float(order.x_km), 4),
+        z_km=round(float(order.z_km), 4),
+        lat=round(lat_val, 6),
+        lon=round(lon_val, 6),
+        assigned_store_id=order.assigned_store_id,
+        nearest_store_id=int(order.nearest_store_id),
+        item_count=int(order.item_count),
+        basket_value_inr=round(float(order.basket_value_inr), 2),
+        promised_sla_min=float(order.promised_sla_min),
+        predicted_eta_min=round(float(order.predicted_eta_min or order.promised_sla_min), 2),
+        status=order.status.value,
+        pick_start_min=order.pick_start_min,
+        packed_min=order.packed_min,
+        assigned_min=order.assigned_min,
+        pickup_min=order.pickup_min,
+        delivered_min=order.delivered_min,
+        rider_id=order.rider_id,
+        batch_size=int(order.batch_size),
+        was_substituted=bool(order.was_substituted),
+        was_failover_store=bool(order.was_failover_store),
+        was_flex_nudged=bool(order.was_flex_nudged),
+        nudge_credit_inr=float(order.nudge_credit_inr),
+        is_customer_injected=bool(order.is_customer_injected),
+        customer_label=order.customer_label,
+        sku_ids=list(order.sku_ids),
     )
 
 
@@ -596,6 +679,7 @@ class GatewaySessionManager:
             """Persist newly created session and simulation run metadata to Postgres."""
             await sessions_repo.create_session(
                 EngineSessionCreate(
+                    session_id=session_uuid,
                     mode=session.mode.value,  # type: ignore[arg-type]
                     scenario_id=session.scenario_id,
                     seed=int(session.seed),
@@ -854,15 +938,40 @@ class GatewaySessionManager:
                 sku_decrements[candidate] = rem
                 effective_skus.append(candidate)
 
+            final_skus = effective_skus or list(req.sku_ids) or ["sku-milk", "sku-bread"]
+            resolved_item_count = (
+                int(req.item_count)
+                if req.item_count is not None
+                else max(1, len(final_skus))
+            )
+            resolved_basket_val = (
+                float(req.basket_value_inr)
+                if req.basket_value_inr is not None
+                else float(quote_req.basket_value_inr)
+            )
+            resolved_weight = (
+                float(req.basket_weight_kg)
+                if req.basket_weight_kg is not None
+                else round(
+                    max(
+                        0.2,
+                        sum(
+                            (s.weight_kg if (s := self._sku_graph.get_sku(sid)) else 0.5)
+                            for sid in final_skus
+                        ),
+                    ),
+                    3,
+                )
+            )
             inject_kwargs: Dict[str, Any] = {
                 "lat": req.lat,
                 "lon": req.lon,
                 "x_km": req.x_km,
                 "z_km": req.z_km,
-                "sku_ids": effective_skus or list(req.sku_ids) or ["sku-milk", "sku-bread"],
-                "item_count": req.item_count,
-                "basket_value_inr": req.basket_value_inr,
-                "basket_weight_kg": req.basket_weight_kg,
+                "sku_ids": final_skus,
+                "item_count": resolved_item_count,
+                "basket_value_inr": resolved_basket_val,
+                "basket_weight_kg": resolved_weight,
                 "is_gated_society": req.is_gated_society,
                 "accepts_substitution": req.accepts_substitution,
                 "accepts_flex_nudge": req.accepts_flex_nudge,
@@ -934,8 +1043,12 @@ class GatewaySessionManager:
                 )
             )
             session_uuid = self._to_uuid(session.session_id)
-            lat_val = float(order.lat if order.lat is not None else req.lat)
-            lon_val = float(order.lon if order.lon is not None else req.lon)
+            if order.lat is not None and order.lon is not None:
+                lat_val, lon_val = float(order.lat), float(order.lon)
+            elif req.lat is not None and req.lon is not None:
+                lat_val, lon_val = float(req.lat), float(req.lon)
+            else:
+                lat_val, lon_val = local_km_to_latlon(order.x_km, order.z_km)
             assigned_store_val = (
                 int(order.assigned_store_id)
                 if order.assigned_store_id is not None
@@ -1803,18 +1916,25 @@ class GatewaySessionManager:
             stores = [
                 WsStoreSummary(
                     id=s.store_id,
+                    code=s.code,
                     name=s.name,
+                    zone=s.zone,
                     lat=s.lat,
                     lon=s.lon,
+                    x_km=round(s.x_km, 4),
+                    z_km=round(s.z_km, 4),
+                    active_pickers=s.active_pickers,
                     picker_util=round(s.picker_utilization, 3),
                     pending=s.queue_count,
                     picking=s.picking_count,
                     packed_wait=s.packed_wait_count,
                     stockout_active=s.stockout_active,
                     shutdown_active=s.shutdown_active,
+                    orders_served=s.orders_served,
                     orders_substituted=s.orders_substituted,
                     orders_diverted_out=s.orders_diverted_out,
                     orders_cancelled=s.orders_cancelled,
+                    ewma_residual_min=round(s.ewma_residual_min, 3),
                 )
                 for s in snap.stores
             ]
@@ -1824,17 +1944,43 @@ class GatewaySessionManager:
                     name=r.name,
                     lat=r.lat,
                     lon=r.lon,
+                    x_km=round(r.x_km, 4),
+                    z_km=round(r.z_km, 4),
                     status=r.status.value,
                     batch_size=r.batch_size,
                     speed_kmh=round(r.current_speed_kmh, 2),
                     consec_work_min=round(r.consec_work_min, 2),
+                    max_consec_work_min=round(r.max_consec_work_min, 2),
                     on_break=(r.status == RiderStatus.ON_BREAK),
+                    breaks_taken=r.breaks_taken,
                     home_store_id=r.home_store_id,
                     assigned_store_id=r.assigned_store_id,
+                    assigned_order_ids=list(r.assigned_order_ids),
+                    orders_delivered=r.orders_delivered,
+                    total_km=round(r.total_km, 3),
+                    empty_km=round(r.empty_km, 3),
+                    dropped_for_rain=bool(r.dropped_for_rain),
                 )
                 for r in snap.riders
                 if r.status != RiderStatus.OFF_SHIFT
             ]
+            active_orders = [
+                _order_to_ws_summary(o)
+                for o in snap.active_orders
+                if o.status not in (OrderStatus.DELIVERED, OrderStatus.CANCELLED_STOCKOUT)
+            ][:150]
+            if ctrl.pulse_twin is not None:
+                recent_deliv_src = list(ctrl.pulse_twin.completed_orders[-24:])
+            else:
+                recent_deliv_src = [
+                    o for o in snap.active_orders if o.status == OrderStatus.DELIVERED
+                ][-24:]
+            recent_delivered = [
+                _order_to_ws_summary(o) for o in reversed(recent_deliv_src)
+            ]
+            stockout_store_id = next(
+                (s.store_id for s in snap.stores if s.stockout_active), None
+            )
             alerts = _build_alerts_from_snapshot(snap, session)
             obs_responses = [_obstacle_to_response(session_id, o) for o in all_obs]
 
@@ -1844,9 +1990,15 @@ class GatewaySessionManager:
                 clock=snap.clock,
                 regime=snap.regime.value,
                 solver_latency_ms=round(solver_ms, 3),
+                is_raining=bool(snap.is_raining),
+                fleet_drop_active=bool(snap.fleet_drop_active),
+                stockout_store_id=stockout_store_id,
+                overrides=dict(ctrl._active_overrides),
                 kpis=kpis,
                 stores=stores,
                 riders=riders,
+                active_orders=active_orders,
+                recent_delivered=recent_delivered,
                 alerts=alerts,
                 active_obstacles=obs_responses,
                 playback=session.playback.model_copy(),
@@ -1860,6 +2012,7 @@ class GatewaySessionManager:
             return
 
         snapshot = await self.build_ws_snapshot(session_id)
+        pulse_kpi = snapshot.kpis.get("pulse")
         try:
             await self.event_bus.publish(
                 STREAM_TICKS,
@@ -1867,17 +2020,21 @@ class GatewaySessionManager:
                     "run_id": str(self._to_uuid(session_id)),
                     "ts": _utc_iso(),
                     "sim_min": float(snapshot.sim_time_min),
-                    "regime": snapshot.regime.value,
-                    "active_orders": int(snapshot.kpis_pulse.backlog),
-                    "backlog_count": int(snapshot.kpis_pulse.backlog),
+                    "regime": str(snapshot.regime),
+                    "active_orders": int(
+                        len(snapshot.active_orders)
+                        if snapshot.active_orders
+                        else (pulse_kpi.backlog if pulse_kpi else 0)
+                    ),
+                    "backlog_count": int(pulse_kpi.backlog if pulse_kpi else 0),
                     "solver_ms": float(session.last_solver_latency_ms),
-                    "rolling_sla_pct": float(snapshot.kpis_pulse.sla_pct),
-                    "rolling_eta_mae": float(snapshot.kpis_pulse.eta_mae_min),
+                    "rolling_sla_pct": float(pulse_kpi.sla_pct if pulse_kpi else 100.0),
+                    "rolling_eta_mae": float(pulse_kpi.eta_mae_min if pulse_kpi else 0.0),
                     "policy_mode": session.mode.value,
                     "riders": [
                         {
-                            "rider_id": r.rider_id,
-                            "status": r.status.value,
+                            "rider_id": r.id,
+                            "status": str(r.status),
                             "speed_kmh": r.speed_kmh,
                             "consec_work_min": r.consec_work_min,
                             "on_break": r.on_break,
@@ -1897,8 +2054,8 @@ class GatewaySessionManager:
                     ],
                 },
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("STREAM_TICKS publish failed: %s", exc)
         payload = snapshot.model_dump(mode="json")
         dead: List[WebSocket] = []
         for ws in list(session.subscribers):
@@ -2063,6 +2220,13 @@ class GatewaySessionManager:
             raise JobNotFoundError(f"Benchmark job '{job_id}' not found")
         return job.model_copy(deep=True)
 
+    async def list_benchmarks(self) -> List[BenchmarkScorecardResponse]:
+        """List all tracked benchmark jobs in reverse chronological order."""
+        with self._registry_lock:
+            jobs = list(self._benchmark_jobs.values())
+        jobs.sort(key=lambda j: j.created_at_utc, reverse=True)
+        return [j.model_copy(deep=True) for j in jobs]
+
     def _execute_single_scenario_benchmark(
         self,
         job_id: str,
@@ -2120,8 +2284,21 @@ class GatewaySessionManager:
                 run_id=f"{job_id}-{scenario_id.lower()}",
                 enforce_eta_mae=enforce_mae,
             )
-            manifest_data = json.loads(
-                Path(written["manifest.json"]).read_text(encoding="utf-8")
+            manifest_path = Path(written["manifest.json"])
+            manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+            cfg_sha = hashlib.sha256(
+                f"{job_id}:{ctrl.scenario_cfg.scenario_id}:{ctrl.mode.value}:{ctrl.seed}".encode(
+                    "utf-8"
+                )
+            ).hexdigest()
+            manifest_data.setdefault("scenario_id", ctrl.scenario_cfg.scenario_id)
+            manifest_data.setdefault("runtime_mode", ctrl.mode.value)
+            manifest_data.setdefault("seed", int(ctrl.seed))
+            manifest_data.setdefault("sim_min", round(float(ctrl.pulse_twin.sim_min), 3))
+            manifest_data.setdefault("config_sha256", cfg_sha)
+            manifest_data.setdefault("safety_passed", bool(pulse_safety.passed))
+            manifest_path.write_text(
+                json.dumps(manifest_data, indent=2), encoding="utf-8"
             )
 
             ablation_deltas: Optional[Dict[str, Any]] = None

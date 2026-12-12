@@ -69,7 +69,7 @@ class Settings(BaseSettings):
     CORE_ENGINE_HOST: str = "127.0.0.1"
     CORE_ENGINE_PORT: int = 8001
     CORE_ENGINE_URL: str = "http://127.0.0.1:8001"
-    CORS_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173"
+    CORS_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001,http://localhost:5173"
 
     REDIS_URL: str = "redis://127.0.0.1:6379/0"
     OSRM_BASE_URL: str = "http://127.0.0.1:5000"

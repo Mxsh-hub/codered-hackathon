@@ -89,6 +89,7 @@ class RiderRow(BaseModel):
 
 
 class EngineSessionCreate(BaseModel):
+    session_id: Optional[UUID] = None
     mode: SessionMode
     scenario_id: Optional[str] = None
     seed: int = 2026

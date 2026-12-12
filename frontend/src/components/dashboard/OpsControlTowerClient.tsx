@@ -11,6 +11,7 @@ import { DarkStoresModule } from "@/components/dashboard/DarkStoresModule";
 import { AlertsRecoveryModule } from "@/components/alerts/AlertsRecoveryModule";
 import { SimulationLabModule } from "@/components/simulation/SimulationLabModule";
 import { OpsSettingsPanel } from "@/components/dashboard/OpsSettingsPanel";
+import { OperationsCopilotDrawer } from "@/components/dashboard/OperationsCopilotDrawer";
 import { PulseOpsProvider, usePulseOps } from "@/stores/PulseOpsContext";
 import type { OpsNavSection } from "@/types";
 
@@ -35,6 +36,7 @@ function OpsShellContent({ initialTab }: { initialTab?: string }) {
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [copilotOpen, setCopilotOpen] = useState(false);
 
   // Sync optional initial query param (?tab=simulation-lab etc.) on mount
   useEffect(() => {
@@ -65,10 +67,15 @@ function OpsShellContent({ initialTab }: { initialTab?: string }) {
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <OpsHeader onOpenMobileMenu={() => setMobileMenuOpen(true)} />
+        <OpsHeader
+          onOpenMobileMenu={() => setMobileMenuOpen(true)}
+          onOpenCopilot={() => setCopilotOpen(true)}
+        />
 
         <main className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-4 py-5 sm:px-6 lg:px-7">
-          {activeSection === "overview" && <OverviewView />}
+          {activeSection === "overview" && (
+            <OverviewView onOpenCopilot={() => setCopilotOpen(true)} />
+          )}
           {activeSection === "live-operations" && <LiveMapView />}
           {activeSection === "orders" && <OrdersModule />}
           {activeSection === "riders" && <RidersModule />}
@@ -78,6 +85,11 @@ function OpsShellContent({ initialTab }: { initialTab?: string }) {
           {activeSection === "settings" && <OpsSettingsPanel />}
         </main>
       </div>
+
+      <OperationsCopilotDrawer
+        open={copilotOpen}
+        onClose={() => setCopilotOpen(false)}
+      />
     </div>
   );
 }

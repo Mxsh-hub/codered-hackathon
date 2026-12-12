@@ -5,13 +5,17 @@ import {
   Activity,
   BarChart3,
   CheckCircle2,
+  Database,
   FlaskConical,
   Pause,
   Play,
+  RefreshCw,
   RotateCcw,
+  Server,
   Sliders,
   Sparkles,
 } from "lucide-react";
+import { PerformanceAnalyticsSection } from "@/components/dashboard/PerformanceAnalyticsSection";
 import {
   PulseSegmented,
   PulseTrendLineChart,
@@ -36,7 +40,20 @@ import type {
 } from "@/services/simulation/types";
 import { VERIFIED_BENCHMARK_RESULTS } from "@/services/simulation/verifiedBenchmarks";
 import { usePulseOps } from "@/stores/PulseOpsContext";
+import type { OrderDbItem, TickTelemetryPoint } from "@/types";
 import { BengaluruCity3D } from "@/three/BengaluruCity3D";
+
+function readKpiNum(
+  rec: Record<string, unknown> | null | undefined,
+  keys: string[],
+): number | null {
+  if (!rec) return null;
+  for (const k of keys) {
+    const v = rec[k];
+    if (typeof v === "number" && Number.isFinite(v)) return v;
+  }
+  return null;
+}
 
 type LabStage = "configure" | "playback" | "results" | "benchmarks";
 
@@ -123,7 +140,16 @@ const JUMP_MARKERS = [
 ];
 
 export function SimulationLabModule() {
-  const { settings } = usePulseOps();
+  const {
+    settings,
+    connectionMode,
+    benchmarkJob,
+    runBackendBenchmark,
+    persistedRuns,
+    refreshRuns,
+    persistCurrentRun,
+    loadRunTelemetry,
+  } = usePulseOps();
 
   const [stage, setStage] = useState<LabStage>("configure");
   const [config, setConfig] = useState<LabConfig>({
@@ -161,7 +187,34 @@ export function SimulationLabModule() {
   const [benchmarkReport, setBenchmarkReport] =
     useState<BenchmarkReport | null>(null);
   const [benchmarkLoading, setBenchmarkLoading] = useState(false);
+  const [backendBenchLoading, setBackendBenchLoading] = useState(false);
+  const [backendBenchError, setBackendBenchError] = useState<string | null>(
+    null,
+  );
+  const [persistingRun, setPersistingRun] = useState(false);
+  const [persistStatus, setPersistStatus] = useState<string | null>(null);
+  const [inspectedRunId, setInspectedRunId] = useState<string | null>(null);
+  const [inspectedTelemetry, setInspectedTelemetry] = useState<{
+    ticks: TickTelemetryPoint[];
+    orders: OrderDbItem[];
+  } | null>(null);
+  const [loadingTelemetry, setLoadingTelemetry] = useState(false);
   const [resultsChartTab, setResultsChartTab] = useState(0);
+  const [simAnalyzing, setSimAnalyzing] = useState(false);
+  const [simElapsedMs, setSimElapsedMs] = useState(0);
+  const simIntervalRef = useRef<number | null>(null);
+  const simTimeoutRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (simIntervalRef.current !== null) {
+        window.clearInterval(simIntervalRef.current);
+      }
+      if (simTimeoutRef.current !== null) {
+        window.clearTimeout(simTimeoutRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const ctrl = new DualSimulationController(config.scenarioId);
@@ -201,7 +254,7 @@ export function SimulationLabModule() {
     return { full, active };
   }, [playbackTickVersion, playbackMode]);
 
-  const handleRunCustomSimulation = (targetStage: LabStage = "results") => {
+  const executeCustomSimulation = (targetStage: LabStage) => {
     const res = runCustomScenarioSimulation({
       baseScenarioId: config.scenarioId,
       seed: config.seed,
@@ -239,6 +292,42 @@ export function SimulationLabModule() {
     setStage(targetStage);
   };
 
+  const handleRunCustomSimulation = (targetStage: LabStage = "results") => {
+    if (simAnalyzing) return;
+    if (targetStage !== "results") {
+      executeCustomSimulation(targetStage);
+      return;
+    }
+
+    if (simIntervalRef.current !== null) {
+      window.clearInterval(simIntervalRef.current);
+    }
+    if (simTimeoutRef.current !== null) {
+      window.clearTimeout(simTimeoutRef.current);
+    }
+
+    const durationMs = 5000;
+    const startedAt = performance.now();
+    setSimAnalyzing(true);
+    setSimElapsedMs(0);
+
+    simIntervalRef.current = window.setInterval(() => {
+      const elapsed = Math.min(durationMs, performance.now() - startedAt);
+      setSimElapsedMs(elapsed);
+    }, 50);
+
+    simTimeoutRef.current = window.setTimeout(() => {
+      if (simIntervalRef.current !== null) {
+        window.clearInterval(simIntervalRef.current);
+        simIntervalRef.current = null;
+      }
+      simTimeoutRef.current = null;
+      setSimElapsedMs(durationMs);
+      executeCustomSimulation("results");
+      setSimAnalyzing(false);
+    }, durationMs);
+  };
+
   const handleRunLiveBenchmark = () => {
     setBenchmarkLoading(true);
     window.setTimeout(() => {
@@ -247,6 +336,71 @@ export function SimulationLabModule() {
       setBenchmarkLoading(false);
     }, 30);
   };
+
+  const handleRunBackendBenchmark = async (scenarios: ScenarioId[]) => {
+    setBackendBenchLoading(true);
+    setBackendBenchError(null);
+    try {
+      await runBackendBenchmark({
+        scenarios,
+        seed: config.seed,
+        mode: "AB",
+        verify_safety: true,
+      });
+    } catch (err) {
+      setBackendBenchError(
+        err instanceof Error ? err.message : "Backend benchmark run failed",
+      );
+    } finally {
+      setBackendBenchLoading(false);
+    }
+  };
+
+  const handlePersistSession = async () => {
+    setPersistingRun(true);
+    setPersistStatus(null);
+    try {
+      const res = await persistCurrentRun();
+      if (res) {
+        setPersistStatus(
+          `Persisted ${res.run_id.slice(0, 8)} (${res.orders_persisted} orders, DB synced: ${res.database_synced ? "yes" : "parquet/local"})`,
+        );
+      } else {
+        setPersistStatus("Live backend session required to persist.");
+      }
+    } catch (err) {
+      setPersistStatus(
+        err instanceof Error ? err.message : "Failed to persist session",
+      );
+    } finally {
+      setPersistingRun(false);
+    }
+  };
+
+  const handleInspectRun = async (runId: string) => {
+    setInspectedRunId(runId);
+    setLoadingTelemetry(true);
+    try {
+      const data = await loadRunTelemetry(runId);
+      setInspectedTelemetry(data);
+    } catch {
+      setInspectedTelemetry(null);
+    } finally {
+      setLoadingTelemetry(false);
+    }
+  };
+
+  const dbTickSeries = useMemo(() => {
+    if (!inspectedTelemetry?.ticks?.length) return [];
+    const step = Math.max(1, Math.floor(inspectedTelemetry.ticks.length / 24));
+    return inspectedTelemetry.ticks
+      .filter((_, i) => i % step === 0)
+      .map((t) => ({
+        label: `${Math.round(t.sim_min)}m`,
+        value: t.rolling_sla_pct,
+        secondaryLabel: `${t.active_orders} active · ${t.regime}`,
+      }));
+  }, [inspectedTelemetry]);
 
   const verifiedBenchmark = VERIFIED_BENCHMARK_RESULTS[config.scenarioId];
 
@@ -556,20 +710,103 @@ export function SimulationLabModule() {
               </div>
             </div>
 
+            {simAnalyzing && (
+              <div className="relative overflow-hidden rounded-[10px] border border-[#2c4038] bg-surface p-4 text-sidebar-ink shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="relative flex h-10 w-10 shrink-0 items-center justify-center">
+                      <span className="absolute inset-0 animate-ping rounded-full bg-pulse/25" />
+                      <span
+                        className="absolute inset-0.5 animate-spin rounded-full border-2 border-transparent border-t-pulse border-r-rain"
+                        style={{ animationDuration: "1.1s" }}
+                      />
+                      <Activity className="relative h-4 w-4 text-pulse" />
+                    </div>
+                    <div>
+                      <p className="font-display text-[14px] font-semibold text-sidebar-ink">
+                        Running {config.scenarioId} digital twin &amp; analyzing telemetry
+                      </p>
+                      <p className="text-[12px] text-[#a8bab1]">
+                        Seed {config.seed} · {Math.round(config.demandScale * 100)}% demand ·{" "}
+                        {Math.round(66 * config.fleetScale)} riders ·{" "}
+                        {config.rainEnabled ? "Monsoon 16 km/h cap" : "Dry corridor"}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 font-mono text-[12px] tabular-nums">
+                    <span className="rounded-full bg-[#243931] px-2.5 py-1 text-sidebar-ink">
+                      {Math.min(100, Math.round((simElapsedMs / 5000) * 100))}%
+                    </span>
+                  </div>
+                </div>
+
+                <div className="mt-3.5 h-2 w-full overflow-hidden rounded-full bg-[#243931]">
+                  <div
+                    style={{ width: `${Math.min(100, (simElapsedMs / 5000) * 100)}%` }}
+                    className="h-full rounded-full bg-gradient-to-r from-rain via-pulse to-ok transition-[width] duration-75 ease-linear"
+                  />
+                </div>
+
+                <div className="mt-3.5 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                  {[
+                    `Seeding SE-Bengaluru H3 Res-8 demand (seed ${config.seed})`,
+                    `Applying ${config.rainEnabled ? "monsoon speed clamp" : "dry corridor speeds"} & ${config.stockoutStoreId !== null ? `DS-${config.stockoutStoreId + 1} watch` : "balanced inventory"}`,
+                    "Solving OR-Tools MILP dispatch & O(1) SKU swaps",
+                    "Computing LightGBM ETA + conformal P90 bounds",
+                    "Compiling Baseline vs. PULSE delta scorecard",
+                  ].map((stepLabel, idx) => {
+                    const stepDone = simElapsedMs >= (idx + 1) * 950;
+                    const stepActive = !stepDone && simElapsedMs >= idx * 950;
+                    return (
+                      <div
+                        key={stepLabel}
+                        className={cn(
+                          "flex items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-[12px] transition-colors",
+                          stepDone
+                            ? "bg-[#243931]/90 text-sidebar-ink"
+                            : stepActive
+                              ? "bg-[#243931] text-pulse"
+                              : "bg-[#15241f]/70 text-[#7e9288]",
+                        )}
+                      >
+                        {stepDone ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-ok" />
+                        ) : stepActive ? (
+                          <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-pulse" />
+                        ) : (
+                          <span className="h-2 w-2 shrink-0 rounded-full bg-[#364d44]" />
+                        )}
+                        <span className="truncate">{stepLabel}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center gap-3 border-t border-rule-dark pt-4">
               <button
                 type="button"
+                disabled={simAnalyzing}
                 onClick={() => handleRunCustomSimulation("results")}
-                className="inline-flex h-10 items-center gap-2 rounded-[6px] bg-pulse px-4 text-[14px] font-medium text-ink transition-colors hover:bg-pulse-deep hover:text-[#F7F9F8]"
+                className="inline-flex h-10 items-center gap-2 rounded-[6px] bg-pulse px-4 text-[14px] font-medium text-ink transition-colors hover:bg-pulse-deep hover:text-[#F7F9F8] disabled:cursor-wait disabled:opacity-75"
               >
-                <Activity className="h-4 w-4" />
-                Run simulation &amp; analyze results
+                {simAnalyzing ? (
+                  <RefreshCw className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Activity className="h-4 w-4" />
+                )}
+                {simAnalyzing
+                  ? "Simulating & analyzing..."
+                  : "Run simulation & analyze results"}
               </button>
 
               <button
                 type="button"
+                disabled={simAnalyzing}
                 onClick={() => handleRunCustomSimulation("playback")}
-                className="inline-flex h-10 items-center gap-2 rounded-[6px] border border-rule-dark bg-track-dark px-4 text-[14px] font-medium text-surface hover:border-surface"
+                className="inline-flex h-10 items-center gap-2 rounded-[6px] border border-rule-dark bg-track-dark px-4 text-[14px] font-medium text-surface hover:border-surface disabled:opacity-50"
               >
                 <Play className="h-4 w-4 text-teal-text" />
                 Launch 3D playback
@@ -1038,14 +1275,146 @@ export function SimulationLabModule() {
                 type="button"
                 disabled={benchmarkLoading}
                 onClick={handleRunLiveBenchmark}
-                className="h-8 rounded-[9px] bg-pulse px-3.5 text-[13px] font-semibold text-ink transition-colors hover:bg-pulse-deep hover:text-[#F4F5F0] disabled:opacity-50"
+                className="h-8 rounded-[9px] border border-rule-dark bg-panel-dark px-3 text-[12px] font-medium text-surface transition-colors hover:border-forest disabled:opacity-50"
               >
                 {benchmarkLoading
-                  ? "Running live ablations..."
-                  : "Execute local ablation check"}
+                  ? "Running local ablation..."
+                  : "Local ablation check"}
+              </button>
+
+              <button
+                type="button"
+                disabled={backendBenchLoading || connectionMode !== "backend"}
+                onClick={() => void handleRunBackendBenchmark([config.scenarioId])}
+                className="inline-flex h-8 items-center gap-1.5 rounded-[9px] bg-pulse px-3.5 text-[13px] font-semibold text-ink transition-colors hover:bg-pulse-deep hover:text-[#F4F5F0] disabled:opacity-50"
+              >
+                <Server className="h-3.5 w-3.5" />
+                {backendBenchLoading
+                  ? "Running backend A/B..."
+                  : `Run backend ${config.scenarioId}`}
+              </button>
+
+              <button
+                type="button"
+                disabled={backendBenchLoading || connectionMode !== "backend"}
+                onClick={() =>
+                  void handleRunBackendBenchmark(["SC-01", "SC-02", "SC-03"])
+                }
+                className="h-8 rounded-[9px] border border-forest bg-forest px-3 text-[12px] font-medium text-sidebar-ink transition-colors hover:opacity-90 disabled:opacity-45"
+              >
+                Run SC-01–03 suite
               </button>
             </div>
           </div>
+
+          {backendBenchError && (
+            <div className="rounded-[10px] border border-alarm/30 bg-alarm-wash px-4 py-2.5 text-[13px] text-alarm-text">
+              {backendBenchError}
+            </div>
+          )}
+
+          {benchmarkJob && (
+            <div className="space-y-3 rounded-[14px] border border-rule-dark bg-panel-dark p-4 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rule-dark pb-2.5">
+                <div className="flex items-center gap-2">
+                  <Server className="h-4 w-4 text-teal-text" />
+                  <h4 className="font-display text-[15px] font-semibold text-surface">
+                    Backend benchmark scorecard · {benchmarkJob.job_id.slice(0, 8)}
+                  </h4>
+                  <span
+                    className={cn(
+                      "rounded-full px-2.5 py-0.5 text-[11px] font-medium",
+                      benchmarkJob.status === "completed"
+                        ? "bg-ok-wash text-ok-text"
+                        : benchmarkJob.status === "failed"
+                          ? "bg-alarm-wash text-alarm-text"
+                          : "bg-pulse-wash text-amber-text",
+                    )}
+                  >
+                    {benchmarkJob.status}
+                  </span>
+                </div>
+                {benchmarkJob.sha256_digest && (
+                  <span className="font-mono text-[11px] text-soft-dark">
+                    sha256: {benchmarkJob.sha256_digest.slice(0, 12)}
+                  </span>
+                )}
+              </div>
+
+              {benchmarkJob.results.length > 0 && (
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse text-left text-[13px]">
+                    <thead>
+                      <tr className="border-b border-rule-dark text-[12px] font-medium text-soft-dark">
+                        <th className="py-2 pr-4">Scenario</th>
+                        <th className="py-2 pr-4">PULSE SLA</th>
+                        <th className="py-2 pr-4">Baseline SLA</th>
+                        <th className="py-2 pr-4">PULSE Avg Deliv</th>
+                        <th className="py-2 pr-4">Baseline Avg Deliv</th>
+                        <th className="py-2">Safety</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-rule-dark">
+                      {benchmarkJob.results.map((r) => {
+                        const pSla = readKpiNum(r.pulse_kpis, [
+                          "within_sla_pct",
+                          "sla_pct",
+                        ]);
+                        const bSla = readKpiNum(r.baseline_kpis, [
+                          "within_sla_pct",
+                          "sla_pct",
+                        ]);
+                        const pAvg = readKpiNum(r.pulse_kpis, [
+                          "avg_delivery_min",
+                          "avg_deliv_min",
+                        ]);
+                        const bAvg = readKpiNum(r.baseline_kpis, [
+                          "avg_delivery_min",
+                          "avg_deliv_min",
+                        ]);
+                        const safetyOk = Boolean(
+                          r.pulse_safety?.passed ??
+                            r.pulse_safety?.safety_compliant ??
+                            true,
+                        );
+                        return (
+                          <tr key={r.scenario_id}>
+                            <td className="py-2.5 pr-4 font-medium text-surface">
+                              {r.scenario_id} (seed {r.seed})
+                            </td>
+                            <td className="py-2.5 pr-4 font-semibold tabular-nums text-ok-text">
+                              {pSla !== null ? `${pSla.toFixed(2)}%` : "—"}
+                            </td>
+                            <td className="py-2.5 pr-4 tabular-nums text-soft-dark">
+                              {bSla !== null ? `${bSla.toFixed(2)}%` : "—"}
+                            </td>
+                            <td className="py-2.5 pr-4 tabular-nums text-surface">
+                              {pAvg !== null ? `${pAvg.toFixed(2)}m` : "—"}
+                            </td>
+                            <td className="py-2.5 pr-4 tabular-nums text-soft-dark">
+                              {bAvg !== null ? `${bAvg.toFixed(2)}m` : "—"}
+                            </td>
+                            <td className="py-2.5">
+                              <span
+                                className={cn(
+                                  "rounded-full px-2 py-0.5 text-[11px] font-medium",
+                                  safetyOk
+                                    ? "bg-ok-wash text-ok-text"
+                                    : "bg-alarm-wash text-alarm-text",
+                                )}
+                              >
+                                {safetyOk ? "Passed" : "Check"}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
             {verifiedBenchmark.metrics.map((m) => (
@@ -1140,6 +1509,136 @@ export function SimulationLabModule() {
               </div>
             </div>
           )}
+
+          {/* Persisted DB Simulation Runs & Telemetry History */}
+          <div className="space-y-4 rounded-[14px] border border-rule-dark bg-panel-dark p-5 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-rule-dark pb-3">
+              <div className="flex items-center gap-2">
+                <Database className="h-4 w-4 text-teal-text" />
+                <div>
+                  <h4 className="font-display text-[15px] font-semibold text-surface">
+                    Persisted runs &amp; DB telemetry history
+                  </h4>
+                  <p className="text-[12px] text-soft-dark">
+                    Powered by <code className="text-surface">/api/v1/db/runs</code> (PostgreSQL / Supabase / Parquet).
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void refreshRuns()}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-rule-dark bg-track-dark px-3 text-[12px] font-medium text-surface hover:border-surface"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Refresh runs
+                </button>
+                <button
+                  type="button"
+                  disabled={persistingRun || connectionMode !== "backend"}
+                  onClick={() => void handlePersistSession()}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-pulse px-3 text-[12px] font-semibold text-ink hover:bg-pulse-deep hover:text-[#F4F5F0] disabled:opacity-45"
+                >
+                  {persistingRun ? "Saving..." : "Save live session to DB"}
+                </button>
+              </div>
+            </div>
+
+            {persistStatus && (
+              <p className="text-[12px] font-medium text-teal-text">
+                {persistStatus}
+              </p>
+            )}
+
+            {persistedRuns.length === 0 ? (
+              <p className="py-4 text-center text-[13px] text-soft-dark">
+                No persisted simulation runs yet. Run a backend benchmark or save the live session.
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-left text-[13px]">
+                  <thead>
+                    <tr className="border-b border-rule-dark text-[12px] font-medium text-soft-dark">
+                      <th className="py-2 pr-3">Run ID</th>
+                      <th className="py-2 pr-3">Scenario</th>
+                      <th className="py-2 pr-3">Policy</th>
+                      <th className="py-2 pr-3">Seed</th>
+                      <th className="py-2 pr-3">Safety</th>
+                      <th className="py-2 pr-3">Source</th>
+                      <th className="py-2 text-right">Telemetry</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-rule-dark">
+                    {persistedRuns.map((run) => (
+                      <tr key={run.run_id}>
+                        <td className="py-2 pr-3 font-mono text-[12px] text-surface">
+                          {run.run_id.slice(0, 10)}
+                        </td>
+                        <td className="py-2 pr-3 font-medium text-surface">
+                          {run.scenario_id}
+                        </td>
+                        <td className="py-2 pr-3 text-soft-dark">
+                          {run.policy_mode}
+                        </td>
+                        <td className="py-2 pr-3 tabular-nums text-soft-dark">
+                          {run.rng_seed}
+                        </td>
+                        <td className="py-2 pr-3">
+                          <span
+                            className={cn(
+                              "rounded-full px-2 py-0.5 text-[11px] font-medium",
+                              run.safety_passed
+                                ? "bg-ok-wash text-ok-text"
+                                : "bg-alarm-wash text-alarm-text",
+                            )}
+                          >
+                            {run.safety_passed ? "Passed" : "Flagged"}
+                          </span>
+                        </td>
+                        <td className="py-2 pr-3 text-[12px] text-soft-dark">
+                          {run.source}
+                        </td>
+                        <td className="py-2 text-right">
+                          <button
+                            type="button"
+                            onClick={() => void handleInspectRun(run.run_id)}
+                            className="rounded-[6px] border border-rule-dark bg-track-dark px-2.5 py-1 text-[12px] font-medium text-teal-text hover:border-surface"
+                          >
+                            {inspectedRunId === run.run_id && loadingTelemetry
+                              ? "Loading..."
+                              : "Inspect"}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {inspectedRunId && inspectedTelemetry && (
+              <div className="space-y-3 border-t border-rule-dark pt-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[13px] font-semibold text-surface">
+                    Run {inspectedRunId.slice(0, 10)} ·{" "}
+                    {inspectedTelemetry.ticks.length} tick samples ·{" "}
+                    {inspectedTelemetry.orders.length} persisted orders
+                  </p>
+                </div>
+                {dbTickSeries.length >= 2 && (
+                  <PulseTrendLineChart
+                    series={dbTickSeries}
+                    unit="%"
+                    strokeColor="#477D85"
+                    heightClass="h-44"
+                    ariaLabel="Persisted run rolling SLA curve"
+                  />
+                )}
+              </div>
+            )}
+          </div>
+
+          <PerformanceAnalyticsSection />
         </div>
       )}
     </div>

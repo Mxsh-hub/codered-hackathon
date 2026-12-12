@@ -8,6 +8,7 @@ import {
   Minus,
   Plus,
   RotateCcw,
+  Sparkles,
   Store,
   Truck,
 } from "lucide-react";
@@ -21,7 +22,11 @@ import {
 import { usePulseOps } from "@/stores/PulseOpsContext";
 import { BengaluruCity3D, type CameraPresetId } from "@/three/BengaluruCity3D";
 
-export function OverviewView() {
+export function OverviewView({
+  onOpenCopilot,
+}: {
+  onOpenCopilot?: () => void;
+}) {
   const {
     snapshot,
     snapshotRef,
@@ -34,6 +39,13 @@ export function OverviewView() {
     setSelectedOrderId,
     incidents,
     settings,
+    connectionMode,
+    wsStatus,
+    sessionId,
+    rawRegime,
+    baselineKpis,
+    dbHealth,
+    activeObstacles,
   } = usePulseOps();
 
   const [cameraPreset, setCameraPreset] = useState<CameraPresetId>("overview");
@@ -206,6 +218,11 @@ export function OverviewView() {
                   {snapshot.kpis.withinSlaPct.toFixed(1)}% SLA
                 </span>
               </div>
+              {baselineKpis && (
+                <p className="mt-1 text-[11px] tabular-nums text-soft-dark">
+                  vs {baselineKpis.withinSlaPct.toFixed(1)}% baseline SLA
+                </p>
+              )}
             </div>
 
             <div className="lg:px-5">
@@ -248,6 +265,16 @@ export function OverviewView() {
               </h2>
               <span className="rounded-full bg-mint px-2.5 py-0.5 text-[12px] font-medium text-surface">
                 {cameraPreset === "topdown" ? "Top-down view" : "3D view"}
+              </span>
+              <span className="rounded-full border border-rule-dark bg-track-dark px-2.5 py-0.5 text-[11px] font-medium text-soft-dark">
+                {connectionMode === "backend" && sessionId
+                  ? `Session ${sessionId.slice(0, 8)} · ${wsStatus}`
+                  : "Local twin mode"}
+                {" · "}
+                {rawRegime.replaceAll("_", " ")}
+                {activeObstacles.filter((o) => o.active).length > 0
+                  ? ` · ${activeObstacles.filter((o) => o.active).length} obstacles`
+                  : ""}
               </span>
               <span className="hidden text-[13px] text-soft-dark sm:inline">
                 · Click any dark store, scooter, or route
@@ -384,20 +411,45 @@ export function OverviewView() {
         <div className="rounded-[14px] border border-rule-dark bg-mint p-5 shadow-[0_1px_2px_rgba(25,44,38,0.04)] xl:col-span-6">
           <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
             <div>
-              <h2 className="font-display text-[17px] font-semibold text-surface">
-                Order activity
-              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-display text-[17px] font-semibold text-surface">
+                  Order activity
+                </h2>
+                <span className="rounded-full bg-panel-dark px-2 py-0.5 text-[11px] font-medium text-soft-dark">
+                  {dbHealth?.database_reachable
+                    ? "Postgres + Supabase"
+                    : dbHealth?.supabase_rest_reachable
+                      ? "Supabase REST"
+                      : "Gateway / Twin"}
+                </span>
+              </div>
               <p className="text-[13px] text-soft-dark">
-                Simulated hourly order throughput across 5 stores ({snapshot.kpis.avgDeliveryMin.toFixed(1)} min avg delivery)
+                Hourly order throughput across 5 stores ({snapshot.kpis.avgDeliveryMin.toFixed(1)} min avg delivery
+                {baselineKpis
+                  ? ` vs ${baselineKpis.avgDeliveryMin.toFixed(1)} min baseline`
+                  : ""}
+                )
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setActiveSection("simulation-lab")}
-              className="text-[12px] font-medium text-surface underline decoration-forest/30 underline-offset-4 hover:decoration-forest"
-            >
-              Simulation lab →
-            </button>
+            <div className="flex items-center gap-3">
+              {onOpenCopilot && (
+                <button
+                  type="button"
+                  onClick={onOpenCopilot}
+                  className="inline-flex items-center gap-1 rounded-[8px] border border-forest/25 bg-panel-dark px-2.5 py-1 text-[12px] font-medium text-surface hover:bg-forest hover:text-sidebar-ink"
+                >
+                  <Sparkles className="h-3 w-3 text-amber-text" />
+                  Ask Copilot
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setActiveSection("simulation-lab")}
+                className="text-[12px] font-medium text-surface underline decoration-forest/30 underline-offset-4 hover:decoration-forest"
+              >
+                Simulation lab →
+              </button>
+            </div>
           </div>
 
           <PulseTrendLineChart

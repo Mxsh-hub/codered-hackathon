@@ -29,6 +29,20 @@ class PlaybackState(BaseModel):
     mode: RuntimeMode = RuntimeMode.DUAL_LOCKSTEP_AB
 
 
+class WsHourlyBucket(BaseModel):
+    """Hourly delivery, SLA, and backlog bucket emitted inside WsKpiSummary."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    hour: int
+    label: str
+    orders: int = 0
+    avg_delivery_min: float = 0.0
+    sla_pct: float = 100.0
+    max_backlog: int = 0
+    is_rain_hour: bool = False
+
+
 class WsKpiSummary(BaseModel):
     """Rolling KPI summary block emitted per policy inside OpsWsSnapshot."""
 
@@ -43,6 +57,28 @@ class WsKpiSummary(BaseModel):
     cancelled: int = 0
     p90_deliv_min: float = 0.0
     safety_compliant: bool = True
+    total_placed: int = 0
+    max_backlog: int = 0
+    strict_10min_pct: float = 100.0
+    peak_avg_delivery_min: float = 0.0
+    rain_avg_delivery_min: float = 0.0
+    rain_sla_pct: float = 0.0
+    km_per_order: float = 0.0
+    orders_per_rider_hour: float = 0.0
+    avg_batch_size: float = 1.0
+    rain_avg_batch_size: float = 1.0
+    substituted_count: int = 0
+    failover_count: int = 0
+    flex_nudged_count: int = 0
+    gini_fairness: float = 0.0
+    max_consec_work_min: float = 0.0
+    mandatory_breaks_enforced: int = 0
+    max_speed_dry_kmh: float = 0.0
+    max_speed_rain_kmh: float = 0.0
+    p50_decision_ms: float = 0.0
+    p99_decision_ms: float = 0.0
+    cost_breakdown: Dict[str, float] = Field(default_factory=dict)
+    hourly: List[WsHourlyBucket] = Field(default_factory=list)
 
 
 class WsStoreSummary(BaseModel):
@@ -51,18 +87,25 @@ class WsStoreSummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int = Field(ge=0)
+    code: str = ""
     name: str
+    zone: str = ""
     lat: float = 12.9279
     lon: float = 77.6271
+    x_km: float = 0.0
+    z_km: float = 0.0
+    active_pickers: int = Field(default=6, ge=0)
     picker_util: float = Field(default=0.0, ge=0.0)
     pending: int = Field(default=0, ge=0)
     picking: int = Field(default=0, ge=0)
     packed_wait: int = Field(default=0, ge=0)
     stockout_active: bool = False
     shutdown_active: bool = False
+    orders_served: int = Field(default=0, ge=0)
     orders_substituted: int = Field(default=0, ge=0)
     orders_diverted_out: int = Field(default=0, ge=0)
     orders_cancelled: int = Field(default=0, ge=0)
+    ewma_residual_min: float = 0.0
 
 
 class WsRiderSummary(BaseModel):
@@ -74,13 +117,57 @@ class WsRiderSummary(BaseModel):
     name: str = ""
     lat: float
     lon: float
+    x_km: float = 0.0
+    z_km: float = 0.0
     status: str
     batch_size: int = Field(default=0, ge=0)
     speed_kmh: float = Field(default=0.0, ge=0.0)
     consec_work_min: float = Field(default=0.0, ge=0.0)
+    max_consec_work_min: float = Field(default=0.0, ge=0.0)
     on_break: bool = False
+    breaks_taken: int = Field(default=0, ge=0)
     home_store_id: int = Field(default=0, ge=0)
     assigned_store_id: Optional[int] = None
+    assigned_order_ids: List[int] = Field(default_factory=list)
+    orders_delivered: int = Field(default=0, ge=0)
+    total_km: float = Field(default=0.0, ge=0.0)
+    empty_km: float = Field(default=0.0, ge=0.0)
+    dropped_for_rain: bool = False
+
+
+class WsOrderSummary(BaseModel):
+    """Compact order telemetry record emitted inside OpsWsSnapshot for 3D & table views."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int = Field(ge=0)
+    order_id: int = Field(ge=0)
+    placed_min: float = Field(ge=0.0)
+    x_km: float = 0.0
+    z_km: float = 0.0
+    lat: float = 12.9279
+    lon: float = 77.6271
+    assigned_store_id: Optional[int] = None
+    nearest_store_id: int = Field(default=0, ge=0)
+    item_count: int = Field(default=1, ge=1)
+    basket_value_inr: float = Field(default=350.0, ge=0.0)
+    promised_sla_min: float = Field(default=10.0, gt=0.0)
+    predicted_eta_min: float = Field(default=8.0, ge=0.0)
+    status: str
+    pick_start_min: Optional[float] = None
+    packed_min: Optional[float] = None
+    assigned_min: Optional[float] = None
+    pickup_min: Optional[float] = None
+    delivered_min: Optional[float] = None
+    rider_id: Optional[int] = None
+    batch_size: int = Field(default=1, ge=1)
+    was_substituted: bool = False
+    was_failover_store: bool = False
+    was_flex_nudged: bool = False
+    nudge_credit_inr: float = Field(default=0.0, ge=0.0)
+    is_customer_injected: bool = False
+    customer_label: Optional[str] = None
+    sku_ids: List[str] = Field(default_factory=list)
 
 
 class WsAlertItem(BaseModel):
@@ -120,9 +207,15 @@ class OpsWsSnapshot(BaseModel):
     clock: str
     regime: str
     solver_latency_ms: float = Field(default=0.0, ge=0.0)
+    is_raining: bool = False
+    fleet_drop_active: bool = False
+    stockout_store_id: Optional[int] = None
+    overrides: Dict[str, Any] = Field(default_factory=dict)
     kpis: Dict[str, WsKpiSummary] = Field(default_factory=dict)
     stores: List[WsStoreSummary] = Field(default_factory=list)
     riders: List[WsRiderSummary] = Field(default_factory=list)
+    active_orders: List[WsOrderSummary] = Field(default_factory=list)
+    recent_delivered: List[WsOrderSummary] = Field(default_factory=list)
     alerts: List[WsAlertItem] = Field(default_factory=list)
     active_obstacles: List[ObstacleResponse] = Field(default_factory=list)
     playback: PlaybackState

@@ -434,27 +434,27 @@ export function LiveOperationsMap({
           </svg>
         </div>
 
-        {/* Map Legend & Selected Entity Bar (Flat #F7F9F8 surface) */}
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-[6px] border border-rule bg-surface px-3.5 py-2.5 text-xs text-ink">
+        {/* Map Legend & Selected Entity Bar */}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-[6px] border border-rule-dark bg-panel-dark px-3.5 py-2.5 text-xs text-surface">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full border border-surface bg-pulse ring-1 ring-rule" />
+              <span className="h-2.5 w-2.5 rounded-full border border-panel-dark bg-pulse ring-1 ring-rule-dark" />
               PULSE rider
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-3 w-3 rounded-full border border-surface bg-rain ring-1 ring-rule" />
+              <span className="h-3 w-3 rounded-full border border-panel-dark bg-rain ring-1 ring-rule-dark" />
               Batched trip
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full border border-surface bg-alarm ring-1 ring-rule" />
+              <span className="h-2.5 w-2.5 rounded-full border border-panel-dark bg-alarm ring-1 ring-rule-dark" />
               Delayed rider
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-3.5 w-3.5 rounded-full border-2 border-surface bg-ink ring-1 ring-rule" />
+              <span className="h-3.5 w-3.5 rounded-full border-2 border-panel-dark bg-ink ring-1 ring-rule-dark" />
               Dark store (5)
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-3.5 w-3.5 rounded-full border-2 border-surface bg-alarm ring-1 ring-rule" />
+              <span className="h-3.5 w-3.5 rounded-full border-2 border-panel-dark bg-alarm ring-1 ring-rule-dark" />
               Stock-out watch
             </span>
           </div>

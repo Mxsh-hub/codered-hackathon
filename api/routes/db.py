@@ -13,6 +13,7 @@ from uuid import UUID
 
 import asyncpg
 import httpx
+import pyarrow.parquet as pq
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -330,6 +331,55 @@ def _scan_persisted_manifests(parquet_dir: Path) -> List[Dict[str, Any]]:
         except Exception:
             continue
     return manifests
+
+
+def _manifest_to_run_record(manifest: Dict[str, Any]) -> Optional[SimulationRunRecord]:
+    """Convert a Parquet manifest.json payload into a normalized SimulationRunRecord."""
+    run_id = str(manifest.get("run_id") or manifest.get("session_id") or "").strip()
+    if not run_id:
+        return None
+    kpis = dict(manifest.get("summary_kpis") or manifest.get("kpis") or {})
+    safety_audit = manifest.get("safety_audit") or {}
+    safety_passed = bool(
+        manifest.get("safety_passed", safety_audit.get("passed", False))
+    )
+    cfg_sha = str(manifest.get("config_sha256") or manifest.get("sha256") or "")
+    if not cfg_sha:
+        cfg_sha = hashlib.sha256(
+            json.dumps(manifest.get("files", {}), sort_keys=True).encode("utf-8")
+        ).hexdigest()
+    return SimulationRunRecord(
+        run_id=run_id,
+        scenario_id=str(manifest.get("scenario_id", "SC-01")),
+        policy_mode=str(manifest.get("runtime_mode", "SIMULATION")),
+        rng_seed=int(manifest.get("seed", settings.DEFAULT_SCENARIO_SEED)),
+        config_sha256=cfg_sha,
+        sim_min=float(manifest.get("sim_min", 0.0)),
+        safety_passed=safety_passed,
+        summary_kpis=kpis,
+        manifest_path=str(manifest.get("_manifest_path", "")),
+        source="parquet_manifest",
+    )
+
+
+def _load_parquet_rows(run_id: str, filename: str) -> List[Dict[str, Any]]:
+    """Load rows from a persisted Parquet file matching run_id if present on disk."""
+    parquet_dir = Path(settings.PARQUET_OUTPUT_DIR)
+    for manifest in _scan_persisted_manifests(parquet_dir):
+        mid = str(manifest.get("run_id") or manifest.get("session_id") or "")
+        if mid != run_id:
+            continue
+        mpath_str = manifest.get("_manifest_path")
+        if not mpath_str:
+            continue
+        target = Path(mpath_str).parent / filename
+        if target.is_file():
+            try:
+                return pq.read_table(target).to_pylist()
+            except Exception as exc:
+                logger.warning("Failed reading Parquet %s: %s", target, exc)
+                return []
+    return []
 
 
 def _session_sha256(session: ManagedSession) -> str:
@@ -651,24 +701,11 @@ async def list_simulation_runs(
             logger.warning("DB list_simulation_runs failed; falling back to local: %s", exc)
 
     for manifest in _scan_persisted_manifests(Path(settings.PARQUET_OUTPUT_DIR)):
-        run_id = str(manifest.get("session_id", ""))
-        if not run_id or run_id in seen_ids:
+        rec = _manifest_to_run_record(manifest)
+        if rec is None or rec.run_id in seen_ids:
             continue
-        seen_ids.add(run_id)
-        records.append(
-            SimulationRunRecord(
-                run_id=run_id,
-                scenario_id=str(manifest.get("scenario_id", "SC-01")),
-                policy_mode=str(manifest.get("runtime_mode", "SIMULATION")),
-                rng_seed=int(manifest.get("seed", settings.DEFAULT_SCENARIO_SEED)),
-                config_sha256=str(manifest.get("config_sha256", "")),
-                sim_min=float(manifest.get("sim_min", 0.0)),
-                safety_passed=bool(manifest.get("safety_passed", False)),
-                summary_kpis=dict(manifest.get("summary_kpis", {})),
-                manifest_path=str(manifest.get("_manifest_path", "")),
-                source="parquet_manifest",
-            )
-        )
+        seen_ids.add(rec.run_id)
+        records.append(rec)
     return records
 
 
@@ -704,19 +741,9 @@ async def get_simulation_run(
                 logger.warning("DB get_run_scorecard failed; checking Parquet: %s", db_exc)
 
         for manifest in _scan_persisted_manifests(Path(settings.PARQUET_OUTPUT_DIR)):
-            if str(manifest.get("session_id", "")) == run_id:
-                return SimulationRunRecord(
-                    run_id=run_id,
-                    scenario_id=str(manifest.get("scenario_id", "SC-01")),
-                    policy_mode=str(manifest.get("runtime_mode", "SIMULATION")),
-                    rng_seed=int(manifest.get("seed", settings.DEFAULT_SCENARIO_SEED)),
-                    config_sha256=str(manifest.get("config_sha256", "")),
-                    sim_min=float(manifest.get("sim_min", 0.0)),
-                    safety_passed=bool(manifest.get("safety_passed", False)),
-                    summary_kpis=dict(manifest.get("summary_kpis", {})),
-                    manifest_path=str(manifest.get("_manifest_path", "")),
-                    source="parquet_manifest",
-                )
+            rec = _manifest_to_run_record(manifest)
+            if rec is not None and rec.run_id == run_id:
+                return rec
         handle_gateway_exception(exc)
 
 
@@ -850,6 +877,58 @@ async def list_run_orders(
             )
         return rows[offset : offset + limit]
     except Exception as exc:
+        pq_rows = _load_parquet_rows(run_id, "orders.parquet")
+        if pq_rows:
+            out_pq: List[OrderDbRecord] = []
+            for r in sorted(pq_rows, key=lambda x: int(x.get("order_id", 0))):
+                r_status = str(r.get("status", "QUEUED_PICK"))
+                if status and r_status != status:
+                    continue
+                s_id = int(
+                    r.get("assigned_store_id")
+                    if r.get("assigned_store_id") is not None
+                    else r.get("nearest_store_id", 0)
+                )
+                if assigned_store is not None and s_id != assigned_store:
+                    continue
+                was_sub = bool(r.get("was_substituted", False))
+                if substituted is not None and was_sub != substituted:
+                    continue
+                xk = float(r.get("x_km", 0.0))
+                zk = float(r.get("z_km", 0.0))
+                lat_v, lon_v = (
+                    (float(r["lat"]), float(r["lon"]))
+                    if r.get("lat") is not None and r.get("lon") is not None
+                    else local_km_to_latlon(xk, zk)
+                )
+                placed_m = float(r.get("placed_min", 0.0))
+                deliv_m = r.get("delivered_min")
+                actual_d = (
+                    round(float(deliv_m) - placed_m, 3)
+                    if deliv_m is not None and r_status == OrderStatus.DELIVERED.value
+                    else None
+                )
+                out_pq.append(
+                    OrderDbRecord(
+                        order_id=int(r.get("order_id", 0)),
+                        run_id=run_id,
+                        placed_at_min=round(placed_m, 3),
+                        customer_lat=round(lat_v, 6),
+                        customer_lon=round(lon_v, 6),
+                        x_km=round(xk, 4),
+                        z_km=round(zk, 4),
+                        is_gated=bool(r.get("is_gated_society", False)),
+                        assigned_store=s_id,
+                        sla_target_min=float(r.get("promised_sla_min", 10.0)),
+                        eta_pred_min=round(float(r.get("predicted_eta_min") or 10.0), 3),
+                        actual_deliv_min=actual_d,
+                        batch_size=int(r.get("batch_size", 1)),
+                        substituted=was_sub,
+                        nudge_credit_inr=float(r.get("nudge_credit_inr", 0.0)),
+                        status=r_status,
+                    )
+                )
+            return out_pq[offset : offset + limit]
         handle_gateway_exception(exc)
 
 
@@ -939,6 +1018,21 @@ async def list_tick_telemetry(
             for rec in page
         ]
     except Exception as exc:
+        pq_ticks = _load_parquet_rows(run_id, "ticks.parquet")
+        if pq_ticks:
+            return [
+                TickTelemetryRecord(
+                    run_id=run_id,
+                    sim_min=float(rec.get("sim_min", 0.0)),
+                    regime=str(rec.get("regime", "NORMAL")),
+                    active_orders=int(rec.get("active_orders", 0)),
+                    backlog_count=int(rec.get("backlog_count", 0)),
+                    solver_ms=float(rec.get("solver_ms", 0.0)),
+                    rolling_sla_pct=float(rec.get("rolling_sla_pct", 100.0)),
+                    rolling_eta_mae=float(rec.get("rolling_eta_mae", 0.0)),
+                )
+                for rec in pq_ticks[offset : offset + limit]
+            ]
         handle_gateway_exception(exc)
 
 
@@ -1036,6 +1130,26 @@ async def list_rider_telemetry(
             for rec in page
         ]
     except Exception as exc:
+        pq_riders = [
+            rec
+            for rec in _load_parquet_rows(run_id, "rider_safety_ticks.parquet")
+            if rider_id is None or int(rec.get("rider_id", -1)) == rider_id
+        ]
+        if pq_riders:
+            return [
+                RiderTelemetryDbRecord(
+                    run_id=run_id,
+                    sim_min=float(rec.get("sim_min", 0.0)),
+                    rider_id=int(rec.get("rider_id", 0)),
+                    status=str(rec.get("status", "IDLE")),
+                    speed_kmh=float(rec.get("speed_kmh", rec.get("current_speed_kmh", 0.0))),
+                    consec_work_min=float(rec.get("consec_work_min", 0.0)),
+                    on_break=bool(rec.get("on_break", str(rec.get("status", "")) == "ON_BREAK")),
+                    lat=float(rec.get("lat", 12.9279)),
+                    lon=float(rec.get("lon", 77.6271)),
+                )
+                for rec in pq_riders[offset : offset + limit]
+            ]
         handle_gateway_exception(exc)
 
 
@@ -1175,13 +1289,23 @@ async def persist_run_artifacts(
         kpis = compute_kpis(twin)
         safety = verify_safety_audit(kpis, enforce_eta_mae=False)
         out_dir = Path(settings.PARQUET_OUTPUT_DIR) / session.scenario_id.lower() / run_id
-        exported = export_run_artifacts(twin, kpis, out_dir)
+        exported = export_run_artifacts(twin, kpis, out_dir, run_id=run_id)
         manifest_path = (
             str(exported.get("manifest.json", ""))
             if isinstance(exported, dict)
             else str(exported)
         )
         cfg_sha = _session_sha256(session)
+        if manifest_path and Path(manifest_path).is_file():
+            mdata = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+            mdata.setdefault("session_id", session.session_id)
+            mdata.setdefault("scenario_id", session.scenario_id)
+            mdata.setdefault("runtime_mode", session.mode.value)
+            mdata.setdefault("seed", int(session.seed))
+            mdata.setdefault("sim_min", round(float(twin.sim_min), 3))
+            mdata.setdefault("config_sha256", cfg_sha)
+            mdata.setdefault("safety_passed", bool(safety.passed))
+            Path(manifest_path).write_text(json.dumps(mdata, indent=2), encoding="utf-8")
         database_synced = False
 
         if _is_db_pool_active():

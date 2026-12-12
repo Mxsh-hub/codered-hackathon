@@ -26,22 +26,43 @@ async def create_session(
     schema: str | None = None,
 ) -> EngineSessionRow:
     t_sess = qualify_table("engine_sessions", schema or get_active_schema())
-    sql = f"""
-        INSERT INTO {t_sess} (
-            mode, scenario_id, seed, fluctuation_config, run_id_baseline, run_id_pulse
-        )
-        VALUES ($1, $2, $3, $4::jsonb, $5, $6)
-        RETURNING *
-    """
     cfg_json = json.dumps(payload.fluctuation_config)
-    args = (
-        payload.mode,
-        payload.scenario_id,
-        payload.seed,
-        cfg_json,
-        payload.run_id_baseline,
-        payload.run_id_pulse,
-    )
+    if payload.session_id is not None:
+        sql = f"""
+            INSERT INTO {t_sess} (
+                session_id, mode, scenario_id, seed, fluctuation_config, run_id_baseline, run_id_pulse
+            )
+            VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7)
+            ON CONFLICT (session_id) DO UPDATE SET
+                mode = EXCLUDED.mode,
+                scenario_id = EXCLUDED.scenario_id
+            RETURNING *
+        """
+        args = (
+            payload.session_id,
+            payload.mode,
+            payload.scenario_id,
+            payload.seed,
+            cfg_json,
+            payload.run_id_baseline,
+            payload.run_id_pulse,
+        )
+    else:
+        sql = f"""
+            INSERT INTO {t_sess} (
+                mode, scenario_id, seed, fluctuation_config, run_id_baseline, run_id_pulse
+            )
+            VALUES ($1, $2, $3, $4::jsonb, $5, $6)
+            RETURNING *
+        """
+        args = (
+            payload.mode,
+            payload.scenario_id,
+            payload.seed,
+            cfg_json,
+            payload.run_id_baseline,
+            payload.run_id_pulse,
+        )
     if conn is not None:
         row = await conn.fetchrow(sql, *args)
     else:

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import List
+
 from fastapi import APIRouter, Depends
 
 from api.routes import get_session_manager, run_gateway_call
@@ -9,6 +11,14 @@ from api.schemas import BenchmarkRunRequest, BenchmarkScorecardResponse
 from api.session_manager import GatewaySessionManager
 
 router = APIRouter(prefix="/api/v1/benchmarks", tags=["benchmarks"])
+
+
+@router.get("", response_model=List[BenchmarkScorecardResponse])
+async def list_benchmarks(
+    manager: GatewaySessionManager = Depends(get_session_manager),
+) -> List[BenchmarkScorecardResponse]:
+    """List recent asynchronous benchmark jobs and scorecards."""
+    return await run_gateway_call(manager.list_benchmarks())
 
 
 @router.post("/run", response_model=BenchmarkScorecardResponse)

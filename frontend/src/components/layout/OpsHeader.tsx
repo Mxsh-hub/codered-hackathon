@@ -3,23 +3,27 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Bell,
+  Database,
   MapPin,
   Menu,
   Pause,
   Play,
   Search,
+  Sparkles,
   X,
 } from "lucide-react";
 import { OPS_NAV_ITEMS } from "@/constants";
+import { cn } from "@/lib";
 import { resolveLocalityForPos } from "@/services/simulation/operationalAdapter";
 import { LOCALITY_FILTERS } from "@/services/simulation/scenarios";
 import { usePulseOps } from "@/stores/PulseOpsContext";
 
 interface OpsHeaderProps {
   onOpenMobileMenu: () => void;
+  onOpenCopilot?: () => void;
 }
 
-export function OpsHeader({ onOpenMobileMenu }: OpsHeaderProps) {
+export function OpsHeader({ onOpenMobileMenu, onOpenCopilot }: OpsHeaderProps) {
   const {
     snapshot,
     activeSection,
@@ -34,6 +38,10 @@ export function OpsHeader({ onOpenMobileMenu }: OpsHeaderProps) {
     setSelectedStoreId,
     setSelectedMapEntity,
     viewEntityOnMap,
+    connectionMode,
+    wsStatus,
+    dbHealth,
+    rawRegime,
   } = usePulseOps();
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -134,15 +142,52 @@ export function OpsHeader({ onOpenMobileMenu }: OpsHeaderProps) {
               </h1>
 
               <span className="inline-flex items-center gap-1.5 rounded-full bg-mint px-2.5 py-0.5 text-[12px] font-medium text-surface">
-                <span className="h-2 w-2 rounded-full bg-rain" />
-                Simulated twin · {snapshot.clock}
+                <span
+                  className={cn(
+                    "h-2 w-2 rounded-full",
+                    connectionMode === "backend"
+                      ? wsStatus === "connected"
+                        ? "bg-ok"
+                        : wsStatus === "reconnecting" ||
+                            wsStatus === "connecting"
+                          ? "bg-pulse animate-pulse"
+                          : "bg-alarm"
+                      : connectionMode === "connecting"
+                        ? "bg-pulse animate-pulse"
+                        : "bg-rain",
+                  )}
+                />
+                {connectionMode === "backend"
+                  ? `Live backend · ${wsStatus === "connected" ? "WS" : wsStatus} · ${snapshot.clock}`
+                  : connectionMode === "connecting"
+                    ? `Connecting · ${snapshot.clock}`
+                    : `Local fallback · ${snapshot.clock}`}
               </span>
+
+              <button
+                type="button"
+                onClick={() => setActiveSection("settings")}
+                title="View backend & database health in Settings"
+                className="hidden items-center gap-1.5 rounded-full border border-rule-dark bg-panel-dark px-2.5 py-0.5 text-[11px] font-medium text-soft-dark transition-colors hover:border-surface hover:text-surface sm:inline-flex"
+              >
+                <Database className="h-3 w-3 text-teal-text" />
+                {dbHealth?.database_reachable
+                  ? "Postgres DB"
+                  : dbHealth?.supabase_rest_reachable
+                    ? "Supabase REST"
+                    : connectionMode === "backend"
+                      ? "Gateway Store"
+                      : "Local Store"}
+              </button>
             </div>
             <p className="mt-0.5 truncate text-[13px] text-soft-dark">
               South-East Bengaluru
               {selectedLocality !== "All locations"
                 ? ` · ${selectedLocality}`
                 : " · 5 dark store zones"}
+              {rawRegime !== "NORMAL"
+                ? ` · ${rawRegime.replaceAll("_", " ").toLowerCase()}`
+                : ""}
             </p>
           </div>
         </div>
@@ -395,6 +440,19 @@ export function OpsHeader({ onOpenMobileMenu }: OpsHeaderProps) {
               {isLiveTicking ? "Pause" : "Resume"}
             </span>
           </button>
+
+          {onOpenCopilot && (
+            <button
+              type="button"
+              onClick={onOpenCopilot}
+              title="Open Operations Copilot"
+              aria-label="Open Operations Copilot"
+              className="inline-flex h-9 items-center gap-1.5 rounded-[10px] border border-forest/25 bg-mint px-3 text-[13px] font-semibold text-surface transition-colors hover:bg-forest hover:text-sidebar-ink"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-amber-text" />
+              <span className="hidden sm:inline">Copilot</span>
+            </button>
+          )}
 
           <button
             type="button"
