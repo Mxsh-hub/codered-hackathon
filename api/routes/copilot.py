@@ -4,12 +4,19 @@ from __future__ import annotations
 
 import logging
 import os
+from datetime import datetime
+from decimal import Decimal
 from typing import Any, Dict, List, Optional
+from uuid import UUID
 
+import asyncpg
+import httpx
 from fastapi import APIRouter, Depends, Request
 from google import genai
 
 from api.copilot_instructions import (
+    COPILOT_TEMPERATURE,
+    GEMINI_OPS_SYSTEM_INSTRUCTION,
     CitedMetric,
     CopilotInsight,
     build_copilot_user_prompt,
@@ -20,6 +27,8 @@ from api.copilot_instructions import (
 from api.routes import get_session_manager, run_gateway_call
 from api.schemas import CopilotQueryRequest, CopilotQueryResponse
 from api.session_manager import GatewaySessionManager
+from db.pulse_db.config import get_settings as get_db_settings, validate_schema_name
+from db.pulse_db.pool import _build_ssl_ctx
 from engine.shared.config import MAX_CONTINUOUS_WORK_MIN, MAX_SPEED_DRY_KMH, MAX_SPEED_RAIN_KMH, settings
 
 logger = logging.getLogger(__name__)
@@ -27,21 +36,161 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/ops/copilot", tags=["copilot"])
 
 
+_PLACEHOLDER_KEYS = {"", "MY_GEMINI_API_KEY", "YOUR_API_KEY", "REPLACE_ME"}
+
+
 def _resolve_api_key() -> Optional[str]:
-    """Return configured Gemini/Copilot API key from settings or process env."""
+    """Return configured Gemini/OpenRouter Copilot API key from settings or env."""
     for candidate in (
-        settings.GEMINI_API_KEY,
-        settings.COPILOT_LLM_API_KEY,
         os.environ.get("GEMINI_API_KEY"),
         os.environ.get("COPILOT_LLM_API_KEY"),
+        settings.GEMINI_API_KEY,
+        settings.COPILOT_LLM_API_KEY,
     ):
-        if candidate and str(candidate).strip():
-            return str(candidate).strip()
+        if candidate:
+            cleaned = str(candidate).strip()
+            if cleaned and cleaned not in _PLACEHOLDER_KEYS:
+                return cleaned
     return None
 
 
+def _resolve_openrouter_model(model_name: Optional[str]) -> str:
+    """Resolve a model slug suitable for OpenRouter chat completions."""
+    raw = (model_name or "").strip()
+    if raw.endswith(":free") or "/" in raw:
+        return raw
+    normalized = build_gemini_config(raw or "gemini-4-hydrogen")["model"]
+    if "/" in normalized:
+        return normalized
+    if normalized.startswith("gemini-"):
+        return f"google/{normalized}"
+    return "nvidia/nemotron-3.5-super-vl:free"
+
+
+_OPENROUTER_FREE_FALLBACK_MODELS = (
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "openrouter/free",
+)
+
+
+class _OpenRouterSimpleResponse:
+    """Minimal response wrapper exposing `.text` for `_extract_insight_from_response`."""
+
+    def __init__(self, text: str, used_model: str = "") -> None:
+        """Store raw text payload and resolved model name for CopilotInsight parsing."""
+        self.text = text
+        self.parsed = None
+        self.used_model = used_model
+
+
+class _OpenRouterAsyncModels:
+    """Async `.aio.models` adapter posting to OpenRouter Chat Completions."""
+
+    def __init__(self, api_key: str, base_url: str = "https://openrouter.ai/api/v1") -> None:
+        """Configure OpenRouter bearer credentials and base endpoint."""
+        self._api_key = api_key
+        self._base_url = base_url.rstrip("/")
+
+    async def generate_content(
+        self,
+        *,
+        model: str,
+        contents: str,
+        config: Any = None,
+    ) -> _OpenRouterSimpleResponse:
+        """Invoke OpenRouter chat completions with automatic free-tier fallback on HTTP 402."""
+        or_model = _resolve_openrouter_model(model)
+        schema_hint = (
+            "\n\nReturn ONLY a single valid JSON object matching this JSON Schema:\n"
+            + str(CopilotInsight.model_json_schema())
+        )
+        sys_prompt = getattr(config, "system_instruction", None) or GEMINI_OPS_SYSTEM_INSTRUCTION
+        temp = getattr(config, "temperature", None)
+        headers = {
+            "Authorization": f"Bearer {self._api_key}",
+            "Content-Type": "application/json",
+            "HTTP-Referer": "https://pulse-qcommerce.local",
+            "X-Title": "PULSE Operations Copilot",
+        }
+        candidates = [or_model]
+        for fb_model in _OPENROUTER_FREE_FALLBACK_MODELS:
+            if fb_model not in candidates:
+                candidates.append(fb_model)
+
+        last_exc: Optional[Exception] = None
+        data: Dict[str, Any] = {}
+        used_model = or_model
+        async with httpx.AsyncClient(timeout=45.0) as client:
+            for candidate_model in candidates:
+                payload: Dict[str, Any] = {
+                    "model": candidate_model,
+                    "temperature": COPILOT_TEMPERATURE if temp is None else float(temp),
+                    "response_format": {"type": "json_object"},
+                    "messages": [
+                        {"role": "system", "content": f"{sys_prompt}{schema_hint}"},
+                        {"role": "user", "content": contents},
+                    ],
+                }
+                if not candidate_model.endswith(":free") and candidate_model != "openrouter/free":
+                    payload["max_tokens"] = 4096
+                resp = await client.post(
+                    f"{self._base_url}/chat/completions",
+                    headers=headers,
+                    json=payload,
+                )
+                if resp.status_code in (402, 429) and candidate_model != candidates[-1]:
+                    continue
+                try:
+                    resp.raise_for_status()
+                except httpx.HTTPStatusError as exc:
+                    last_exc = exc
+                    if resp.status_code in (400, 404) and candidate_model != candidates[-1]:
+                        continue
+                    raise
+                data = resp.json()
+                choices = data.get("choices") or []
+                if not choices:
+                    if candidate_model != candidates[-1]:
+                        continue
+                    raise ValueError(f"OpenRouter returned empty choices: {data}")
+                msg_content = choices[0].get("message", {}).get("content") or ""
+                if isinstance(msg_content, list):
+                    msg_content = "".join(
+                        str(part.get("text", ""))
+                        for part in msg_content
+                        if isinstance(part, dict)
+                    )
+                text_out = str(msg_content).strip()
+                if not text_out:
+                    if candidate_model != candidates[-1]:
+                        continue
+                    raise ValueError(f"OpenRouter returned blank content for {candidate_model}")
+                used_model = str(data.get("model") or candidate_model)
+                return _OpenRouterSimpleResponse(text_out, used_model=used_model)
+        if last_exc is not None:  # pragma: no cover
+            raise last_exc
+        raise ValueError("OpenRouter failed to return a valid completion")
+
+
+class _OpenRouterAioNamespace:
+    """Expose `.models` under `.aio` matching google-genai async interface."""
+
+    def __init__(self, api_key: str) -> None:
+        """Bind `.models` async adapter."""
+        self.models = _OpenRouterAsyncModels(api_key=api_key)
+
+
+class OpenRouterGenAIClient:
+    """Adapter allowing OpenRouter `sk-or-v1-*` keys to power Gemini Copilot."""
+
+    def __init__(self, api_key: str) -> None:
+        """Expose `.aio.models` namespace backed by OpenRouter."""
+        self.aio = _OpenRouterAioNamespace(api_key=api_key)
+
+
 def get_genai_client(request: Request) -> Optional[Any]:
-    """FastAPI dependency returning a configured google.genai.Client or None.
+    """FastAPI dependency returning a Gemini or OpenRouter client, or None.
 
     Tests can override this dependency via ``app.dependency_overrides[get_genai_client]``,
     set ``app.state.copilot_genai_client``, or monkeypatch ``google.genai.Client``.
@@ -52,6 +201,8 @@ def get_genai_client(request: Request) -> Optional[Any]:
     api_key = _resolve_api_key()
     if not api_key:
         return None
+    if api_key.startswith("sk-or-v1-"):
+        return OpenRouterGenAIClient(api_key=api_key)
     return genai.Client(api_key=api_key)
 
 
@@ -334,6 +485,65 @@ def analyze_offline_telemetry(
     )
 
 
+_COPILOT_READONLY_VIEWS = (
+    "v_run_scorecard",
+    "v_ab_comparison",
+    "v_rider_safety",
+    "v_chaos_timeline",
+    "v_incident_summary",
+)
+
+
+def _json_safe_value(val: Any) -> Any:
+    """Convert asyncpg row values (UUID, Decimal, datetime) into JSON-safe types."""
+    if isinstance(val, UUID):
+        return str(val)
+    if isinstance(val, Decimal):
+        return float(val)
+    if isinstance(val, datetime):
+        return val.isoformat()
+    return val
+
+
+async def _enrich_context_from_readonly_db(
+    context_bundle: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Enrich Copilot context_bundle from read-only pulse.v_* views when configured."""
+    dsn = os.environ.get("COPILOT_DB_URL_READONLY") or get_db_settings().copilot_db_url_readonly
+    if not dsn or not str(dsn).strip():
+        return context_bundle
+
+    schema = validate_schema_name(get_db_settings().db_schema or "pulse")
+    conn: Optional[asyncpg.Connection] = None
+    try:
+        conn = await asyncpg.connect(
+            dsn=str(dsn).strip(),
+            timeout=3.0,
+            statement_cache_size=0,
+            ssl=_build_ssl_ctx(str(dsn)),
+        )
+        views_payload: Dict[str, List[Dict[str, Any]]] = {}
+        for view_name in _COPILOT_READONLY_VIEWS:
+            try:
+                rows = await conn.fetch(f"SELECT * FROM {schema}.{view_name} LIMIT 10")
+                views_payload[view_name] = [
+                    {k: _json_safe_value(v) for k, v in dict(r).items()} for r in rows
+                ]
+            except Exception as view_exc:
+                logger.debug("Copilot read-only view %s.%s skipped: %s", schema, view_name, view_exc)
+                views_payload[view_name] = []
+        context_bundle["db_views"] = views_payload
+    except Exception as exc:
+        logger.warning("Copilot read-only DB enrichment failed; using live snapshot only: %s", exc)
+    finally:
+        if conn is not None:
+            try:
+                await conn.close()
+            except Exception:
+                pass
+    return context_bundle
+
+
 @router.post("/query", response_model=CopilotQueryResponse)
 async def query_ops_copilot(
     req: CopilotQueryRequest,
@@ -352,25 +562,40 @@ async def query_ops_copilot(
             include_baseline_comparison=req.include_baseline_comparison,
         )
     )
+    context_bundle = await _enrich_context_from_readonly_db(context_bundle)
     resolved_session_id = str(context_bundle.get("session_id") or req.session_id or "default")
 
     fallback_reason: Optional[str] = None
     if genai_client is not None:
         gemini_cfg = build_gemini_config(settings.COPILOT_LLM_MODEL)
+        native_model = str(gemini_cfg["model"])
+        if "/" in native_model or native_model.endswith(":free"):
+            native_model = build_gemini_config()["model"]
+        effective_model = (
+            _resolve_openrouter_model(settings.COPILOT_LLM_MODEL)
+            if isinstance(genai_client, OpenRouterGenAIClient)
+            else native_model
+        )
         generate_config = build_genai_generate_config()
         user_prompt = build_copilot_user_prompt(req.question, context_bundle)
         try:
             response = await genai_client.aio.models.generate_content(
-                model=gemini_cfg["model"],
+                model=effective_model,
                 contents=user_prompt,
                 config=generate_config,
             )
             insight = _extract_insight_from_response(response)
+            raw_used_model = getattr(response, "used_model", None)
+            actual_model = (
+                raw_used_model
+                if isinstance(raw_used_model, str) and raw_used_model
+                else effective_model
+            )
             return _insight_to_response(
                 session_id=resolved_session_id,
                 question=req.question,
                 mode="gemini",
-                model=gemini_cfg["model"],
+                model=actual_model,
                 insight=insight,
                 context_bundle=context_bundle,
             )

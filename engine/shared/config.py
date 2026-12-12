@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import lru_cache
+from pathlib import Path
 from typing import Final, Optional
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_REPO_ROOT: Final[Path] = Path(__file__).resolve().parents[2]
 
 # ---------------------------------------------------------------------------
 # Hard Physics & Safety Guardrails (enforced below policy layer)
@@ -76,6 +79,15 @@ class Settings(BaseSettings):
     COPILOT_LLM_API_KEY: Optional[str] = None
     COPILOT_LLM_MODEL: str = "gemini-2.5-flash"
 
+    DATABASE_URL: Optional[str] = None
+    SUPABASE_URL: Optional[str] = None
+    SUPABASE_SERVICE_ROLE_KEY: Optional[str] = None
+    SUPABASE_ANON_KEY: Optional[str] = None
+    SUPABASE_DB_URL_POOLED: Optional[str] = None
+    SUPABASE_DB_URL_SESSION: Optional[str] = None
+    SUPABASE_DB_SCHEMA: str = "pulse"
+    COPILOT_DB_URL_READONLY: Optional[str] = None
+
     SOLVER_WALL_CLOCK_CAP_MS: int = DEFAULT_SOLVER_WALL_CLOCK_CAP_MS
     DEFAULT_SCENARIO_SEED: int = 2026
     PARQUET_OUTPUT_DIR: str = "results/parquet"
@@ -83,7 +95,7 @@ class Settings(BaseSettings):
     ROAD_DETOUR_FACTOR: float = ROAD_DETOUR_FACTOR
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=(str(_REPO_ROOT / ".env"), ".env"),
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",

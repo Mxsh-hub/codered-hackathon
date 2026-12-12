@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import logging
 from typing import Any, Dict, List, Optional
 
 import uvicorn
@@ -19,8 +20,12 @@ from api.routes import (
     ops_router,
 )
 from api.session_manager import GatewaySessionManager, SessionNotFoundError
+from db.pulse_db.config import get_settings as get_db_settings
+from db.pulse_db.pool import close_pool, init_pool
 from engine.shared.config import settings
 from engine.shared.ports import EventBus, StateStore
+
+logger = logging.getLogger(__name__)
 
 
 def _parse_cors_origins(raw: str) -> List[str]:
@@ -44,12 +49,31 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        """Initialize Redis fallback + HTTP pools on startup and clean up on exit."""
+        """Initialize Redis fallback, optional Postgres pool, and HTTP pools on startup."""
         await manager.startup()
+        _app.state.db_connected = False
+        try:
+            db_cfg = get_db_settings()
+            if db_cfg.db_url_pooled:
+                await init_pool()
+                _app.state.db_connected = True
+        except Exception as exc:
+            logger.warning(
+                "Database pool initialization failed; continuing without Postgres: %s",
+                exc,
+            )
+            _app.state.db_connected = False
+
         try:
             yield
         finally:
-            await manager.shutdown()
+            try:
+                await close_pool()
+            except Exception as exc:
+                logger.warning("Database pool shutdown error: %s", exc)
+            finally:
+                _app.state.db_connected = False
+                await manager.shutdown()
 
     api = FastAPI(
         title="PULSE API Gateway",
@@ -61,6 +85,7 @@ def create_app(
         lifespan=lifespan,
     )
     api.state.session_manager = manager
+    api.state.db_connected = False
 
     cors_origins = _parse_cors_origins(settings.CORS_ORIGINS)
     api.add_middleware(
@@ -87,6 +112,7 @@ def create_app(
             "service": "pulse-api-gateway",
             "state_backend": type(manager.state_store).__name__,
             "event_bus_backend": type(manager.event_bus).__name__,
+            "db_connected": bool(getattr(api.state, "db_connected", False)),
             "active_sessions": manager.active_session_count(),
             "core_engine_url": manager.core_engine_url,
             "core_engine": await manager.core_engine_health(),

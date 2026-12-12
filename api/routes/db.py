@@ -4,21 +4,47 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
+import logging
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from uuid import UUID
 
+import asyncpg
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from api.routes import get_session_manager, handle_gateway_exception
 from api.session_manager import GatewaySessionManager, ManagedSession
+from db.pulse_db.config import get_settings as get_db_settings
+from db.pulse_db.models import (
+    RiderTelemetryRecord as DbRiderTelemetryRecord,
+    SimulationRunCreate,
+    TickTelemetryRecord as DbTickTelemetryRecord,
+)
+from db.pulse_db.pool import (
+    acquire_connection,
+    get_active_schema,
+    get_pool,
+    qualify_table,
+)
+from db.pulse_db.repositories import (
+    chaos as chaos_repo,
+    incidents as incidents_repo,
+    runs as runs_repo,
+    skus as skus_repo,
+    stores as stores_repo,
+    telemetry as telemetry_repo,
+)
 from engine.evaluation.kpi import compute_kpis
 from engine.evaluation.safety_audit import export_run_artifacts, verify_safety_audit
 from engine.shared.config import settings
 from engine.shared.contracts import OrderStatus, RiderStatus
-from engine.shared.geo import BENGALURU_DARK_STORES, local_km_to_latlon
+from engine.shared.geo import BENGALURU_DARK_STORES, latlon_to_local_km, local_km_to_latlon
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/db", tags=["database"])
 
 
@@ -32,6 +58,12 @@ class DbHealthResponse(BaseModel):
     database_configured: bool
     database_reachable: bool
     database_error: Optional[str] = None
+    db_schema: str = "pulse"
+    supabase_url_configured: bool = False
+    supabase_key_configured: bool = False
+    supabase_rest_reachable: bool = False
+    supabase_rest_status: Optional[int] = None
+    supabase_rest_error: Optional[str] = None
     state_backend: str
     event_bus_backend: str
     parquet_dir: str
@@ -203,21 +235,86 @@ class PersistRunResponse(BaseModel):
 # ---------------------------------------------------------------------------
 # Internal Helpers
 # ---------------------------------------------------------------------------
-def _probe_postgres() -> tuple[bool, bool, Optional[str]]:
-    """Probe DATABASE_URL connectivity if configured in environment."""
-    db_url = os.environ.get("DATABASE_URL")
-    if not db_url:
-        return (False, False, None)
+def _is_db_pool_active() -> bool:
+    """Return True if the global asyncpg pool is initialized."""
     try:
-        from sqlalchemy import create_engine, text
+        get_pool()
+        return True
+    except RuntimeError:
+        return False
 
-        engine = create_engine(db_url, connect_args={"connect_timeout": 1})
-        with engine.connect() as conn:
-            conn.execute(text("SELECT 1"))
-        engine.dispose()
-        return (True, True, None)
+
+def _try_parse_uuid(value: str) -> Optional[UUID]:
+    """Parse a UUID string or return None if non-UUID."""
+    try:
+        return UUID(str(value))
+    except (ValueError, TypeError):
+        return None
+
+
+async def _probe_postgres_pool() -> tuple[bool, bool, Optional[str], str]:
+    """Probe Supabase/Postgres pool or DSN connectivity using db.pulse_db."""
+    cfg = get_db_settings()
+    schema = cfg.db_schema or get_active_schema()
+    if not cfg.db_url_pooled:
+        return (False, False, None, schema)
+
+    try:
+        async with acquire_connection() as conn:
+            await conn.fetchval("SELECT 1")
+        return (True, True, None, schema)
+    except RuntimeError:
+        # Pool not initialized yet; attempt a short direct asyncpg probe.
+        try:
+            conn = await asyncpg.connect(
+                dsn=cfg.db_url_pooled,
+                timeout=1.0,
+                statement_cache_size=0,
+            )
+            try:
+                await conn.fetchval("SELECT 1")
+            finally:
+                await conn.close()
+            return (True, True, None, schema)
+        except Exception as exc:
+            return (True, False, str(exc), schema)
     except Exception as exc:
-        return (True, False, str(exc))
+        return (True, False, str(exc), schema)
+
+
+async def _probe_supabase_rest() -> tuple[bool, bool, bool, Optional[int], Optional[str]]:
+    """Probe Supabase REST API readiness using configured URL and service-role key."""
+    db_cfg = get_db_settings()
+    supabase_url = (
+        getattr(db_cfg, "supabase_url", None) or settings.SUPABASE_URL or ""
+    ).strip().rstrip("/")
+    service_key = (
+        getattr(db_cfg, "supabase_service_role_key", None)
+        or settings.SUPABASE_SERVICE_ROLE_KEY
+        or ""
+    ).strip()
+
+    url_configured = bool(supabase_url)
+    key_configured = bool(service_key)
+    if not url_configured or not key_configured:
+        return (url_configured, key_configured, False, None, None)
+
+    probe_url = f"{supabase_url}/rest/v1/"
+    headers = {
+        "apikey": service_key,
+        "Authorization": f"Bearer {service_key}",
+    }
+    try:
+        async with httpx.AsyncClient(timeout=2.0) as client:
+            resp = await client.get(probe_url, headers=headers)
+        reachable = 200 <= resp.status_code < 400
+        err = None if reachable else f"HTTP {resp.status_code}"
+        return (True, True, reachable, int(resp.status_code), err)
+    except Exception as exc:
+        err_msg = str(exc) or type(exc).__name__
+        if service_key:
+            err_msg = err_msg.replace(service_key, "[REDACTED]")
+        return (True, True, False, None, err_msg)
 
 
 def _scan_persisted_manifests(parquet_dir: Path) -> List[Dict[str, Any]]:
@@ -279,8 +376,15 @@ def _build_run_record(session: ManagedSession) -> SimulationRunRecord:
 async def db_health(
     manager: GatewaySessionManager = Depends(get_session_manager),
 ) -> DbHealthResponse:
-    """Check PostgreSQL/TimescaleDB, Redis, and Parquet storage readiness."""
-    configured, reachable, err = _probe_postgres()
+    """Check Supabase/PostgreSQL pool, Supabase REST, Redis, and Parquet storage readiness."""
+    configured, reachable, err, schema = await _probe_postgres_pool()
+    (
+        supabase_url_configured,
+        supabase_key_configured,
+        supabase_rest_reachable,
+        supabase_rest_status,
+        supabase_rest_error,
+    ) = await _probe_supabase_rest()
     parquet_dir = Path(settings.PARQUET_OUTPUT_DIR)
     manifests = _scan_persisted_manifests(parquet_dir)
     return DbHealthResponse(
@@ -288,6 +392,12 @@ async def db_health(
         database_configured=configured,
         database_reachable=reachable,
         database_error=err,
+        db_schema=schema,
+        supabase_url_configured=supabase_url_configured,
+        supabase_key_configured=supabase_key_configured,
+        supabase_rest_reachable=supabase_rest_reachable,
+        supabase_rest_status=supabase_rest_status,
+        supabase_rest_error=supabase_rest_error,
         state_backend=type(manager.state_store).__name__,
         event_bus_backend=type(manager.event_bus).__name__,
         parquet_dir=str(parquet_dir),
@@ -299,6 +409,36 @@ async def db_health(
 @router.get("/dark-stores", response_model=List[DarkStoreRecord])
 async def list_dark_stores() -> List[DarkStoreRecord]:
     """Return canonical Bengaluru dark store master records."""
+    if _is_db_pool_active():
+        try:
+            db_rows = await stores_repo.list_dark_stores()
+            if db_rows:
+                fallback_by_id = {cfg.store_id: cfg for cfg in BENGALURU_DARK_STORES}
+                results: List[DarkStoreRecord] = []
+                for row in db_rows:
+                    fb = fallback_by_id.get(row.store_id)
+                    results.append(
+                        DarkStoreRecord(
+                            store_id=row.store_id,
+                            code=row.code or (fb.code if fb else f"ST-{row.store_id:02d}"),
+                            name=row.name,
+                            zone=row.zone or (fb.zone if fb else "SE-BLR"),
+                            lat=float(row.lat),
+                            lon=float(row.lon),
+                            x_km=float(row.sim_x_km if row.sim_x_km is not None else (fb.x_km if fb else 0.0)),
+                            z_km=float(row.sim_z_km if row.sim_z_km is not None else (fb.z_km if fb else 0.0)),
+                            h3_cell=fb.h3_cell if fb else "",
+                            picker_capacity=int(row.picker_capacity),
+                            pickers_normal=int(row.pickers_normal if row.pickers_normal is not None else row.picker_capacity),
+                            pickers_peak=int(row.pickers_peak if row.pickers_peak is not None else row.picker_capacity),
+                            demand_weight=float(row.demand_weight if row.demand_weight is not None else (fb.demand_weight if fb else 0.2)),
+                            gated_society_share=float(row.gated_society_share if row.gated_society_share is not None else (fb.gated_society_share if fb else 0.3)),
+                        )
+                    )
+                return results
+        except Exception as exc:
+            logger.warning("DB list_dark_stores failed; falling back to in-memory: %s", exc)
+
     return [
         DarkStoreRecord(
             store_id=cfg.store_id,
@@ -331,6 +471,48 @@ async def list_skus(
     manager: GatewaySessionManager = Depends(get_session_manager),
 ) -> SkuListResponse:
     """Query the 1,500-SKU catalog with ABC, category, bulky, and text filters."""
+    if _is_db_pool_active():
+        try:
+            fetch_limit = 1500 if (search or bulky_only) else limit
+            fetch_offset = 0 if (search or bulky_only) else offset
+            db_rows = await skus_repo.list_skus(
+                category=category,
+                abc_class=abc_class,
+                limit=fetch_limit,
+                offset=fetch_offset,
+            )
+            if db_rows:
+                q = search.lower().strip() if search else None
+                mapped: List[SkuRecord] = []
+                for r in db_rows:
+                    sku_key = r.sku_code or str(r.sku_id)
+                    is_bulky = float(r.weight_kg) >= 3.0
+                    if bulky_only and not is_bulky:
+                        continue
+                    if q and q not in r.name.lower() and q not in sku_key.lower():
+                        continue
+                    mapped.append(
+                        SkuRecord(
+                            sku_id=sku_key,
+                            name=r.name,
+                            category=r.category,
+                            abc_class=r.abc_class,
+                            price_inr=float(r.price_inr),
+                            weight_kg=float(r.weight_kg),
+                            zone=r.zone,
+                            bulky=is_bulky,
+                        )
+                    )
+                page = mapped[offset : offset + limit] if (search or bulky_only) else mapped
+                return SkuListResponse(
+                    total=len(mapped),
+                    limit=limit,
+                    offset=offset,
+                    items=page,
+                )
+        except Exception as exc:
+            logger.warning("DB list_skus failed; falling back to in-memory SKUGraph: %s", exc)
+
     sku_graph = manager._sku_graph  # noqa: SLF001
     all_items = sku_graph.all_skus()
     filtered = []
@@ -375,6 +557,26 @@ async def get_sku_substitutes(
     manager: GatewaySessionManager = Depends(get_session_manager),
 ) -> List[SkuSubstituteRecord]:
     """Return precomputed O(1) substitution edges for a SKU."""
+    if _is_db_pool_active() and sku_id.isdigit():
+        try:
+            subs = await skus_repo.get_substitutes(int(sku_id))
+            if subs:
+                return [
+                    SkuSubstituteRecord(
+                        sku_id=str(s.sku_id),
+                        sub_sku_id=str(s.sub_sku_id),
+                        sub_name=s.sub_name or f"SKU-{s.sub_sku_id}",
+                        category="",
+                        abc_class="A",
+                        price_inr=float(s.sub_price_inr or 0.0),
+                        weight_kg=0.5,
+                        similarity=float(s.similarity),
+                    )
+                    for s in subs
+                ]
+        except Exception as exc:
+            logger.warning("DB get_substitutes failed; falling back to SKUGraph: %s", exc)
+
     sku_graph = manager._sku_graph  # noqa: SLF001
     primary = sku_graph.get_sku(sku_id)
     if primary is None:
@@ -403,12 +605,50 @@ async def get_sku_substitutes(
 async def list_simulation_runs(
     manager: GatewaySessionManager = Depends(get_session_manager),
 ) -> List[SimulationRunRecord]:
-    """List active session runs and persisted Parquet/benchmark runs."""
+    """List active session runs, Supabase Postgres runs, and Parquet/benchmark runs."""
     records: List[SimulationRunRecord] = [
         _build_run_record(session)
         for session in list(manager._sessions.values())  # noqa: SLF001
     ]
     seen_ids = {r.run_id for r in records}
+
+    if _is_db_pool_active():
+        try:
+            t_runs = qualify_table("simulation_runs")
+            async with acquire_connection() as conn:
+                db_rows = await conn.fetch(
+                    f"""
+                    SELECT run_id, scenario_id, policy_mode, rng_seed, config_sha256,
+                           safety_passed, summary_kpis, parquet_uri
+                    FROM {t_runs}
+                    ORDER BY started_at DESC
+                    LIMIT 100
+                    """
+                )
+            for row in db_rows:
+                rid = str(row["run_id"])
+                if rid in seen_ids:
+                    continue
+                seen_ids.add(rid)
+                kpis_raw = row["summary_kpis"]
+                if isinstance(kpis_raw, str):
+                    kpis_raw = json.loads(kpis_raw)
+                records.append(
+                    SimulationRunRecord(
+                        run_id=rid,
+                        scenario_id=str(row["scenario_id"]),
+                        policy_mode=str(row["policy_mode"]),
+                        rng_seed=int(row["rng_seed"]),
+                        config_sha256=str(row["config_sha256"]),
+                        sim_min=float((kpis_raw or {}).get("sim_min", 0.0)),
+                        safety_passed=bool(row["safety_passed"]),
+                        summary_kpis=dict(kpis_raw or {}),
+                        manifest_path=row["parquet_uri"],
+                        source="postgres",
+                    )
+                )
+        except Exception as exc:
+            logger.warning("DB list_simulation_runs failed; falling back to local: %s", exc)
 
     for manifest in _scan_persisted_manifests(Path(settings.PARQUET_OUTPUT_DIR)):
         run_id = str(manifest.get("session_id", ""))
@@ -442,6 +682,27 @@ async def get_simulation_run(
         session = manager._get_session(run_id)  # noqa: SLF001
         return _build_run_record(session)
     except Exception as exc:
+        run_uuid = _try_parse_uuid(run_id)
+        if _is_db_pool_active() and run_uuid is not None:
+            try:
+                sc = await runs_repo.get_run_scorecard(run_uuid)
+                if sc:
+                    kpis_raw = sc.get("summary_kpis") or {}
+                    return SimulationRunRecord(
+                        run_id=str(sc.get("run_id", run_id)),
+                        scenario_id=str(sc.get("scenario_id", "SC-01")),
+                        policy_mode=str(sc.get("policy_mode", "SIMULATION")),
+                        rng_seed=int(sc.get("rng_seed", settings.DEFAULT_SCENARIO_SEED)),
+                        config_sha256=str(sc.get("config_sha256", "")),
+                        sim_min=float(kpis_raw.get("sim_min", 0.0)),
+                        safety_passed=bool(sc.get("safety_passed", False)),
+                        summary_kpis=dict(kpis_raw),
+                        manifest_path=sc.get("parquet_uri"),
+                        source="postgres",
+                    )
+            except Exception as db_exc:
+                logger.warning("DB get_run_scorecard failed; checking Parquet: %s", db_exc)
+
         for manifest in _scan_persisted_manifests(Path(settings.PARQUET_OUTPUT_DIR)):
             if str(manifest.get("session_id", "")) == run_id:
                 return SimulationRunRecord(
@@ -470,6 +731,63 @@ async def list_run_orders(
     manager: GatewaySessionManager = Depends(get_session_manager),
 ) -> List[OrderDbRecord]:
     """Query orders for a session/run matching the `orders` PostgreSQL schema."""
+    run_uuid = _try_parse_uuid(run_id)
+    if _is_db_pool_active() and run_uuid is not None:
+        try:
+            t_orders = qualify_table("orders")
+            sql = f"""
+                SELECT order_id, run_id, placed_at_min,
+                       ST_Y(customer_loc::geometry) AS customer_lat,
+                       ST_X(customer_loc::geometry) AS customer_lon,
+                       is_gated, COALESCE(assigned_store, 1) AS assigned_store,
+                       sla_target_min, eta_pred_min, actual_deliv_min,
+                       batch_size, substituted, nudge_credit_inr, status
+                FROM {t_orders}
+                WHERE run_id = $1
+                  AND ($2::text IS NULL OR status = $2)
+                  AND ($3::int IS NULL OR assigned_store = $3)
+                  AND ($4::bool IS NULL OR substituted = $4)
+                ORDER BY order_id ASC
+                LIMIT $5 OFFSET $6
+            """
+            async with acquire_connection() as conn:
+                db_rows = await conn.fetch(
+                    sql, run_uuid, status, assigned_store, substituted, limit, offset
+                )
+            if db_rows or run_id not in manager._sessions:  # noqa: SLF001
+                out: List[OrderDbRecord] = []
+                for r in db_rows:
+                    lat = float(r["customer_lat"])
+                    lon = float(r["customer_lon"])
+                    xk, zk = latlon_to_local_km(lat, lon)
+                    out.append(
+                        OrderDbRecord(
+                            order_id=int(r["order_id"]),
+                            run_id=str(r["run_id"]),
+                            placed_at_min=round(float(r["placed_at_min"]), 3),
+                            customer_lat=round(lat, 6),
+                            customer_lon=round(lon, 6),
+                            x_km=round(xk, 4),
+                            z_km=round(zk, 4),
+                            is_gated=bool(r["is_gated"]),
+                            assigned_store=int(r["assigned_store"]),
+                            sla_target_min=float(r["sla_target_min"]),
+                            eta_pred_min=round(float(r["eta_pred_min"]), 3),
+                            actual_deliv_min=(
+                                round(float(r["actual_deliv_min"]), 3)
+                                if r["actual_deliv_min"] is not None
+                                else None
+                            ),
+                            batch_size=int(r["batch_size"]),
+                            substituted=bool(r["substituted"]),
+                            nudge_credit_inr=float(r["nudge_credit_inr"]),
+                            status=str(r["status"]),
+                        )
+                    )
+                return out
+        except Exception as exc:
+            logger.warning("DB list_run_orders failed; falling back to in-memory: %s", exc)
+
     try:
         session = manager._get_session(run_id)  # noqa: SLF001
         twin = session.controller.pulse_twin
@@ -544,7 +862,38 @@ async def list_tick_telemetry(
     offset: int = Query(default=0, ge=0),
     manager: GatewaySessionManager = Depends(get_session_manager),
 ) -> List[TickTelemetryRecord]:
-    """Query tick telemetry rows matching the `tick_telemetry` TimescaleDB schema."""
+    """Query tick telemetry rows matching the `tick_telemetry` schema."""
+    run_uuid = _try_parse_uuid(run_id)
+    if _is_db_pool_active() and run_uuid is not None:
+        try:
+            t_ticks = qualify_table("tick_telemetry")
+            sql = f"""
+                SELECT run_id, sim_min, regime, active_orders, backlog_count,
+                       solver_ms, rolling_sla_pct, rolling_eta_mae
+                FROM {t_ticks}
+                WHERE run_id = $1
+                ORDER BY sim_min ASC, ts ASC
+                LIMIT $2 OFFSET $3
+            """
+            async with acquire_connection() as conn:
+                db_rows = await conn.fetch(sql, run_uuid, limit, offset)
+            if db_rows or run_id not in manager._sessions:  # noqa: SLF001
+                return [
+                    TickTelemetryRecord(
+                        run_id=str(r["run_id"]),
+                        sim_min=float(r["sim_min"]),
+                        regime=str(r["regime"]),
+                        active_orders=int(r["active_orders"]),
+                        backlog_count=int(r["backlog_count"]),
+                        solver_ms=float(r["solver_ms"]),
+                        rolling_sla_pct=float(r["rolling_sla_pct"]),
+                        rolling_eta_mae=float(r["rolling_eta_mae"]),
+                    )
+                    for r in db_rows
+                ]
+        except Exception as exc:
+            logger.warning("DB list_tick_telemetry failed; falling back to in-memory: %s", exc)
+
     try:
         session = manager._get_session(run_id)  # noqa: SLF001
         twin = session.controller.pulse_twin
@@ -603,7 +952,42 @@ async def list_rider_telemetry(
     offset: int = Query(default=0, ge=0),
     manager: GatewaySessionManager = Depends(get_session_manager),
 ) -> List[RiderTelemetryDbRecord]:
-    """Query rider telemetry rows matching the `rider_telemetry` TimescaleDB schema."""
+    """Query rider telemetry rows matching the `rider_telemetry` PostGIS schema."""
+    run_uuid = _try_parse_uuid(run_id)
+    if _is_db_pool_active() and run_uuid is not None:
+        try:
+            t_riders = qualify_table("rider_telemetry")
+            sql = f"""
+                SELECT run_id, sim_min, rider_id, status, speed_kmh,
+                       consec_work_min, on_break,
+                       ST_Y(location::geometry) AS lat,
+                       ST_X(location::geometry) AS lon
+                FROM {t_riders}
+                WHERE run_id = $1
+                  AND ($2::int IS NULL OR rider_id = $2)
+                ORDER BY sim_min ASC, rider_id ASC
+                LIMIT $3 OFFSET $4
+            """
+            async with acquire_connection() as conn:
+                db_rows = await conn.fetch(sql, run_uuid, rider_id, limit, offset)
+            if db_rows or run_id not in manager._sessions:  # noqa: SLF001
+                return [
+                    RiderTelemetryDbRecord(
+                        run_id=str(r["run_id"]),
+                        sim_min=float(r["sim_min"]),
+                        rider_id=int(r["rider_id"]),
+                        status=str(r["status"]),
+                        speed_kmh=float(r["speed_kmh"]),
+                        consec_work_min=float(r["consec_work_min"]),
+                        on_break=bool(r["on_break"]),
+                        lat=float(r["lat"]),
+                        lon=float(r["lon"]),
+                    )
+                    for r in db_rows
+                ]
+        except Exception as exc:
+            logger.warning("DB list_rider_telemetry failed; falling back to in-memory: %s", exc)
+
     try:
         session = manager._get_session(run_id)  # noqa: SLF001
         twin = session.controller.pulse_twin
@@ -662,6 +1046,28 @@ async def list_run_obstacles(
     manager: GatewaySessionManager = Depends(get_session_manager),
 ) -> List[ActiveObstacleDbRecord]:
     """Query obstacle rows matching the `active_obstacles` table (Part 2 §10.1)."""
+    run_uuid = _try_parse_uuid(run_id)
+    if _is_db_pool_active() and run_uuid is not None:
+        try:
+            db_obs = await chaos_repo.list_obstacles(run_uuid, active_only=active_only)
+            if db_obs or run_id not in manager._sessions:  # noqa: SLF001
+                return [
+                    ActiveObstacleDbRecord(
+                        obstacle_id=str(obs.obstacle_id),
+                        session_id=str(obs.session_id),
+                        obstacle_type=str(obs.obstacle_type),
+                        severity=float(obs.severity),
+                        params=dict(obs.params),
+                        start_sim_min=float(obs.start_sim_min),
+                        end_sim_min=float(obs.end_sim_min) if obs.end_sim_min is not None else None,
+                        active=bool(obs.active),
+                        created_by=str(obs.created_by),
+                    )
+                    for obs in db_obs
+                ]
+        except Exception as exc:
+            logger.warning("DB list_obstacles failed; falling back to in-memory: %s", exc)
+
     try:
         obs_list = await manager.list_obstacles(
             run_id, export_yaml=False, active_only=active_only
@@ -690,6 +1096,27 @@ async def list_run_incidents(
     manager: GatewaySessionManager = Depends(get_session_manager),
 ) -> List[RiderIncidentDbRecord]:
     """Query rider incident & rescue rows matching `rider_incidents` (Part 2 §10.1)."""
+    run_uuid = _try_parse_uuid(run_id)
+    if _is_db_pool_active() and run_uuid is not None:
+        try:
+            db_inc = await incidents_repo.list_incidents(run_uuid)
+            if db_inc or run_id not in manager._sessions:  # noqa: SLF001
+                return [
+                    RiderIncidentDbRecord(
+                        incident_id=str(r["incident_id"]),
+                        run_id=str(r["run_id"]),
+                        rider_id=int(r["rider_id"]),
+                        sim_min=float(r["sim_min"]),
+                        incident_type=str(r["incident_type"]),
+                        affected_orders=[int(x) for x in (r.get("affected_orders") or [])],
+                        recovery_action=r.get("recovery_action"),
+                        recovery_ms=float(r["recovery_ms"]) if r.get("recovery_ms") is not None else None,
+                    )
+                    for r in db_inc
+                ]
+        except Exception as exc:
+            logger.warning("DB list_incidents failed; falling back to in-memory: %s", exc)
+
     try:
         session = manager._get_session(run_id)  # noqa: SLF001
         incidents: List[RiderIncidentDbRecord] = []
@@ -735,7 +1162,7 @@ async def persist_run_artifacts(
     run_id: str,
     manager: GatewaySessionManager = Depends(get_session_manager),
 ) -> PersistRunResponse:
-    """Persist run telemetry to Parquet + SHA-256 manifest.json."""
+    """Persist run telemetry to Parquet + SHA-256 manifest.json and optional Supabase Postgres."""
     try:
         session = manager._get_session(run_id)  # noqa: SLF001
         twin = session.controller.pulse_twin
@@ -755,6 +1182,68 @@ async def persist_run_artifacts(
             else str(exported)
         )
         cfg_sha = _session_sha256(session)
+        database_synced = False
+
+        if _is_db_pool_active():
+            try:
+                run_uuid = _try_parse_uuid(run_id) or uuid.uuid5(uuid.NAMESPACE_DNS, run_id)
+                await runs_repo.create_run(
+                    SimulationRunCreate(
+                        run_id=run_uuid,
+                        session_id=run_uuid,
+                        scenario_id=session.scenario_id,
+                        policy_mode=session.mode.value,
+                        rng_seed=int(session.seed),
+                        config_sha256=cfg_sha,
+                    )
+                )
+                now_ts = datetime.now(timezone.utc)
+                tick_rows = [
+                    DbTickTelemetryRecord(
+                        ts=now_ts,
+                        run_id=run_uuid,
+                        sim_min=float(rec.get("sim_min", 0.0)),
+                        regime=str(rec.get("regime", "NORMAL")),
+                        active_orders=int(rec.get("active_orders", 0)),
+                        backlog_count=int(rec.get("backlog_count", 0)),
+                        solver_ms=float(rec.get("solver_ms", 0.0)),
+                        rolling_sla_pct=round(kpis.within_sla_pct, 2),
+                        rolling_eta_mae=round(kpis.eta_mae_min, 3),
+                        policy_mode=session.mode.value,
+                    )
+                    for rec in twin.tick_records
+                ]
+                if tick_rows:
+                    await telemetry_repo.bulk_insert_tick_telemetry(tick_rows)
+
+                rider_rows = [
+                    DbRiderTelemetryRecord(
+                        ts=now_ts,
+                        run_id=run_uuid,
+                        rider_id=int(rec.get("rider_id", 0)),
+                        status=str(rec.get("status", "IDLE")),
+                        speed_kmh=float(rec.get("speed_kmh", 0.0)),
+                        consec_work_min=float(rec.get("consec_work_min", 0.0)),
+                        on_break=bool(rec.get("on_break", False)),
+                        lat=float(rec.get("lat", 12.9279)),
+                        lon=float(rec.get("lon", 77.6271)),
+                    )
+                    for rec in twin.rider_safety_ticks
+                ]
+                if rider_rows:
+                    await telemetry_repo.bulk_insert_rider_telemetry(rider_rows)
+
+                await runs_repo.finish_run(
+                    run_uuid,
+                    summary_kpis=kpis.model_dump(mode="json"),
+                    safety_passed=bool(safety.passed),
+                    manifest_sha256=cfg_sha,
+                    parquet_uri=str(manifest_path),
+                )
+                database_synced = True
+            except Exception as exc:
+                logger.warning("DB persist sync failed; Parquet artifacts still saved: %s", exc)
+                database_synced = False
 
         return PersistRunResponse(
             run_id=run_id,
@@ -765,7 +1254,7 @@ async def persist_run_artifacts(
             orders_persisted=len(twin.completed_orders) + len(twin.cancelled_orders),
             tick_records_persisted=len(twin.tick_records),
             rider_safety_ticks_persisted=len(twin.rider_safety_ticks),
-            database_synced=False,
+            database_synced=database_synced,
         )
     except Exception as exc:
         handle_gateway_exception(exc)

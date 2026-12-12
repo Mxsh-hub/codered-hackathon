@@ -5,14 +5,17 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import math
 import threading
 import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple, Union
+from typing import Any, Coroutine, Dict, List, Optional, Set, Tuple, Union
+from uuid import UUID
 
 import httpx
 import redis.asyncio as aioredis
@@ -52,6 +55,21 @@ from api.schemas import (
     WsRiderSummary,
     WsStoreSummary,
 )
+from db.pulse_db.models import (
+    BenchmarkJobCreate,
+    EngineSessionCreate,
+    ObstacleCreate,
+    OrderCreate,
+    SimulationRunCreate,
+)
+from db.pulse_db.pool import get_pool
+from db.pulse_db.repositories import (
+    benchmarks as benchmarks_repo,
+    chaos as chaos_repo,
+    orders as orders_repo,
+    runs as runs_repo,
+    sessions as sessions_repo,
+)
 from engine.core.sku_graph import SKUGraph
 from engine.evaluation.kpi import SimulationKPIs, compute_kpis
 from engine.evaluation.safety_audit import export_run_artifacts, verify_safety_audit
@@ -73,6 +91,9 @@ from engine.shared.contracts import (
 )
 from engine.shared.geo import latlon_to_local_km, local_km_to_latlon
 from engine.shared.ports import (
+    STREAM_DISRUPTIONS,
+    STREAM_ORDERS,
+    STREAM_TICKS,
     EventBus,
     InMemoryEventBus,
     InMemoryStateStore,
@@ -83,6 +104,8 @@ from engine.shared.ports import (
 from engine.simulator.lockstep import DualLockstepController
 from engine.simulator.twin import ScenarioLoader
 from engine.world.obstacles import CHAOS_PRESETS, ObstacleOrchestrator
+
+logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -346,6 +369,43 @@ class GatewaySessionManager:
 
         self._benchmark_jobs: Dict[str, BenchmarkScorecardResponse] = {}
         self._benchmark_tasks: Dict[str, asyncio.Task[None]] = {}
+        self._db_bg_tasks: Set[asyncio.Task[Any]] = set()
+
+    def _db_pool_active(self) -> bool:
+        """Return True if the global asyncpg pool is initialized."""
+        try:
+            get_pool()
+            return True
+        except RuntimeError:
+            return False
+
+    @staticmethod
+    def _to_uuid(value: str) -> UUID:
+        """Parse a UUID string or derive a deterministic UUIDv5."""
+        try:
+            return UUID(str(value))
+        except (ValueError, TypeError):
+            return uuid.uuid5(uuid.NAMESPACE_DNS, str(value))
+
+    def _spawn_db_task(self, coro: Coroutine[Any, Any, Any], label: str) -> None:
+        """Schedule non-blocking background DB persistence; never blocks hot path."""
+        if not self._db_pool_active():
+            coro.close()
+            return
+
+        async def _runner() -> None:
+            """Execute coroutine in background and suppress non-fatal DB errors."""
+            try:
+                await coro
+            except Exception as exc:
+                logger.debug("Background DB persistence (%s) failed: %s", label, exc)
+
+        try:
+            task = asyncio.create_task(_runner())
+            self._db_bg_tasks.add(task)
+            task.add_done_callback(self._db_bg_tasks.discard)
+        except RuntimeError:
+            coro.close()
 
     async def startup(self) -> None:
         """Probe Redis fallback and initialize keep-alive AsyncClient to Port 8001."""
@@ -396,6 +456,15 @@ class GatewaySessionManager:
                     await task
                 except asyncio.CancelledError:
                     pass
+
+        for task in list(self._db_bg_tasks):
+            if not task.done():
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+        self._db_bg_tasks.clear()
 
         if self._owns_async_http and self._async_http is not None:
             await self._async_http.aclose()
@@ -514,6 +583,38 @@ class GatewaySessionManager:
         with self._registry_lock:
             self._sessions[session.session_id] = session
             self._default_session_id = session.session_id
+
+        session_uuid = self._to_uuid(session.session_id)
+        cfg_sha = hashlib.sha256(
+            f"{session.session_id}:{session.scenario_id}:{session.mode.value}:{session.seed}".encode(
+                "utf-8"
+            )
+        ).hexdigest()
+        fluct_cfg = dict(req.fluctuation_config or {})
+
+        async def _persist_session_and_run() -> None:
+            """Persist newly created session and simulation run metadata to Postgres."""
+            await sessions_repo.create_session(
+                EngineSessionCreate(
+                    mode=session.mode.value,  # type: ignore[arg-type]
+                    scenario_id=session.scenario_id,
+                    seed=int(session.seed),
+                    fluctuation_config=fluct_cfg,
+                    run_id_pulse=session_uuid,
+                )
+            )
+            await runs_repo.create_run(
+                SimulationRunCreate(
+                    run_id=session_uuid,
+                    session_id=session_uuid,
+                    scenario_id=session.scenario_id,
+                    policy_mode=session.mode.value,
+                    rng_seed=int(session.seed),
+                    config_sha256=cfg_sha,
+                )
+            )
+
+        self._spawn_db_task(_persist_session_and_run(), "create_session")
 
         return await self.get_session_summary(session.session_id)
 
@@ -832,6 +933,62 @@ class GatewaySessionManager:
                     payload=order.model_dump(mode="json"),
                 )
             )
+            session_uuid = self._to_uuid(session.session_id)
+            lat_val = float(order.lat if order.lat is not None else req.lat)
+            lon_val = float(order.lon if order.lon is not None else req.lon)
+            assigned_store_val = (
+                int(order.assigned_store_id)
+                if order.assigned_store_id is not None
+                else int(target_store)
+            )
+            eta_pred_val = float(order.predicted_eta_min or quote.eta_point_min)
+            await self.event_bus.publish(
+                STREAM_ORDERS,
+                {
+                    "event_type": "order.placed",
+                    "run_id": str(session_uuid),
+                    "session_id": str(session_uuid),
+                    "order_id": int(order.order_id),
+                    "placed_at_min": float(order.placed_min),
+                    "lat": lat_val,
+                    "lon": lon_val,
+                    "is_gated": bool(order.is_gated_society),
+                    "assigned_store": assigned_store_val,
+                    "sla_target_min": float(order.promised_sla_min),
+                    "eta_pred_min": eta_pred_val,
+                    "eta_low_min": float(quote.eta_low_min),
+                    "eta_high_min": float(quote.eta_high_min),
+                    "batch_size": int(order.batch_size),
+                    "substituted": bool(order.was_substituted),
+                    "nudge_credit_inr": float(order.nudge_credit_inr),
+                    "status": order.status.value,
+                    "source": "LIVE",
+                },
+            )
+            self._spawn_db_task(
+                orders_repo.create_order(
+                    OrderCreate(
+                        order_id=int(order.order_id),
+                        run_id=session_uuid,
+                        placed_at_min=float(order.placed_min),
+                        lat=lat_val,
+                        lon=lon_val,
+                        is_gated=bool(order.is_gated_society),
+                        assigned_store=assigned_store_val,
+                        sla_target_min=float(order.promised_sla_min),
+                        eta_pred_min=eta_pred_val,
+                        eta_low_min=float(quote.eta_low_min),
+                        eta_high_min=float(quote.eta_high_min),
+                        batch_size=int(order.batch_size),
+                        substituted=bool(order.was_substituted),
+                        nudge_credit_inr=Decimal(str(order.nudge_credit_inr)),
+                        status=order.status.value,  # type: ignore[arg-type]
+                        session_id=session_uuid,
+                        source="LIVE",
+                    )
+                ),
+                "place_order",
+            )
 
             eta_pt = (
                 float(order.predicted_eta_min)
@@ -1126,11 +1283,23 @@ class GatewaySessionManager:
                     rebalance_count = len(plan.reposition_commands)
                 session.playback.ticks_executed = session.controller._ticks_executed
             regime = await self._current_regime(session)
+            sim_min_ovr = self._current_sim_min(session)
+            overrides_snapshot = dict(
+                resp.get("overrides", session.controller._active_overrides)
+            )
 
+        self._spawn_db_task(
+            chaos_repo.record_override(
+                session_id=self._to_uuid(session_id),
+                sim_min=sim_min_ovr,
+                payload={"request": kwargs, "overrides": overrides_snapshot},
+            ),
+            "apply_override",
+        )
         await self.broadcast_snapshot(session_id)
         return OperatorOverrideResponse(
             session_id=session_id,
-            overrides=dict(resp.get("overrides", session.controller._active_overrides)),
+            overrides=overrides_snapshot,
             regime=regime,
             rebalance_commands_count=rebalance_count,
         )
@@ -1167,6 +1336,38 @@ class GatewaySessionManager:
                     source=req.created_by,
                     payload={"action": "upsert", "obstacle": applied.model_dump(mode="json")},
                 )
+            )
+            session_uuid = self._to_uuid(session_id)
+            obs_uuid = self._to_uuid(applied.obstacle_id)
+            await self.event_bus.publish(
+                STREAM_DISRUPTIONS,
+                {
+                    "event_type": "obstacle.injected",
+                    "session_id": str(session_uuid),
+                    "obstacle_id": str(obs_uuid),
+                    "obstacle_type": applied.obstacle_type.value,
+                    "severity": float(applied.severity),
+                    "params": dict(applied.params),
+                    "start_sim_min": float(applied.start_min),
+                    "end_sim_min": float(applied.end_min) if applied.end_min is not None else None,
+                    "sim_min": float(sim_min),
+                    "created_by": str(applied.created_by),
+                },
+            )
+            self._spawn_db_task(
+                chaos_repo.inject_obstacle(
+                    ObstacleCreate(
+                        session_id=session_uuid,
+                        obstacle_type=applied.obstacle_type.value,  # type: ignore[arg-type]
+                        severity=float(applied.severity),
+                        params=dict(applied.params),
+                        start_sim_min=float(applied.start_min),
+                        end_sim_min=float(applied.end_min) if applied.end_min is not None else None,
+                        created_by=str(applied.created_by),
+                    ),
+                    obstacle_id=obs_uuid,
+                ),
+                "create_obstacle",
             )
             result = _obstacle_to_response(session_id, applied)
 
@@ -1289,6 +1490,27 @@ class GatewaySessionManager:
                     payload={"action": "upsert", "obstacle": applied.model_dump(mode="json")},
                 )
             )
+            obs_uuid = self._to_uuid(applied.obstacle_id)
+            await self.event_bus.publish(
+                STREAM_DISRUPTIONS,
+                {
+                    "event_type": "obstacle.tuned",
+                    "session_id": str(self._to_uuid(session_id)),
+                    "obstacle_id": str(obs_uuid),
+                    "sim_min": float(sim_min),
+                    "severity": float(applied.severity),
+                    "params_diff": dict(req.params or {}),
+                },
+            )
+            self._spawn_db_task(
+                chaos_repo.tune_obstacle(
+                    obstacle_id=obs_uuid,
+                    sim_min=float(sim_min),
+                    severity=float(applied.severity),
+                    params_patch=dict(req.params or {}),
+                ),
+                "patch_obstacle",
+            )
             result = _obstacle_to_response(session_id, applied)
 
         await self.broadcast_snapshot(session_id)
@@ -1318,6 +1540,23 @@ class GatewaySessionManager:
                     source="operator",
                     payload={"action": "remove", "obstacle_id": obstacle_id},
                 )
+            )
+            obs_uuid = self._to_uuid(obstacle_id)
+            await self.event_bus.publish(
+                STREAM_DISRUPTIONS,
+                {
+                    "event_type": "obstacle.resolved",
+                    "session_id": str(self._to_uuid(session_id)),
+                    "obstacle_id": str(obs_uuid),
+                    "sim_min": float(sim_min),
+                },
+            )
+            self._spawn_db_task(
+                chaos_repo.resolve_obstacle(
+                    obstacle_id=obs_uuid,
+                    sim_min=float(sim_min),
+                ),
+                "delete_obstacle",
             )
 
         await self.broadcast_snapshot(session_id)
@@ -1621,6 +1860,45 @@ class GatewaySessionManager:
             return
 
         snapshot = await self.build_ws_snapshot(session_id)
+        try:
+            await self.event_bus.publish(
+                STREAM_TICKS,
+                {
+                    "run_id": str(self._to_uuid(session_id)),
+                    "ts": _utc_iso(),
+                    "sim_min": float(snapshot.sim_time_min),
+                    "regime": snapshot.regime.value,
+                    "active_orders": int(snapshot.kpis_pulse.backlog),
+                    "backlog_count": int(snapshot.kpis_pulse.backlog),
+                    "solver_ms": float(session.last_solver_latency_ms),
+                    "rolling_sla_pct": float(snapshot.kpis_pulse.sla_pct),
+                    "rolling_eta_mae": float(snapshot.kpis_pulse.eta_mae_min),
+                    "policy_mode": session.mode.value,
+                    "riders": [
+                        {
+                            "rider_id": r.rider_id,
+                            "status": r.status.value,
+                            "speed_kmh": r.speed_kmh,
+                            "consec_work_min": r.consec_work_min,
+                            "on_break": r.on_break,
+                            "lat": r.lat,
+                            "lon": r.lon,
+                        }
+                        for r in snapshot.riders
+                    ],
+                    "alerts": [
+                        {
+                            "sim_min": float(snapshot.sim_time_min),
+                            "severity": a.severity,
+                            "code": a.code,
+                            "msg": a.msg,
+                        }
+                        for a in snapshot.alerts
+                    ],
+                },
+            )
+        except Exception:
+            pass
         payload = snapshot.model_dump(mode="json")
         dead: List[WebSocket] = []
         for ws in list(session.subscribers):
@@ -1912,6 +2190,17 @@ class GatewaySessionManager:
             job = self._benchmark_jobs[job_id]
             job.status = "running"
 
+        db_job_id: Optional[UUID] = None
+        if self._db_pool_active():
+            try:
+                db_row = await benchmarks_repo.create_job(
+                    BenchmarkJobCreate(request=req.model_dump(mode="json"))
+                )
+                db_job_id = db_row.job_id
+                await benchmarks_repo.update_job(db_job_id, status="RUNNING")
+            except Exception as exc:
+                logger.debug("Benchmark DB create_job failed: %s", exc)
+
         try:
             results: List[ScenarioBenchmarkResult] = []
             for scenario_id in req.scenarios:
@@ -1954,12 +2243,36 @@ class GatewaySessionManager:
                 job.sha256_digest = digest
                 job.completed_at_utc = _utc_iso()
                 job.status = "completed"
+
+            if db_job_id is not None:
+                self._spawn_db_task(
+                    benchmarks_repo.update_job(
+                        db_job_id,
+                        status="DONE",
+                        scorecard={
+                            "aggregate_summary": summary,
+                            "results": [r.model_dump(mode="json") for r in results],
+                        },
+                        scorecard_sha256=digest,
+                    ),
+                    "benchmark_done",
+                )
         except Exception as exc:
             with self._registry_lock:
                 job = self._benchmark_jobs[job_id]
                 job.status = "failed"
                 job.error = str(exc)
                 job.completed_at_utc = _utc_iso()
+
+            if db_job_id is not None:
+                self._spawn_db_task(
+                    benchmarks_repo.update_job(
+                        db_job_id,
+                        status="FAILED",
+                        error=str(exc),
+                    ),
+                    "benchmark_failed",
+                )
 
     # ------------------------------------------------------------------
     # Read-Only Copilot Context Snapshot Extractor

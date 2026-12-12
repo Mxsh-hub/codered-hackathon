@@ -4,10 +4,24 @@ dist/
 coverage/
 .DS_Store
 *.log
+
+# Environment & local secrets
+.env
 .env*
 !.env.example
+*.pem
+*.key
+
+# Python & test artifacts
 .venv/
 __pycache__/
 *.py[cod]
+*.egg-info/
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
 results/
+
+# Editor settings
+.vscode/
+.idea/

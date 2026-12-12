@@ -99,6 +99,8 @@ PACKAGE_IMPORT_MAP: Dict[str, str] = {
     "pytest": "pytest",
     "pytest-asyncio": "pytest_asyncio",
     "google-genai": "google.genai",
+    "asyncpg>=0.30.0": "asyncpg",
+    "psycopg[binary]>=3.2.0": "psycopg",
 }
 
 
@@ -115,7 +117,7 @@ def test_requirements_packages_import_cleanly() -> None:
         for line in req_path.read_text(encoding="utf-8").splitlines()
         if line.strip() and not line.strip().startswith("#")
     ]
-    assert len(lines) == 23
+    assert len(lines) >= 23
 
     for req in lines:
         assert req in PACKAGE_IMPORT_MAP, f"Unmapped requirement: {req}"

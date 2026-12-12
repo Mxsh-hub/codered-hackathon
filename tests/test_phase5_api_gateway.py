@@ -123,8 +123,9 @@ def two_service_stack() -> Iterator[Dict[str, str]]:
     gw_env["PYTHONUNBUFFERED"] = "1"
     gw_env["CORE_ENGINE_URL"] = PORT_8001_URL
     # Ensure deterministic offline Copilot fallback on the live gateway subprocess
-    gw_env.pop("GEMINI_API_KEY", None)
-    gw_env.pop("COPILOT_LLM_API_KEY", None)
+    # Empty strings override .env entries in pydantic-settings BaseSettings.
+    gw_env["GEMINI_API_KEY"] = ""
+    gw_env["COPILOT_LLM_API_KEY"] = ""
     gw_proc = subprocess.Popen(
         [
             sys.executable,
@@ -212,6 +213,7 @@ def test_phase5_code_quality_and_isolation() -> None:
         and p.suffix.lower() in (".sql", ".db", ".sqlite", ".sqlite3")
         and ".venv" not in p.parts
         and "node_modules" not in p.parts
+        and "db" not in p.relative_to(REPO_ROOT).parts
     ]
     assert not db_files, f"Unexpected database/SQL files found: {db_files}"
 

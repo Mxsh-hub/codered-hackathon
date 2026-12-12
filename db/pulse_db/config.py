@@ -15,11 +15,14 @@ except ImportError:  # pragma: no cover - optional in bare environments
 
 _SCHEMA_RE = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 
-# Load optional local db/.env.db without overriding already-set process env vars.
+# Load optional local db/.env.db and root .env without overriding already-set process env vars.
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _ENV_DB_PATH = _REPO_ROOT / "db" / ".env.db"
-if load_dotenv is not None and _ENV_DB_PATH.exists():
-    load_dotenv(_ENV_DB_PATH, override=False)
+_ROOT_ENV_PATH = _REPO_ROOT / ".env"
+if load_dotenv is not None:
+    for _env_path in (_ENV_DB_PATH, _ROOT_ENV_PATH):
+        if _env_path.exists():
+            load_dotenv(_env_path, override=False)
 
 
 def validate_schema_name(schema: str) -> str:
