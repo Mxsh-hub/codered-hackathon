@@ -18,6 +18,8 @@ frontend/.env*
 frontend/.next/
 frontend/.turbo/
 frontend/out/
+frontend/next-env.d.ts
+*.tsbuildinfo
 
 # Python & test artifacts
 .venv/
