@@ -12,10 +12,14 @@
 
 # testing
 /coverage
+/playwright-report/
+/test-results/
 
 # next.js
 /.next/
 /out/
+/.turbo/
+/.swc/
 
 # production
 /build
@@ -30,8 +34,9 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# env files (can opt-in for committing if needed)
+# Keep local values private and allow the shared configuration template
 .env*
+!.env.example
 
 # vercel
 .vercel
