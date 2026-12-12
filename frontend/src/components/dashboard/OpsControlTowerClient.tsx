@@ -49,7 +49,11 @@ function OpsShellContent({ initialTab }: { initialTab?: string }) {
   const badgeCount = settings.enableIncidentAlerts ? activeIncidentCount : 0;
 
   return (
-    <div className="flex min-h-screen w-full max-w-full overflow-x-hidden bg-graphite text-surface">
+    <div
+      className={`flex h-screen max-h-dvh w-full overflow-hidden bg-graphite text-surface lg:pl-[var(--sidebar-width)] lg:transition-[padding-left] lg:duration-200 lg:ease-out ${
+        sidebarCollapsed ? "[--sidebar-width:68px]" : "[--sidebar-width:116px]"
+      }`}
+    >
       <OpsSidebar
         activeSection={activeSection}
         onSelectSection={setActiveSection}
@@ -63,7 +67,7 @@ function OpsShellContent({ initialTab }: { initialTab?: string }) {
       <div className="flex min-w-0 flex-1 flex-col">
         <OpsHeader onOpenMobileMenu={() => setMobileMenuOpen(true)} />
 
-        <main className="flex-1 px-4 py-5 sm:px-6 lg:px-7">
+        <main className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-4 py-5 sm:px-6 lg:px-7">
           {activeSection === "overview" && <OverviewView />}
           {activeSection === "live-operations" && <LiveMapView />}
           {activeSection === "orders" && <OrdersModule />}

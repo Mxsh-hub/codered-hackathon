@@ -65,8 +65,7 @@ export function OpsSidebar({
 
       <aside
         className={cn(
-          "fixed inset-y-0 left-0 z-50 flex flex-col bg-forest text-sidebar-ink transition-all duration-200 ease-out lg:static lg:translate-x-0",
-          collapsed ? "lg:w-[68px]" : "lg:w-[116px]",
+          "fixed top-0 left-0 z-50 flex h-screen max-h-dvh flex-col bg-forest text-sidebar-ink transition-[width,translate,transform] duration-200 ease-out lg:w-[var(--sidebar-width)] lg:translate-x-0",
           mobileOpen ? "w-56 translate-x-0" : "-translate-x-full",
         )}
         aria-label="Operations navigation"
@@ -118,7 +117,7 @@ export function OpsSidebar({
         </div>
 
         {/* Clean uninterrupted vertical icon-above-label modules */}
-        <nav className="flex-1 space-y-1.5 overflow-y-auto px-2.5 py-2">
+        <nav className="min-h-0 flex-1 space-y-1.5 overflow-x-hidden overflow-y-auto overscroll-contain px-2.5 py-2">
           {OPS_NAV_ITEMS.map((item) => {
             const Icon = SECTION_ICON[item.id];
             const isActive = activeSection === item.id;

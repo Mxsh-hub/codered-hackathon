@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
+import { createRouteLayer, createSymbols } from "./telemetry";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import {
@@ -62,7 +63,7 @@ const CAMERA_PRESETS: Record<
   CameraPresetId,
   { pos: [number, number, number]; target: [number, number, number] }
 > = {
-  overview: { pos: [-6, 76, 94], target: [1, 0, 2] },
+  overview: { pos: [-14, 66, 73], target: [3, 0, 0] },
   topdown: { pos: [0, 128, 1.5], target: [0, 0, 0] },
   ds0: {
     pos: [
@@ -146,7 +147,7 @@ const _pointerNdc = new THREE.Vector2();
 const _projVec = new THREE.Vector3();
 
 const MAX_ORDER_PINS = 420;
-const MAX_ROUTE_VERTICES = 2800;
+const MAX_ROUTE_SEGMENTS = 1400;
 const RAIN_PARTICLE_COUNT = 800;
 
 interface LabelScreenPos {
@@ -406,14 +407,17 @@ export function BengaluruCity3D({
       });
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.1;
+      renderer.toneMappingExposure = 0.97;
       renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
       renderer.setSize(width, height, false);
       renderer.domElement.style.width = "100%";
       renderer.domElement.style.height = "100%";
       renderer.domElement.style.display = "block";
       renderer.shadowMap.enabled = true;
-      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      // Only fixed buildings, trees and warehouses cast directional shadows.
+      renderer.shadowMap.autoUpdate = false;
+      renderer.shadowMap.needsUpdate = true;
+      renderer.shadowMap.type = THREE.PCFShadowMap;
       container.appendChild(renderer.domElement);
     } catch {
       setWebglFailed(true);
@@ -424,13 +428,16 @@ export function BengaluruCity3D({
     const height = Math.max(240, container.clientHeight);
 
     const scene = new THREE.Scene();
-    const baseSky = new THREE.Color(0xd6dfdc);
+    const baseSky = new THREE.Color(0xe1ebe7);
     scene.background = baseSky.clone();
-    scene.fog = new THREE.FogExp2(0xd6dfdc, 0.0034);
+    scene.fog = new THREE.Fog(0xe1ebe7, 102, 224);
 
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    const envTex = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environment = envTex;
+    const room = new RoomEnvironment();
+    const environment = pmremGenerator.fromScene(room, 0.04);
+    room.dispose();
+    scene.environment = environment.texture;
+    scene.environmentIntensity = 0.52;
     pmremGenerator.dispose();
 
     const camera = new THREE.PerspectiveCamera(44, width / height, 0.5, 420);
@@ -455,17 +462,17 @@ export function BengaluruCity3D({
     controls.addEventListener("start", onControlStart);
 
     // Daylight-neutral outdoor lighting so architectural buildings & asphalt roads stay crisp
-    const hemiLight = new THREE.HemisphereLight(0xdce6f0, 0x3b434d, 1.18);
+    const hemiLight = new THREE.HemisphereLight(0xdce6f0, 0x8c806c, 1.35);
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight(0xfff6ea, 1.72);
-    keyLight.position.set(48, 82, 42);
+    const keyLight = new THREE.DirectionalLight(0xfff1d7, 2.15);
+    keyLight.position.set(-46, 74, 36);
     keyLight.castShadow = true;
-    keyLight.shadow.mapSize.width = 1024;
-    keyLight.shadow.mapSize.height = 1024;
+    keyLight.shadow.mapSize.width = 2048;
+    keyLight.shadow.mapSize.height = 2048;
     keyLight.shadow.camera.near = 10;
     keyLight.shadow.camera.far = 210;
-    const d = 74;
+    const d = 89;
     keyLight.shadow.camera.left = -d;
     keyLight.shadow.camera.right = d;
     keyLight.shadow.camera.top = d;
@@ -559,29 +566,13 @@ export function BengaluruCity3D({
     orderPinMesh.count = 0;
     scene.add(orderPinMesh);
 
-    // Dynamic road-following delivery route lines
-    const routePosArr = new Float32Array(MAX_ROUTE_VERTICES * 3);
-    const routeColArr = new Float32Array(MAX_ROUTE_VERTICES * 3);
-    const routeGeo = new THREE.BufferGeometry();
-    routeGeo.setAttribute(
-      "position",
-      new THREE.BufferAttribute(routePosArr, 3),
-    );
-    routeGeo.setAttribute("color", new THREE.BufferAttribute(routeColArr, 3));
-    routeGeo.setDrawRange(0, 0);
-
-    const routeLineMat = new THREE.LineBasicMaterial({
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.85,
-    });
-    const routeLines = new THREE.LineSegments(routeGeo, routeLineMat);
-    routeLines.frustumCulled = false;
-    scene.add(routeLines);
+    const routes = createRouteLayer(scene, MAX_ROUTE_SEGMENTS);
+    const riderSymbols = createSymbols(scene, initialRiders.length, true);
+    const destinationSymbols = createSymbols(scene, MAX_ORDER_PINS, false);
 
     // Restrained selection highlight ring
     const selRing = new THREE.Mesh(
-      new THREE.RingGeometry(1.5, 1.95, 28),
+      new THREE.RingGeometry(1.73, 1.86, 64),
       new THREE.MeshBasicMaterial({
         color: 0xd99b26,
         transparent: true,
@@ -592,6 +583,9 @@ export function BengaluruCity3D({
         polygonOffsetUnits: -3,
       }),
     );
+    selRing.material.depthTest = false;
+    selRing.material.depthWrite = false;
+    selRing.renderOrder = 4;
     selRing.rotation.x = -Math.PI / 2;
     selRing.position.y = 0.14;
     selRing.visible = false;
@@ -645,7 +639,8 @@ export function BengaluruCity3D({
       _pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       _pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(_pointerNdc, camera);
-      const hits = raycaster.intersectObjects(pickableProxies, false);
+      const hits = raycaster.intersectObjects(pickableProxies, false)
+        .filter(hit => hit.object.parent?.visible);
       if (hits.length > 0) {
         const ud = hits[0].object.userData;
         if (ud.entityType === "store") {
@@ -668,6 +663,7 @@ export function BengaluruCity3D({
     };
     const onContextRestored = () => {
       contextLost = false;
+      renderer.shadowMap.needsUpdate = true;
     };
     renderer.domElement.addEventListener("webglcontextlost", onContextLost);
     renderer.domElement.addEventListener(
@@ -740,20 +736,21 @@ export function BengaluruCity3D({
 
         // Neutral daylight-to-overcast lighting transition
         const raining = snap.isRaining && p.showDisruptions;
-        _targetSky.setHex(raining ? 0xb5c2c5 : 0xd6dfdc);
+        _targetSky.setHex(raining ? 0xc2d2d8 : 0xe1ebe7);
         if (scene.background instanceof THREE.Color) {
           scene.background.lerp(_targetSky, 1 - Math.exp(-3 * dt));
         }
-        if (scene.fog instanceof THREE.FogExp2) {
+        if (scene.fog instanceof THREE.Fog) {
           scene.fog.color.lerp(_targetSky, 1 - Math.exp(-3 * dt));
-          scene.fog.density = THREE.MathUtils.damp(
-            scene.fog.density,
-            raining ? 0.0048 : 0.0034,
+          scene.fog.far = THREE.MathUtils.damp(
+            scene.fog.far,
+            raining ? 190 : 224,
             3,
             dt,
           );
         }
 
+        keyLight.intensity = THREE.MathUtils.damp(keyLight.intensity, raining ? 1.4 : 2.15, 3, dt);
         const targetRoadRough = raining ? 0.3 : 0.78;
         for (const rm of roadMaterials) {
           rm.roughness = THREE.MathUtils.damp(
@@ -794,7 +791,10 @@ export function BengaluruCity3D({
           const st = snap.stores[i];
           if (!st) continue;
 
-          rig.group.visible = p.showStores;
+          if (rig.group.visible !== p.showStores) {
+            rig.group.visible = p.showStores;
+            renderer.shadowMap.needsUpdate = true;
+          }
           const isSelectedStore =
             p.selectedEntity?.type === "store" &&
             p.selectedEntity.id === st.id;
@@ -815,6 +815,8 @@ export function BengaluruCity3D({
           rig.stockoutHalo.visible = st.stockoutActive && p.showDisruptions;
         }
 
+        const distance = controls.getDistance();
+        const overview = distance > 54;
         // Update Riders along road-following routes
         const lerpAlpha = p.reducedMotion ? 1 : 1 - Math.exp(-8.5 * dt);
         for (const r of snap.riders) {
@@ -878,12 +880,14 @@ export function BengaluruCity3D({
               : (RIDER_STATUS_COLORS[r.status] ?? 0x458996);
           rig.boxMat.color.setHex(hex);
           rig.boxMat.emissive.setHex(hex);
+          if (overview || isSelectedRider) {
+            riderSymbols.add(smooth.x, 1.4, smooth.z, hex, isSelectedRider ? 14 : 9);
+          }
         }
 
         // Update Order Destination Pins & Routes
         const orders = snap.activeOrders;
         let pinCount = 0;
-        let vIdx = 0;
 
         for (let i = 0; i < orders.length; i++) {
           const ord = orders[i];
@@ -915,6 +919,8 @@ export function BengaluruCity3D({
               _color.setHex(0x458996);
             }
             orderPinMesh.setColorAt(pinCount, _color);
+            const selected = p.selectedEntity?.type === "order" && p.selectedEntity.id === ord.id;
+            destinationSymbols.add(wx, 0.75, wz, _color.getHex(), selected || ord.isCustomerInjected ? 15 : 7);
             pinCount++;
           }
 
@@ -938,47 +944,19 @@ export function BengaluruCity3D({
 
             const isBatch = ord.batchSize > 1;
             const isDelayed = slackMin < 0 && p.showDisruptions;
-            const rCol = isDelayed
-              ? 0.79
-              : isBatch || ord.isCustomerInjected
-                ? 0.85
-                : 0.27;
-            const gCol = isDelayed
-              ? 0.29
-              : isBatch || ord.isCustomerInjected
-                ? 0.61
-                : 0.54;
-            const bCol = isDelayed
-              ? 0.22
-              : isBatch || ord.isCustomerInjected
-                ? 0.15
-                : 0.59;
-            const yHeight = ord.isCustomerInjected
-              ? 0.52
-              : isBatch
-                ? 0.34
-                : 0.22;
-
-            for (let k = 0; k < ord.routePoints.length - 1; k++) {
-              if (vIdx + 2 >= MAX_ROUTE_VERTICES) break;
-              const a = ord.routePoints[k];
-              const b = ord.routePoints[k + 1];
-
-              routePosArr[vIdx * 3] = a.x * KM_TO_WORLD;
-              routePosArr[vIdx * 3 + 1] = yHeight;
-              routePosArr[vIdx * 3 + 2] = a.z * KM_TO_WORLD;
-              routeColArr[vIdx * 3] = rCol;
-              routeColArr[vIdx * 3 + 1] = gCol;
-              routeColArr[vIdx * 3 + 2] = bCol;
-              vIdx++;
-
-              routePosArr[vIdx * 3] = b.x * KM_TO_WORLD;
-              routePosArr[vIdx * 3 + 1] = yHeight;
-              routePosArr[vIdx * 3 + 2] = b.z * KM_TO_WORLD;
-              routeColArr[vIdx * 3] = rCol;
-              routeColArr[vIdx * 3 + 1] = gCol;
-              routeColArr[vIdx * 3 + 2] = bCol;
-              vIdx++;
+            const color = isDelayed ? 0xd8462e :
+              isBatch || ord.isCustomerInjected ? 0xf4ab24 : 0x008a99;
+            const focus = ord.isCustomerInjected || p.selectedEntity !== null;
+            const width = THREE.MathUtils.clamp(distance / 240, 0.15, 0.52);
+            for (let k = 1; k < ord.routePoints.length; k++) {
+              const a = ord.routePoints[k - 1];
+              const b = ord.routePoints[k];
+              routes.add(
+                a.x * KM_TO_WORLD, a.z * KM_TO_WORLD,
+                b.x * KM_TO_WORLD, b.z * KM_TO_WORLD,
+                ord.isCustomerInjected ? 0.52 : isBatch ? 0.34 : 0.22,
+                focus ? width * 1.75 : width, color,
+              );
             }
           }
         }
@@ -988,12 +966,9 @@ export function BengaluruCity3D({
         if (orderPinMesh.instanceColor)
           orderPinMesh.instanceColor.needsUpdate = true;
 
-        routeGeo.setDrawRange(0, vIdx);
-        (
-          routeGeo.getAttribute("position") as THREE.BufferAttribute
-        ).needsUpdate = true;
-        (routeGeo.getAttribute("color") as THREE.BufferAttribute).needsUpdate =
-          true;
+        routes.flush();
+        riderSymbols.flush(renderer.getPixelRatio());
+        destinationSymbols.flush(renderer.getPixelRatio());
 
         // Selection ring + projected HTML labels (throttled every 3 frames for zero React overhead)
         const sel = p.selectedEntity;
@@ -1045,7 +1020,7 @@ export function BengaluruCity3D({
         renderer.render(scene, camera);
 
         labelTickCounter++;
-        if (labelTickCounter % 3 === 0) {
+        if (labelTickCounter === 1 || labelTickCounter % 3 === 0) {
           const cw = containerRef.current?.clientWidth ?? 0;
           const ch = containerRef.current?.clientHeight ?? 0;
           if (p.showLabels && p.showStores && cw > 0 && ch > 0) {
@@ -1116,17 +1091,25 @@ export function BengaluruCity3D({
         onContextRestored,
       );
 
-      envTex.dispose();
-      groundMap.dispose();
-      groundBump.dispose();
-      roadTex.dispose();
-      contactShadowTex.dispose();
-      pinGeo.dispose();
-      pinMat.dispose();
-      routeGeo.dispose();
-      routeLineMat.dispose();
-      rainGeo.dispose();
-      rainMat.dispose();
+      environment.dispose();
+      keyLight.shadow.dispose();
+      // Release each geometry, material, texture and instance buffer once on
+      // view changes, including the procedurally generated neighbourhoods.
+      const resources = new Set<{ dispose(): void }>();
+      scene.traverse(object => {
+        if (object instanceof THREE.InstancedMesh) resources.add(object);
+        if (!(object instanceof THREE.Mesh || object instanceof THREE.Points ||
+          object instanceof THREE.Line)) return;
+        resources.add(object.geometry);
+        const materials = Array.isArray(object.material) ? object.material : [object.material];
+        for (const material of materials) {
+          resources.add(material);
+          for (const value of Object.values(material)) {
+            if (value instanceof THREE.Texture) resources.add(value);
+          }
+        }
+      });
+      resources.forEach(resource => resource.dispose());
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
@@ -1164,16 +1147,16 @@ export function BengaluruCity3D({
             style={{
               transform: `translate(${lbl.x}px, ${lbl.y}px) translate(-50%, -100%)`,
             }}
-            className={`absolute top-0 left-0 z-10 flex items-center gap-1.5 rounded-[6px] border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+            className={`absolute top-0 left-0 z-10 flex items-center gap-1.5 whitespace-nowrap rounded-[7px] border px-2 py-1 text-[11px] font-medium shadow-[0_2px_9px_#132c2938] transition-colors ${
               lbl.stockout
                 ? "border-alarm bg-[#F7DBD5]/95 text-[#B2321B]"
                 : selectedEntity?.type === "store" &&
                     selectedEntity.id === lbl.id
                   ? "border-[#12202B] bg-[#FBEFD0]/95 text-[#12202B]"
-                  : "border-[#B6C4C3] bg-[#ECF0EE]/95 text-[#12202B] hover:border-[#12202B]"
+                  : "border-white/80 bg-[#fffef9]/95 text-forest hover:border-forest"
             }`}
           >
-            <span className="font-semibold">{lbl.code}</span>
+            <span className="font-bold">{lbl.code}</span>
             <span className="text-[#475A66]">{lbl.zone}</span>
             {lbl.stockout && (
               <span className="rounded-full bg-[#D2452B] px-1.5 text-[10px] font-medium text-[#F7F9F8]">
