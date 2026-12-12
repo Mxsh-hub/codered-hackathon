@@ -504,7 +504,7 @@ export function PulseOpsProvider({
         const msg =
           err instanceof Error
             ? err.message
-            : "Unable to reach PULSE FastAPI backend";
+            : "Unable to reach Rapid Flow FastAPI backend";
         setBackendError(msg);
         setSessionId(null);
         setConnectionMode("local-fallback");

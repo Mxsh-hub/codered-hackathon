@@ -114,7 +114,7 @@ class _OpenRouterAsyncModels:
             "Authorization": f"Bearer {self._api_key}",
             "Content-Type": "application/json",
             "HTTP-Referer": "https://pulse-qcommerce.local",
-            "X-Title": "PULSE Operations Copilot",
+            "X-Title": "Rapid Flow Operations Copilot",
         }
         candidates = [or_model]
         for fb_model in _OPENROUTER_FREE_FALLBACK_MODELS:
@@ -435,7 +435,7 @@ def analyze_offline_telemetry(
     mae_text = f"{pulse_mae:.2f} min" if pulse_mae is not None else "insufficient telemetry"
     regime_analysis = (
         f"Regime is {regime} at sim_time_min={sim_min} ({clock}). "
-        f"PULSE SLA={sla_text}, avg_delivery={deliv_text}, ETA MAE={mae_text}."
+        f"Rapid Flow SLA={sla_text}, avg_delivery={deliv_text}, ETA MAE={mae_text}."
     )
     if base_sla is not None and pulse_sla is not None and base_deliv is not None and pulse_deliv is not None:
         sla_delta = pulse_sla - base_sla
@@ -492,7 +492,7 @@ def analyze_offline_telemetry(
     root_summary = (
         f"[Advisory Offline Analysis @ {clock}, sim_time_min={sim_min}] "
         f"Primary driver for '{question.strip()}': {lead_cause}. "
-        f"PULSE SLA={sla_text}, avg_delivery={deliv_text}, backlog={int(pulse_backlog) if pulse_backlog is not None else 'insufficient telemetry'}."
+        f"Rapid Flow SLA={sla_text}, avg_delivery={deliv_text}, backlog={int(pulse_backlog) if pulse_backlog is not None else 'insufficient telemetry'}."
     )
     conf_note = (
         f"Grounded strictly in read-only snapshot at sim_time_min={sim_min} ({clock}). "

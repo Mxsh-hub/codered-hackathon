@@ -322,14 +322,14 @@ export function PerformanceAnalyticsSection({
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2.5">
             <h2 className="font-display text-[15px] font-semibold text-surface">
-              Baseline vs. PULSE performance
+              Baseline vs. Rapid Flow performance
             </h2>
             <span className="rounded-full bg-ok-wash px-2.5 py-0.5 text-[11px] font-medium text-ok">
               Verified benchmark · SC-01 (Seed 2026, 3,229 orders)
             </span>
           </div>
           <span className="text-xs text-soft-dark">
-            Identical-seed comparison (Marigold = PULSE, Slate = Baseline)
+            Identical-seed comparison (Marigold = Rapid Flow, Slate = Baseline)
           </span>
         </div>
 

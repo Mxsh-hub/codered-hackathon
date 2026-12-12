@@ -23,7 +23,7 @@ interface OperationsCopilotDrawerProps {
 
 const SUGGESTED_PROMPTS = [
   "Why is SLA dropping or under pressure right now?",
-  "Compare PULSE vs Baseline during rain and stock-outs",
+  "Compare Rapid Flow vs Baseline during rain and stock-outs",
   "Which dark stores or riders need immediate action?",
   "Summarize active obstacles and safety invariants",
 ];
@@ -362,7 +362,7 @@ export function OperationsCopilotDrawer({
                           {mitigations.length > 0 && (
                             <div className="rounded-[8px] border border-rule-dark bg-panel-dark p-2.5">
                               <p className="text-[11px] font-semibold text-ok-text">
-                                PULSE mitigations
+                                Rapid Flow mitigations
                               </p>
                               <ul className="mt-1 space-y-1 text-[12px] text-soft-dark">
                                 {mitigations.map((mit, i) => (

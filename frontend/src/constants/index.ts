@@ -1,6 +1,6 @@
 import type { HealthTone, NavItem } from "@/types";
 
-export const APP_NAME = "PULSE";
+export const APP_NAME = "Rapid Flow";
 export const APP_FULL_NAME =
   "Predictive Unified Logistics & Synchronized Execution";
 

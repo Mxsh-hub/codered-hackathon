@@ -598,7 +598,7 @@ export function SimulatedLogisticsNetwork({
           <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
             <span className="inline-flex items-center gap-2 text-surface">
               <span className="h-2.5 w-2.5 rounded-full bg-pulse" />
-              PULSE rider
+              Rapid Flow rider
             </span>
             <span className="inline-flex items-center gap-2">
               <span className="h-2.5 w-2.5 rounded-full bg-base" />

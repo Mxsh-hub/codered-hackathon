@@ -292,10 +292,10 @@ export function buildOperationalIncidents(
       whyItHappened:
         "Scheduled disruption window or peak A-SKU burn-down reduced stock buffer below fulfillment demand.",
       actionTaken:
-        "PULSE checkout swap & cross-store failover routed affected orders to nearby stocked hubs (DS-2 HSR / DS-3 Indiranagar).",
+        "Rapid Flow checkout swap & cross-store failover routed affected orders to nearby stocked hubs (DS-2 HSR / DS-3 Indiranagar).",
       whyActionSelected:
         "Prevents immediate order cancellations while keeping delivery time within secondary-store radius (<= 3.5 km).",
-      recoveryStatus: `${stockStore.ordersCancelled} cancellations recorded in PULSE run`,
+      recoveryStatus: `${stockStore.ordersCancelled} cancellations recorded in Rapid Flow run`,
       measurableImpact: `${stockStore.ordersSubstituted} swaps + ${stockStore.ordersDivertedOut} failovers preserved order fulfillment.`,
       timeline: [
         {

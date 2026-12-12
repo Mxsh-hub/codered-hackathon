@@ -2152,7 +2152,7 @@ export function runReproducibleBenchmark(
   const ablations: AblationRow[] = [
     {
       id: "pulse-full",
-      label: "PULSE (Full Unified)",
+      label: "Rapid Flow (Full Unified)",
       description:
         "Micro-batching + JIT lookahead + Dynamic store routing + Flexible nudges",
       kpis: pulse,

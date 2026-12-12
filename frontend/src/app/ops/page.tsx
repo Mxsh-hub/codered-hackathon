@@ -3,9 +3,9 @@ import { Suspense } from "react";
 import { OpsControlTowerClient } from "@/components/dashboard/OpsControlTowerClient";
 
 export const metadata: Metadata = {
-  title: "Operations Control Tower | PULSE",
+  title: "Operations Control Tower | Rapid Flow",
   description:
-    "PULSE South-East Bengaluru operations control tower featuring an interactive 3D digital twin, fleet exception management, dark store monitoring, and Simulation Lab.",
+    "Rapid Flow South-East Bengaluru operations control tower featuring an interactive 3D digital twin, fleet exception management, dark store monitoring, and Simulation Lab.",
 };
 
 interface OpsPageProps {
@@ -22,7 +22,7 @@ export default function OpsPage(props: OpsPageProps) {
     <Suspense
       fallback={
         <div className="flex min-h-screen items-center justify-center bg-graphite text-xs text-soft-dark">
-          Loading PULSE Operations Control Tower...
+          Loading Rapid Flow Operations Control Tower...
         </div>
       }
     >

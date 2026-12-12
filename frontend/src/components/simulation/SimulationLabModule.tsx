@@ -754,7 +754,7 @@ export function SimulationLabModule() {
                     `Applying ${config.rainEnabled ? "monsoon speed clamp" : "dry corridor speeds"} & ${config.stockoutStoreId !== null ? `DS-${config.stockoutStoreId + 1} watch` : "balanced inventory"}`,
                     "Solving OR-Tools MILP dispatch & O(1) SKU swaps",
                     "Computing LightGBM ETA + conformal P90 bounds",
-                    "Compiling Baseline vs. PULSE delta scorecard",
+                    "Compiling Baseline vs. Rapid Flow delta scorecard",
                   ].map((stepLabel, idx) => {
                     const stepDone = simElapsedMs >= (idx + 1) * 950;
                     const stepActive = !stepDone && simElapsedMs >= idx * 950;
@@ -849,7 +849,7 @@ export function SimulationLabModule() {
                             : "text-soft-dark hover:text-surface",
                         )}
                       >
-                        {m === "pulse" ? "PULSE synchronized" : "Baseline rules"}
+                        {m === "pulse" ? "Rapid Flow synchronized" : "Baseline rules"}
                       </button>
                     ))}
                   </div>
@@ -1347,9 +1347,9 @@ export function SimulationLabModule() {
                     <thead>
                       <tr className="border-b border-rule-dark text-[12px] font-medium text-soft-dark">
                         <th className="py-2 pr-4">Scenario</th>
-                        <th className="py-2 pr-4">PULSE SLA</th>
+                        <th className="py-2 pr-4">Rapid Flow SLA</th>
                         <th className="py-2 pr-4">Baseline SLA</th>
-                        <th className="py-2 pr-4">PULSE Avg Deliv</th>
+                        <th className="py-2 pr-4">Rapid Flow Avg Deliv</th>
                         <th className="py-2 pr-4">Baseline Avg Deliv</th>
                         <th className="py-2">Safety</th>
                       </tr>

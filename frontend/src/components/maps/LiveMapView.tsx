@@ -381,7 +381,7 @@ export function LiveMapView() {
           <div className="pointer-events-none absolute bottom-3 left-3 z-20 flex flex-wrap items-center gap-4 rounded-[6px] border border-rule-dark bg-[#ECF0EE]/95 px-3.5 py-2 text-[13px] text-[#12202B] backdrop-blur-sm">
             <span className="inline-flex items-center gap-2">
               <i className="h-2.5 w-2.5 rounded-full border border-[#F7F9F8] bg-pulse shadow-[0_0_0_1px_#B6C4C3]" />
-              PULSE rider
+              Rapid Flow rider
             </span>
             <span className="inline-flex items-center gap-2">
               <i className="h-3 w-3 rounded-full border border-[#F7F9F8] bg-rain shadow-[0_0_0_1px_#B6C4C3]" />

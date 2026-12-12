@@ -89,7 +89,7 @@ def create_app(
                 await manager.shutdown()
 
     api = FastAPI(
-        title="PULSE API Gateway",
+        title="Rapid Flow API Gateway",
         version="1.0.0",
         description=(
             "FastAPI REST & WebSocket gateway bridging /ops, /order, /lab, "

@@ -69,7 +69,7 @@ export function LandingExperienceClient() {
                   <path d="M5 19Q110 -3 235 9" stroke="var(--pulse)" strokeWidth="9" strokeLinecap="round" fill="none" />
                 </svg>
               </span></h1>
-              <p>PULSE brings stores, riders and deliveries together in one intelligent operational network.</p>
+              <p>Rapid Flow brings stores, riders and deliveries together in one intelligent operational network.</p>
             </div>
             <DeliveryMap />
           </div>
@@ -77,7 +77,7 @@ export function LandingExperienceClient() {
         <section id="approach" className={styles.approach}>
           <div className={styles.wrap}>
             <h2>One order. A Coordinated network</h2>
-            <p>How PULSE keeps urban deliveries running smoothly.</p>
+            <p>How Rapid Flow keeps urban deliveries running smoothly.</p>
             <ol className={styles.steps}>
               {steps.map(({ title, detail, icon }, index) => (
                 <li key={title}>

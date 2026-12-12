@@ -271,11 +271,11 @@ export const LANDING_SCENARIOS: LandingScenarioConfig[] = [
   {
     id: "pulse",
     stepNumber: "02",
-    tabLabel: "PULSE optimization",
+    tabLabel: "Rapid Flow optimization",
     title: "Synchronized picking, micro-batching & dynamic store routing",
     summary:
-      "Every 15 seconds, PULSE pairs congestion-aware store assignment with JIT pick priority and en-route rider lookahead, cutting SC-01 average delivery time from 20.00 min to 9.57 min.",
-    badgeText: "SC-01 PULSE (Seed 2026)",
+      "Every 15 seconds, Rapid Flow pairs congestion-aware store assignment with JIT pick priority and en-route rider lookahead, cutting SC-01 average delivery time from 20.00 min to 9.57 min.",
+    badgeText: "SC-01 Rapid Flow (Seed 2026)",
     avgDeliveryLabel: "9.57 min avg (-52.2%)",
     slaRateLabel: "78.48% within SLA",
     cancellationsLabel: "0 cancellations",
@@ -298,7 +298,7 @@ export const LANDING_SCENARIOS: LandingScenarioConfig[] = [
     tabLabel: "Monsoon & stock-out recovery",
     title: "Rain speed cap + DS-1 stock-out failover without cancellations",
     summary:
-      "During SC-01 monsoon rain (16.0 km/h cap, -14.3% fleet) and DS-1 Koramangala SKU stock-out (35% of store orders), PULSE executes instant SKU swaps, fails over Ejipura orders to DS-3 Indiranagar, and caps rain batches at k <= 2.",
+      "During SC-01 monsoon rain (16.0 km/h cap, -14.3% fleet) and DS-1 Koramangala SKU stock-out (35% of store orders), Rapid Flow executes instant SKU swaps, fails over Ejipura orders to DS-3 Indiranagar, and caps rain batches at k <= 2.",
     badgeText: "SC-01 Disruption replay (Not live incident)",
     avgDeliveryLabel: "16.59 min rain avg (vs 39.06 min)",
     slaRateLabel: "46.42% rain SLA (vs 2.44%)",
@@ -390,7 +390,7 @@ export const DISRUPTION_RECOVERY_NARRATIVE: DisruptionRecoveryNarrative = {
   affectedImpact:
     "Baseline suffers 41 stock-out cancellations, 6 unserved tail orders, and 39.06 min rain deliveries (2.44% SLA).",
   recoveryAction:
-    "PULSE applies instant SKU swaps, fails over boundary orders to DS-3 Indiranagar, caps rain batches at k <= 2, and shifts flexible checkout slots.",
+    "Rapid Flow applies instant SKU swaps, fails over boundary orders to DS-3 Indiranagar, caps rain batches at k <= 2, and shifts flexible checkout slots.",
   verifiedBenefit:
     "3,229/3,229 orders completed (0 cancellations), 16.59 min rain average, and 46.42% rain SLA while enforcing <= 120 min rider work caps.",
 };

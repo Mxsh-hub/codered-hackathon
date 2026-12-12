@@ -17,9 +17,9 @@ const hankenGrotesk = Hanken_Grotesk({
 });
 
 export const metadata: Metadata = {
-  title: "PULSE — Predictive Unified Logistics & Synchronized Execution",
+  title: "Rapid Flow — Predictive Unified Logistics & Synchronized Execution",
   description:
-    "Frontend application for PULSE quick-commerce logistics control tower and simulation.",
+    "Frontend application for Rapid Flow quick-commerce logistics control tower and simulation.",
 };
 
 export default function RootLayout({
