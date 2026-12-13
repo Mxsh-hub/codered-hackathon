@@ -14,13 +14,16 @@ _pool: asyncpg.Pool | None = None
 _active_schema: str = "pulse"
 
 
-def _build_ssl_ctx(dsn: str) -> ssl.SSLContext | bool:
+def _build_ssl_ctx(dsn: str) -> ssl.SSLContext | str | bool:
+    """Build asyncpg SSL mode (TLS require for Supabase poolers, disabled for localhost)."""
     if "localhost" in dsn or "127.0.0.1" in dsn:
         return False
-    ctx = ssl.create_default_context()
-    ctx.check_hostname = True
-    ctx.verify_mode = ssl.CERT_REQUIRED
-    return ctx
+    if "sslrootcert=" in dsn:
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = True
+        ctx.verify_mode = ssl.CERT_REQUIRED
+        return ctx
+    return "require"
 
 
 async def init_pool(
