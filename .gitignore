@@ -4,10 +4,33 @@ dist/
 coverage/
 .DS_Store
 *.log
+
+# Environment & local secrets
+.env
 .env*
 !.env.example
+frontend/.env*
+!frontend/.env.example
+*.pem
+*.key
+
+# Next.js build artifacts
+frontend/.next/
+frontend/.turbo/
+frontend/out/
+frontend/next-env.d.ts
+*.tsbuildinfo
+
+# Python & test artifacts
 .venv/
 __pycache__/
 *.py[cod]
+*.egg-info/
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
 results/
+
+# Editor settings
+.vscode/
+.idea/

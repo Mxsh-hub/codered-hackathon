@@ -1,0 +1,135 @@
+@import "tailwindcss";
+
+:root {
+  /* Mixed-Tone PULSE Palette — Deep Forest, Mineral Sage, Soft Ivory, Muted Mint & Marigold */
+  --forest: #202d29;
+  --sidebar-ink: #e8ece8;
+  --void: #d1dbd5;
+  --graphite: #dce3df;
+  --panel-dark: #f4f5f0;
+  --mint: #c9ddd2;
+  --track-dark: #eaede7;
+  --rule-dark: #becbc3;
+
+  --surface: #192c26;
+  --ink: #192c26;
+  --soft-dark: #65756b;
+  --muted-dark: #74857b;
+
+  /* Semantic accents */
+  --pulse: #e5ad48;
+  --pulse-deep: #cc9430;
+  --pulse-wash: #f7e8ca;
+  --amber-text: #8c5c08;
+
+  --base: #65756b;
+  --base-wash: #e2e8e4;
+
+  --rain: #477d85;
+  --rain-wash: #d5e5e6;
+  --teal-text: #2c5b62;
+
+  --ok: #718f70;
+  --ok-wash: #dde8dc;
+  --ok-text: #3a5939;
+
+  --alarm: #bf6852;
+  --alarm-wash: #f2ded9;
+  --alarm-text: #8c3d29;
+
+  --radius-panel: 14px;
+  --radius-control: 10px;
+}
+
+@theme inline {
+  --color-forest: var(--forest);
+  --color-sidebar-ink: var(--sidebar-ink);
+  --color-void: var(--void);
+  --color-deep: var(--void);
+  --color-graphite: var(--graphite);
+  --color-panel-dark: var(--panel-dark);
+  --color-mint: var(--mint);
+  --color-track-dark: var(--track-dark);
+  --color-rule-dark: var(--rule-dark);
+  --color-surface: var(--surface);
+  --color-ink: var(--ink);
+  --color-soft-dark: var(--soft-dark);
+  --color-muted-dark: var(--muted-dark);
+
+  --color-pulse: var(--pulse);
+  --color-pulse-deep: var(--pulse-deep);
+  --color-pulse-wash: var(--pulse-wash);
+  --color-amber-text: var(--amber-text);
+
+  --color-base: var(--base);
+  --color-base-wash: var(--base-wash);
+
+  --color-rain: var(--rain);
+  --color-rain-wash: var(--rain-wash);
+  --color-teal-text: var(--teal-text);
+
+  --color-alarm: var(--alarm);
+  --color-alarm-wash: var(--alarm-wash);
+  --color-alarm-text: var(--alarm-text);
+
+  --color-ok: var(--ok);
+  --color-ok-wash: var(--ok-wash);
+  --color-ok-text: var(--ok-text);
+
+  --font-display: var(--font-display), system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-body: var(--font-body), system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  --radius-panel: var(--radius-panel);
+  --radius-control: var(--radius-control);
+}
+
+html,
+body {
+  background: var(--graphite);
+  color: var(--surface);
+  font-family: var(--font-body), system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 15px;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+  color-scheme: light;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  font-family: var(--font-display), system-ui, -apple-system, "Segoe UI", sans-serif;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+:focus-visible {
+  outline: 2px solid var(--forest);
+  outline-offset: 2px;
+}
+
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: var(--graphite);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--rule-dark);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--soft-dark);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
