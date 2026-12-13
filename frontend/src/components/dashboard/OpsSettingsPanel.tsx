@@ -32,7 +32,6 @@ export function OpsSettingsPanel() {
     switchSessionConfig,
     gatewayHealth,
     dbHealth,
-    backendError,
     refreshHealth,
     persistCurrentRun,
   } = usePulseOps();
@@ -206,12 +205,6 @@ export function OpsSettingsPanel() {
             </dl>
           </div>
         </div>
-
-        {backendError && (
-          <p className="rounded-[8px] border border-alarm/30 bg-alarm-wash px-3 py-2 text-[12px] text-alarm-text">
-            Backend notice: {backendError}
-          </p>
-        )}
 
         <div className="grid grid-cols-1 gap-3 rounded-[8px] border border-rule-dark bg-track-dark p-3.5 sm:grid-cols-3">
           <div>
