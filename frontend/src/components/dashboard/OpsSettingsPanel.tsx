@@ -99,7 +99,7 @@ export function OpsSettingsPanel() {
                 Backend, WebSocket &amp; database connectivity
               </h2>
               <p className="text-[13px] text-soft-dark">
-                Live FastAPI Gateway (Port 8000), Core Engine (Port 8001), and Supabase/PostgreSQL status.
+                Live FastAPI Gateway, Core Optimization Engine, and Supabase/PostgreSQL connectivity.
               </p>
             </div>
           </div>

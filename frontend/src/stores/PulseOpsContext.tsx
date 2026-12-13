@@ -439,10 +439,41 @@ export function PulseOpsProvider({
       closeActiveWs();
 
       try {
-        const [gwHealth, dbStat] = await Promise.all([
-          pulseApi.getGatewayHealth(controller.signal),
-          pulseApi.getDbHealth(controller.signal).catch(() => null),
-        ]);
+        let gwHealth: GatewayHealth;
+        let dbStat: DbHealthStatus | null;
+        try {
+          [gwHealth, dbStat] = await Promise.all([
+            pulseApi.getGatewayHealth(controller.signal),
+            pulseApi.getDbHealth(controller.signal).catch(() => null),
+          ]);
+        } catch (firstErr) {
+          if (controller.signal.aborted || gen !== sessionGenRef.current) {
+            return;
+          }
+          // Retry once after 4s to absorb Render free-tier cold-start / rolling restart 502s
+          await new Promise<void>((resolve) => {
+            const t = window.setTimeout(resolve, 4000);
+            controller.signal.addEventListener(
+              "abort",
+              () => {
+                window.clearTimeout(t);
+                resolve();
+              },
+              { once: true },
+            );
+          });
+          if (controller.signal.aborted || gen !== sessionGenRef.current) {
+            return;
+          }
+          try {
+            [gwHealth, dbStat] = await Promise.all([
+              pulseApi.getGatewayHealth(controller.signal),
+              pulseApi.getDbHealth(controller.signal).catch(() => null),
+            ]);
+          } catch {
+            throw firstErr;
+          }
+        }
         if (gen !== sessionGenRef.current) return;
         setGatewayHealth(gwHealth);
         if (dbStat) setDbHealth(dbStat);
@@ -688,6 +719,21 @@ export function PulseOpsProvider({
       setGatewayHealth(null);
     }
   }, [bootstrapBackendSession]);
+
+  // Gently auto-reconnect from local-fallback if Render free tier finishes waking up
+  useEffect(() => {
+    if (connectionMode !== "local-fallback") return;
+    let attempts = 0;
+    const timer = window.setInterval(() => {
+      if (attempts >= 3 || connectionModeRef.current !== "local-fallback") {
+        window.clearInterval(timer);
+        return;
+      }
+      attempts += 1;
+      void refreshHealth();
+    }, 20_000);
+    return () => window.clearInterval(timer);
+  }, [connectionMode, refreshHealth]);
 
   const refreshObstacles = useCallback(async () => {
     const sid = sessionIdRef.current;

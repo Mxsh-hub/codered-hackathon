@@ -58,7 +58,7 @@ export const env = {
   defaultRuntimeMode: "DUAL_LOCKSTEP_AB" as RuntimeMode,
   initialDemoMinute: 0,
   localFallbackDemoMinute: 708,
-  apiTimeoutMs: 15_000,
+  apiTimeoutMs: 45_000,
   copilotTimeoutMs: 65_000,
   benchmarkTimeoutMs: 30_000,
   wsReconnectBaseMs: 800,
