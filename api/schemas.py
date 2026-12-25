@@ -1220,3 +1220,204 @@ class PickerQueueResponse(BaseModel):
     frozen_max_transit_min: float = 8.0
     items: List[PickerQueueItemResponse] = Field(default_factory=list)
     near_expiry_bundles: List[ExpiryBundleResponse] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# Backend Engine X-Ray Trace Contracts (/api/v1/ops/{session_id}/engine-trace)
+# ---------------------------------------------------------------------------
+class EngineTraceStage(BaseModel):
+    """Single stage telemetry node in the 7-stage Rapid Flow engine pipeline."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: Literal[
+        "snapshot",
+        "regime_clamp",
+        "store_router",
+        "jit_fefo",
+        "milp_solver",
+        "rescue_reposition",
+        "dispatch_plan",
+    ]
+    label: str
+    latency_ms: float = Field(default=0.0, ge=0.0)
+    items_in: int = Field(default=0, ge=0)
+    items_out: int = Field(default=0, ge=0)
+    status: Literal["ok", "clamped", "alert"] = "ok"
+    detail: str = ""
+
+
+class EngineTraceBatch(BaseModel):
+    """Rider dispatch batch or solo assignment surfaced in the Engine X-Ray."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    rider_id: int = Field(ge=0)
+    rider_name: str = ""
+    store_id: int = Field(ge=0)
+    store_code: str = ""
+    order_ids: List[int] = Field(default_factory=list)
+    route_stop_order_ids: List[int] = Field(default_factory=list)
+    batch_size: int = Field(default=1, ge=1)
+    estimated_trip_min: float = Field(default=0.0, ge=0.0)
+    dispatch_cost: float = 0.0
+    bearing_spread_deg: float = Field(default=0.0, ge=0.0)
+    distance_saved_km: float = Field(default=0.0, ge=0.0)
+    is_enroute_lookahead: bool = False
+    is_batched: bool = False
+
+
+class EngineTraceSubstitution(BaseModel):
+    """Applied O(1) SKU substitution pair for a routed order."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    missing_sku: str
+    substitute_sku: str
+
+
+class EngineTraceStoreCandidate(BaseModel):
+    """Single dark-store scoring candidate evaluated for an order routing decision."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    store_id: int = Field(ge=0)
+    store_code: str
+    store_name: str
+    distance_km: float = Field(default=0.0, ge=0.0)
+    travel_min: float = Field(default=0.0, ge=0.0)
+    queue_wait_min: float = Field(default=0.0, ge=0.0)
+    hysteresis_bonus_min: float = Field(default=0.0, ge=0.0)
+    scarcity_penalty_min: float = Field(default=0.0, ge=0.0)
+    total_score: float = Field(default=0.0, ge=0.0)
+    rejected: bool = False
+    reject_reason: Optional[str] = None
+    selected: bool = False
+
+
+class EngineTraceRoutingDecision(BaseModel):
+    """Per-order dark-store routing trace scoring all candidate dark stores."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    order_id: int = Field(ge=0)
+    customer_label: Optional[str] = None
+    home_store_id: int = Field(ge=0)
+    selected_store_id: int
+    selected_store_code: str = ""
+    was_failover: bool = False
+    stockout_detected: bool = False
+    bulky_throttled: bool = False
+    substitutions: List[EngineTraceSubstitution] = Field(default_factory=list)
+    reason: str = "nearest_home_store"
+    candidates: List[EngineTraceStoreCandidate] = Field(default_factory=list)
+
+
+class EngineTraceSafetyGauge(BaseModel):
+    """Hard physics or cold-chain safety guardrail gauge surfaced in Engine X-Ray."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: Literal["speed_cap", "batch_cap", "max_consec_work", "frozen_thermal_cap"]
+    label: str
+    current: float = Field(default=0.0, ge=0.0)
+    ceiling: float = Field(gt=0.0)
+    unit: str
+    clamped_mode: Literal["DRY", "RAIN", "NORMAL", "ALERT"] = "NORMAL"
+    compliant: bool = True
+    note: str = ""
+
+
+class EngineTraceIntensityPoint(BaseModel):
+    """Single point on a store's Hawkes conditional intensity curve."""
+
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+
+    t_min: float
+    lambda_: float = Field(alias="lambda", ge=0.0)
+
+
+class EngineTraceHawkesStore(BaseModel):
+    """Per-store Hawkes burst forecast paired with a 12-point intensity curve."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    store_id: int = Field(ge=0)
+    store_code: str
+    store_name: str
+    expected_orders_30m: float = Field(default=0.0, ge=0.0)
+    peak_rate_per_min: float = Field(default=0.0, ge=0.0)
+    current_pickers: int = Field(default=0, ge=0)
+    required_pickers: int = Field(default=0, ge=0)
+    recommended_flex_pickers: int = Field(default=0, ge=0)
+    urgency: str = "CALM"
+    advisory: str = ""
+    intensity_curve: List[EngineTraceIntensityPoint] = Field(default_factory=list)
+
+
+class EngineTraceH3Cell(BaseModel):
+    """H3 Resolution-8 cell demand/disruption telemetry point for map overlays."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    h3_cell: str
+    x_km: float = 0.0
+    z_km: float = 0.0
+    intensity: float = Field(default=0.0, ge=0.0, le=1.0)
+    speed_mult: float = Field(default=1.0, ge=0.0)
+    kind: Literal["demand", "waterlog", "gridlock"] = "demand"
+
+
+class EngineTraceEvent(BaseModel):
+    """Chronological read-only decision event emitted in the Engine X-Ray trace."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    sim_min: float = Field(ge=0.0)
+    clock: str
+    type: Literal[
+        "BATCH_FORMED",
+        "ORDER_DEFERRED",
+        "FAILOVER_TRIGGERED",
+        "SKU_SUBSTITUTED",
+        "RESCUE_DISPATCHED",
+        "RAIN_CAP_ENGAGED",
+        "REPOSITION_CMD",
+        "THERMAL_CLAMP",
+    ]
+    severity: Literal["info", "warning", "critical", "success"] = "info"
+    title: str
+    detail: str
+    target_type: Optional[Literal["store", "rider", "order"]] = None
+    target_id: Optional[int] = None
+
+
+class EngineTraceResponse(BaseModel):
+    """Full read-only Backend Engine X-Ray trace payload."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    session_id: str
+    tenant_id: str
+    city_id: str
+    sim_min: float = Field(ge=0.0)
+    clock: str
+    source: Literal["backend_engine"] = "backend_engine"
+    regime: str
+    is_raining: bool = False
+    solver_backend: str = "HIGHS"
+    solver_latency_ms: float = Field(default=0.0, ge=0.0)
+    max_batch_cap: int = Field(default=3, ge=1)
+    active_order_count: int = Field(default=0, ge=0)
+    deferred_order_ids: List[int] = Field(default_factory=list)
+    stages: List[EngineTraceStage] = Field(default_factory=list)
+    batches: List[EngineTraceBatch] = Field(default_factory=list)
+    candidate_batch_count: int = Field(default=0, ge=0)
+    singleton_count: int = Field(default=0, ge=0)
+    batched_order_count: int = Field(default=0, ge=0)
+    routing_decisions: List[EngineTraceRoutingDecision] = Field(default_factory=list)
+    safety_gauges: List[EngineTraceSafetyGauge] = Field(default_factory=list)
+    hawkes_stores: List[EngineTraceHawkesStore] = Field(default_factory=list)
+    h3_cells: List[EngineTraceH3Cell] = Field(default_factory=list)
+    events: List[EngineTraceEvent] = Field(default_factory=list)

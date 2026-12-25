@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   ChevronRight,
+  Cpu,
+  Hexagon,
   Layers,
   Maximize2,
   Minimize2,
@@ -12,6 +14,7 @@ import {
   PanelRightOpen,
   Plus,
   RotateCcw,
+  Waypoints,
 } from "lucide-react";
 import { TELEMETRY_TONE_BADGE } from "@/constants";
 import { cn } from "@/lib";
@@ -61,6 +64,8 @@ export function LiveMapView() {
   const [showDelayedOnly, setShowDelayedOnly] = useState(false);
   const [showDisruptions, setShowDisruptions] = useState(true);
   const [showLabels, setShowLabels] = useState(settings.showMapLabels);
+  const [showBatchArcs, setShowBatchArcs] = useState(true);
+  const [showH3Heatmap, setShowH3Heatmap] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -176,8 +181,8 @@ export function LiveMapView() {
         isFullscreen && "h-screen bg-graphite p-4",
       )}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-[14px] border border-rule-dark bg-panel-dark px-3.5 py-2.5 shadow-[0_1px_2px_rgba(25,44,38,0.04)] xl:flex-nowrap">
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5 xl:flex-nowrap">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-[14px] border border-rule-dark bg-panel-dark px-3.5 py-2.5 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <span className="shrink-0 whitespace-nowrap rounded-full bg-mint px-2.5 py-0.5 text-[11px] font-medium text-surface">
             Simulated operations map
           </span>
@@ -293,6 +298,14 @@ export function LiveMapView() {
           </button>
           <button
             type="button"
+            onClick={() => setActiveSection("engine-xray")}
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[9px] border border-pulse/55 bg-pulse-wash px-2.5 text-[12px] font-semibold text-ink transition-colors hover:border-pulse hover:bg-pulse"
+          >
+            <Cpu className="h-3.5 w-3.5" />
+            <span>Engine X-Ray →</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setInspectorOpen((o) => !o)}
             aria-label={
               inspectorOpen ? "Collapse inspector" : "Expand inspector"
@@ -354,6 +367,16 @@ export function LiveMapView() {
                 set: setShowDisruptions,
               },
               { label: "Labels", state: showLabels, set: setShowLabels },
+              {
+                label: "Batch arcs",
+                state: showBatchArcs,
+                set: setShowBatchArcs,
+              },
+              {
+                label: "H3 heatmap",
+                state: showH3Heatmap,
+                set: setShowH3Heatmap,
+              },
             ].map((item) => (
               <button
                 key={item.label}
@@ -407,10 +430,44 @@ export function LiveMapView() {
             showDelayedOnly={showDelayedOnly}
             showDisruptions={showDisruptions}
             showLabels={showLabels}
+            showBatchArcs={showBatchArcs}
+            showH3Heatmap={showH3Heatmap}
             filterLocality={selectedLocality}
             reducedMotion={settings.reducedMotion}
             interactive
           />
+
+          {/* Compact X-Ray Overlay Toggle Chips */}
+          <div className="absolute top-3 right-3 z-20 flex flex-nowrap items-center gap-1.5 rounded-[10px] border border-rule-dark bg-panel-dark/92 p-1 shadow-[0_4px_12px_rgba(25,44,38,0.08)] backdrop-blur-sm">
+            <button
+              type="button"
+              onClick={() => setShowBatchArcs((v) => !v)}
+              aria-pressed={showBatchArcs}
+              className={cn(
+                "inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-[7px] border px-2.5 text-[11.5px] font-semibold transition-colors",
+                showBatchArcs
+                  ? "border-pulse bg-pulse text-ink shadow-[0_1px_4px_rgba(229,173,72,0.3)]"
+                  : "border-transparent bg-track-dark text-soft-dark hover:text-surface",
+              )}
+            >
+              <Waypoints className="h-3.5 w-3.5" />
+              Batch arcs
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowH3Heatmap((v) => !v)}
+              aria-pressed={showH3Heatmap}
+              className={cn(
+                "inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-[7px] border px-2.5 text-[11.5px] font-semibold transition-colors",
+                showH3Heatmap
+                  ? "border-forest bg-forest text-sidebar-ink"
+                  : "border-transparent bg-track-dark text-soft-dark hover:text-surface",
+              )}
+            >
+              <Hexagon className="h-3.5 w-3.5" />
+              H3 heatmap
+            </button>
+          </div>
 
           {/* Rapid Flow Map Legend */}
           <div className="pointer-events-none absolute bottom-3 left-3 z-20 flex flex-wrap items-center gap-3.5 rounded-[10px] border border-rule-dark bg-panel-dark/92 px-3.5 py-2 text-[12px] font-medium text-surface shadow-[0_4px_12px_rgba(25,44,38,0.08)] backdrop-blur-sm">
@@ -430,6 +487,40 @@ export function LiveMapView() {
               <i className="h-3 w-3 rounded-full border-2 border-panel-dark bg-alarm shadow-[0_0_0_1px_#becbc3]" />
               Store stock-out
             </span>
+            {showBatchArcs && (
+              <span className="inline-flex items-center gap-1.5">
+                <i
+                  className="h-1.5 w-4 rounded-full"
+                  style={{
+                    background:
+                      "linear-gradient(90deg, #e5ad48 0%, #439784 65%, #bf6852 100%)",
+                  }}
+                />
+                Batch arcs
+              </span>
+            )}
+            {showH3Heatmap && (
+              <>
+                <span className="inline-flex items-center gap-1.5">
+                  <i
+                    className="h-2.5 w-2.5 rounded-[2px] border border-[#5a9d82]"
+                    style={{
+                      background:
+                        "linear-gradient(135deg, #5a9d82 0%, #e5ad48 100%)",
+                    }}
+                  />
+                  H3 demand
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <i className="h-2.5 w-2.5 rounded-[2px] border border-[#2d5e67] bg-[#477d85]" />
+                  Waterlog
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <i className="h-2.5 w-2.5 rounded-[2px] border border-[#8f4432] bg-[#bf6852]" />
+                  Gridlock
+                </span>
+              </>
+            )}
           </div>
         </div>
 

@@ -22,6 +22,7 @@ export type OpsNavSection =
   | "riders"
   | "dark-stores"
   | "alerts"
+  | "engine-xray"
   | "simulation-lab"
   | "settings";
 
@@ -1448,4 +1449,161 @@ export interface PulseOpsContextValue {
     req: IncidentEvaluateInput,
   ) => Promise<IncidentEvaluateResult | null>;
   clearCopilotHistory: () => void;
+}
+
+// ---------------------------------------------------------------------------
+// Engine X-Ray Trace Contracts
+// ---------------------------------------------------------------------------
+export type EngineTraceStageStatus = "ok" | "clamped" | "alert";
+
+export interface EngineTraceStage {
+  id: string;
+  label: string;
+  latency_ms: number;
+  items_in: number;
+  items_out: number;
+  status: EngineTraceStageStatus;
+  detail: string;
+}
+
+export interface EngineTraceBatchItem {
+  rider_id: number;
+  rider_name: string;
+  store_id: number;
+  store_code: string;
+  order_ids: number[];
+  route_stop_order_ids: number[];
+  batch_size: number;
+  estimated_trip_min: number;
+  dispatch_cost: number;
+  bearing_spread_deg: number;
+  distance_saved_km: number;
+  is_enroute_lookahead: boolean;
+  is_batched: boolean;
+}
+
+export interface EngineTraceStoreCandidate {
+  store_id: number;
+  store_code: string;
+  store_name: string;
+  distance_km: number;
+  travel_min: number;
+  queue_wait_min: number;
+  hysteresis_bonus_min: number;
+  scarcity_penalty_min: number;
+  total_score: number;
+  rejected: boolean;
+  reject_reason: string | null;
+  selected: boolean;
+}
+
+export interface EngineTraceSubstitution {
+  missing_sku: string;
+  substitute_sku: string;
+}
+
+export interface EngineTraceOrderRouting {
+  order_id: number;
+  customer_label: string;
+  home_store_id: number;
+  selected_store_id: number;
+  selected_store_code: string;
+  was_failover: boolean;
+  stockout_detected: boolean;
+  bulky_throttled: boolean;
+  substitutions: EngineTraceSubstitution[];
+  reason: string;
+  candidates: EngineTraceStoreCandidate[];
+}
+
+export interface EngineTraceSafetyGauge {
+  id:
+    | "speed_cap"
+    | "batch_cap"
+    | "max_consec_work"
+    | "frozen_thermal_cap"
+    | string;
+  label: string;
+  current: number;
+  ceiling: number;
+  unit: string;
+  clamped_mode: "DRY" | "RAIN" | "NORMAL" | "ALERT";
+  compliant: boolean;
+  note: string;
+}
+
+export interface EngineTraceHawkesPoint {
+  t_min: number;
+  lambda: number;
+}
+
+export interface EngineTraceHawkesStore {
+  store_id: number;
+  store_code: string;
+  store_name: string;
+  expected_orders_30m: number;
+  peak_rate_per_min: number;
+  current_pickers: number;
+  required_pickers: number;
+  recommended_flex_pickers: number;
+  urgency: "CALM" | "WATCH" | "SURGE" | "CRITICAL";
+  advisory: string;
+  intensity_curve: EngineTraceHawkesPoint[];
+}
+
+export interface EngineTraceH3Cell {
+  h3_cell: string;
+  x_km: number;
+  z_km: number;
+  intensity: number;
+  speed_mult: number;
+  kind: "demand" | "waterlog" | "gridlock";
+}
+
+export type EngineTraceEventType =
+  | "BATCH_FORMED"
+  | "ORDER_DEFERRED"
+  | "FAILOVER_TRIGGERED"
+  | "SKU_SUBSTITUTED"
+  | "RESCUE_DISPATCHED"
+  | "RAIN_CAP_ENGAGED"
+  | "REPOSITION_CMD"
+  | "THERMAL_CLAMP";
+
+export interface EngineTraceEvent {
+  id: string;
+  sim_min: number;
+  clock: string;
+  type: EngineTraceEventType;
+  severity: "info" | "warning" | "critical" | "success";
+  title: string;
+  detail: string;
+  target_type: "store" | "rider" | "order" | null;
+  target_id: number | null;
+}
+
+export interface EngineTraceResponse {
+  session_id: string;
+  tenant_id: string;
+  city_id: string;
+  sim_min: number;
+  clock: string;
+  source: "backend_engine" | "local_twin_trace";
+  regime: string;
+  is_raining: boolean;
+  solver_backend: string;
+  solver_latency_ms: number;
+  max_batch_cap: number;
+  active_order_count: number;
+  deferred_order_ids: number[];
+  stages: EngineTraceStage[];
+  batches: EngineTraceBatchItem[];
+  candidate_batch_count: number;
+  singleton_count: number;
+  batched_order_count: number;
+  routing_decisions: EngineTraceOrderRouting[];
+  safety_gauges: EngineTraceSafetyGauge[];
+  hawkes_stores: EngineTraceHawkesStore[];
+  h3_cells: EngineTraceH3Cell[];
+  events: EngineTraceEvent[];
 }

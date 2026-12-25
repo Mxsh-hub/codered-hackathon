@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Literal, Optional, Tuple
+import asyncio
+import itertools
+import math
+import time
+from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
@@ -16,6 +20,17 @@ from api.schemas import (
     CreateEngineSessionRequest,
     DisruptionToggleRequest,
     DisruptionToggleResponse,
+    EngineTraceBatch,
+    EngineTraceEvent,
+    EngineTraceH3Cell,
+    EngineTraceHawkesStore,
+    EngineTraceIntensityPoint,
+    EngineTraceResponse,
+    EngineTraceRoutingDecision,
+    EngineTraceSafetyGauge,
+    EngineTraceStage,
+    EngineTraceStoreCandidate,
+    EngineTraceSubstitution,
     ExpiryBundleResponse,
     OperatorOverrideRequest,
     OperatorOverrideResponse,
@@ -35,11 +50,48 @@ from engine.core.cold_chain import (
     prioritize_fefo_pick_queue,
     suggest_near_expiry_bundles,
 )
-from engine.core.shift_forecaster import forecast_store_bursts
+from engine.core.pulse_engine import PulseCoreEngine
+from engine.core.shift_forecaster import (
+    _HAWKES_ALPHA,
+    _HAWKES_BETA,
+    _HAWKES_LOOKBACK_MIN,
+    _MIN_BACKGROUND_RATE_PER_MIN,
+    forecast_store_bursts,
+)
+from engine.core.store_router import STOCKOUT_FAILOVER_RADIUS_KM
 from engine.evaluation.kpi import compute_kpis
 from engine.evaluation.unit_economics import compute_cfo_pnl
-from engine.shared.contracts import OrderStatus, RuntimeMode
-from engine.shared.geo import BENGALURU_DARK_STORES
+from engine.shared.config import (
+    MANDATORY_BREAK_MIN,
+    MANDATORY_BREAK_TRIGGER_MIN,
+    MAX_BATCH_DRY,
+    MAX_BATCH_RAIN,
+    MAX_CONTINUOUS_WORK_MIN,
+    MAX_SPEED_DRY_KMH,
+    MAX_SPEED_RAIN_KMH,
+    OPERATING_SPEED_DRY_KMH,
+    TRIP_SAFETY_LOOKAHEAD_CAP_MIN,
+)
+from engine.shared.contracts import (
+    DarkStoreState,
+    DispatchPlan,
+    ObstacleType,
+    OperationalRegime,
+    OrderEvent,
+    OrderStatus,
+    RiderState,
+    RiderStatus,
+    RuntimeMode,
+    WorldSnapshot,
+)
+from engine.shared.geo import (
+    BENGALURU_DARK_STORES,
+    angle_diff_deg,
+    bearing_rad,
+    cell_to_local_km,
+    local_km_to_h3,
+    road_distance_km,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["ops"])
 
@@ -759,5 +811,1168 @@ async def get_picker_queue(
         frozen_max_transit_min=float(FROZEN_MAX_TRANSIT_MIN),
         items=items,
         near_expiry_bundles=bundles,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Read-Only Backend Engine X-Ray Trace Helpers & Endpoint
+# ---------------------------------------------------------------------------
+_HAWKES_CURVE_OFFSETS_MIN: Tuple[float, ...] = tuple(
+    round(-30.0 + (60.0 * idx) / 11.0, 1) for idx in range(12)
+)
+_SEVERITY_SORT_RANK: Dict[str, int] = {
+    "critical": 4,
+    "warning": 3,
+    "info": 2,
+    "success": 1,
+}
+
+
+def _clock_for_sim_min(sim_min: float, base_sim_min: float, base_clock: str) -> str:
+    """Shift a HH:MM:SS clock label by (sim_min - base_sim_min) minutes."""
+    delta_sec = int(round((float(sim_min) - float(base_sim_min)) * 60.0))
+    if delta_sec == 0:
+        return base_clock
+    parts = base_clock.split(":")
+    if len(parts) != 3:
+        return base_clock
+    try:
+        total_sec = (
+            int(parts[0]) * 3600 + int(parts[1]) * 60 + int(parts[2]) + delta_sec
+        ) % 86400
+    except ValueError:
+        return base_clock
+    hh = total_sec // 3600
+    mm = (total_sec % 3600) // 60
+    ss = total_sec % 60
+    return f"{hh:02d}:{mm:02d}:{ss:02d}"
+
+
+def _compute_hawkes_intensity_curve(
+    arrivals_min: Sequence[float],
+    *,
+    sim_min: float,
+    backlog_orders: float,
+    offsets_min: Sequence[float] = _HAWKES_CURVE_OFFSETS_MIN,
+) -> List[EngineTraceIntensityPoint]:
+    """Build 12-point past-excitation + future-decay Hawkes intensity curve."""
+    valid = [
+        float(ts)
+        for ts in arrivals_min
+        if math.isfinite(float(ts))
+        and (sim_min - _HAWKES_LOOKBACK_MIN) <= float(ts) <= sim_min
+    ]
+    alpha = _HAWKES_ALPHA
+    beta = _HAWKES_BETA
+    branching_ratio = alpha / beta
+
+    if len(valid) < 3:
+        mu_sparse = max(_MIN_BACKGROUND_RATE_PER_MIN, backlog_orders / 20.0)
+        return [
+            EngineTraceIntensityPoint(
+                t_min=round(float(offset), 1),
+                lambda_=round(mu_sparse, 4),
+            )
+            for offset in offsets_min
+        ]
+
+    obs_rate = len(valid) / max(1.0, _HAWKES_LOOKBACK_MIN)
+    mu = max(_MIN_BACKGROUND_RATE_PER_MIN, obs_rate * (1.0 - branching_ratio))
+    excitation_now = sum(alpha * math.exp(-beta * (sim_min - ts)) for ts in valid)
+    lambda_inf = mu / (1.0 - branching_ratio)
+    decay_rate = beta - alpha
+    transient_coeff = excitation_now - (mu * branching_ratio / (1.0 - branching_ratio))
+
+    points: List[EngineTraceIntensityPoint] = []
+    for offset in offsets_min:
+        t_rel = float(offset)
+        if t_rel <= 0.0:
+            t_abs = sim_min + t_rel
+            past_exc = sum(
+                alpha * math.exp(-beta * (t_abs - ts))
+                for ts in valid
+                if ts <= t_abs
+            )
+            lam = max(0.0, mu + past_exc)
+        else:
+            lam = max(0.0, lambda_inf + transient_coeff * math.exp(-decay_rate * t_rel))
+        points.append(
+            EngineTraceIntensityPoint(t_min=round(t_rel, 1), lambda_=round(lam, 4))
+        )
+    return points
+
+
+def _batch_geometry(
+    store: Optional[DarkStoreState],
+    stop_orders: Sequence[OrderEvent],
+    detour_factor: float,
+) -> Tuple[float, float]:
+    """Compute (bearing_spread_deg, distance_saved_km) for a multi-stop batch."""
+    if store is None or len(stop_orders) <= 1:
+        return (0.0, 0.0)
+    bearings = [
+        bearing_rad(store.x_km, store.z_km, o.x_km, o.z_km) for o in stop_orders
+    ]
+    spread = max(
+        angle_diff_deg(a, b) for a, b in itertools.combinations(bearings, 2)
+    )
+    solo_km_sum = sum(
+        road_distance_km(store.x_km, store.z_km, o.x_km, o.z_km, detour_factor)
+        for o in stop_orders
+    )
+    route_km = 0.0
+    cur_x, cur_z = store.x_km, store.z_km
+    for order in stop_orders:
+        route_km += road_distance_km(
+            cur_x, cur_z, order.x_km, order.z_km, detour_factor
+        )
+        cur_x, cur_z = order.x_km, order.z_km
+    saved_km = max(0.0, solo_km_sum - route_km)
+    return (round(spread, 2), round(saved_km, 3))
+
+
+def _order_has_frozen_sku(order: OrderEvent, sku_graph: Any) -> bool:
+    """Return True if any SKU in order classifies as FROZEN_MINUS18C."""
+    if sku_graph is None:
+        return False
+    for sku_id in order.sku_ids:
+        sku = sku_graph.get_sku(sku_id)
+        if sku is None:
+            continue
+        storage_cls, _ = classify_sku_storage(sku.name, sku.category)
+        if storage_cls == StorageClass.FROZEN_MINUS18C:
+            return True
+    return False
+
+
+def _build_routing_decision(
+    order: OrderEvent,
+    *,
+    engine: PulseCoreEngine,
+    working_snap: WorldSnapshot,
+    sku_stocks: Optional[Dict[int, Dict[str, int]]],
+    road_speed_kmh: float,
+    regime: OperationalRegime,
+) -> EngineTraceRoutingDecision:
+    """Score all dark stores for one order using exact HysteresisStoreRouter logic."""
+    router = engine.store_router
+    stores = list(working_snap.stores)
+    store_map = {s.store_id: s for s in stores}
+    result = router.select_store(
+        order=order,
+        stores=stores,
+        sku_stocks=sku_stocks,
+        active_obstacles=working_snap.active_obstacles,
+        regime=regime,
+        road_speed_kmh=road_speed_kmh,
+        sim_min=working_snap.sim_min,
+    )
+    home_store = store_map.get(order.nearest_store_id)
+    if home_store is None and stores:
+        home_store = min(
+            stores,
+            key=lambda s: road_distance_km(
+                s.x_km, s.z_km, order.x_km, order.z_km, router.road_detour_factor
+            ),
+        )
+    home_store_id = (
+        int(home_store.store_id) if home_store is not None else int(order.nearest_store_id)
+    )
+
+    outage_obs = router._active_obstacles_of_type(  # noqa: SLF001
+        working_snap.active_obstacles,
+        ObstacleType.STORE_PICKER_OUTAGE,
+        working_snap.sim_min,
+    )
+    stockout_obs = router._active_obstacles_of_type(  # noqa: SLF001
+        working_snap.active_obstacles,
+        ObstacleType.SKU_STOCKOUT,
+        working_snap.sim_min,
+    )
+    van_delays = router._active_obstacles_of_type(  # noqa: SLF001
+        working_snap.active_obstacles,
+        ObstacleType.RESTOCK_VAN_DELAY,
+        working_snap.sim_min,
+    )
+
+    is_crisis = regime == OperationalRegime.CRISIS_OVERLOAD
+    home_any_outage = False
+    home_stockout = False
+    home_score = 0.0
+    if home_store is not None:
+        _, home_any_outage = router._outage_state(home_store, outage_obs)  # noqa: SLF001
+        h_stock = sku_stocks.get(home_store.store_id) if sku_stocks is not None else None
+        home_stockout, _ = router._missing_skus_for_store(  # noqa: SLF001
+            order, home_store, h_stock, stockout_obs
+        )
+        h_scarcity = router._compute_scarcity_penalty(  # noqa: SLF001
+            order, home_store, h_stock, van_delays, regime
+        )
+        home_score, _ = router._store_score(  # noqa: SLF001
+            order, home_store, road_speed_kmh, h_scarcity
+        )
+
+    if is_crisis or home_any_outage or bool(outage_obs):
+        radius_km = router.emergency_store_radius_km
+    elif home_stockout:
+        radius_km = STOCKOUT_FAILOVER_RADIUS_KM
+    else:
+        radius_km = router.max_store_radius_km
+
+    candidates: List[EngineTraceStoreCandidate] = []
+    for store in stores:
+        s_stock = sku_stocks.get(store.store_id) if sku_stocks is not None else None
+        severe_outage, _ = router._outage_state(store, outage_obs)  # noqa: SLF001
+        scarcity_pen = router._compute_scarcity_penalty(  # noqa: SLF001
+            order, store, s_stock, van_delays, regime
+        )
+        dist_km = road_distance_km(
+            store.x_km,
+            store.z_km,
+            order.x_km,
+            order.z_km,
+            detour_factor=router.road_detour_factor,
+        )
+        travel_min = (dist_km / max(1.0, road_speed_kmh)) * 60.0
+        queue_wait_min = ((store.queue_count + store.picking_count) * 1.45) / max(
+            1, store.active_pickers
+        )
+        raw_total = travel_min + queue_wait_min + scarcity_pen
+        is_home = store.store_id == home_store_id
+        hysteresis_bonus = router.hysteresis_min if is_home else 0.0
+        is_selected = store.store_id == result.store_id
+
+        _, missing = router._missing_skus_for_store(  # noqa: SLF001
+            order, store, s_stock, stockout_obs
+        )
+        rejected = False
+        reject_reason: Optional[str] = None
+        if not is_selected:
+            if severe_outage:
+                rejected = True
+                reject_reason = "store_outage"
+            elif missing and not (is_home and bool(result.substitutions_applied)):
+                rejected = True
+                reject_reason = "sku_stockout"
+            elif dist_km > radius_km:
+                rejected = True
+                reject_reason = f"outside_{radius_km:.1f}km_radius"
+            elif (
+                not is_home
+                and result.store_id == home_store_id
+                and raw_total + router.hysteresis_min >= home_score
+            ):
+                rejected = True
+                reject_reason = f"within_{router.hysteresis_min:.1f}m_hysteresis"
+
+        candidates.append(
+            EngineTraceStoreCandidate(
+                store_id=int(store.store_id),
+                store_code=str(store.code or f"DS-{store.store_id + 1}"),
+                store_name=str(store.name),
+                distance_km=round(dist_km, 3),
+                travel_min=round(travel_min, 3),
+                queue_wait_min=round(queue_wait_min, 3),
+                hysteresis_bonus_min=round(hysteresis_bonus, 3),
+                scarcity_penalty_min=round(scarcity_pen, 3),
+                total_score=round(raw_total, 3),
+                rejected=rejected,
+                reject_reason=reject_reason,
+                selected=is_selected,
+            )
+        )
+
+    sel_store = store_map.get(result.store_id)
+    sel_code = (
+        str(sel_store.code or f"DS-{sel_store.store_id + 1}")
+        if sel_store is not None
+        else "NONE"
+    )
+    subs = [
+        EngineTraceSubstitution(missing_sku=str(k), substitute_sku=str(v))
+        for k, v in (result.substitutions_applied or {}).items()
+    ]
+    return EngineTraceRoutingDecision(
+        order_id=int(order.order_id),
+        customer_label=order.customer_label,
+        home_store_id=home_store_id,
+        selected_store_id=int(result.store_id),
+        selected_store_code=sel_code,
+        was_failover=bool(result.was_failover),
+        stockout_detected=bool(result.stockout_detected),
+        bulky_throttled=bool(result.bulky_throttled),
+        substitutions=subs,
+        reason=str(result.reason or "nearest_home_store"),
+        candidates=candidates,
+    )
+
+
+def _build_h3_cells(
+    working_snap: WorldSnapshot,
+    active_orders: Sequence[OrderEvent],
+) -> List[EngineTraceH3Cell]:
+    """Build H3 overlay cells from active order density, observed speed, and obstacles."""
+    order_counts: Dict[str, int] = {}
+    for order in active_orders:
+        cell = order.h3_cell or local_km_to_h3(order.x_km, order.z_km)
+        order_counts[cell] = order_counts.get(cell, 0) + 1
+
+    speed_map = working_snap.h3_observed_speed_mult or {}
+    cells_by_id: Dict[str, EngineTraceH3Cell] = {}
+    max_count = max(order_counts.values(), default=1)
+
+    for cell, cnt in order_counts.items():
+        x_km, z_km = cell_to_local_km(cell)
+        cells_by_id[cell] = EngineTraceH3Cell(
+            h3_cell=cell,
+            x_km=round(x_km, 3),
+            z_km=round(z_km, 3),
+            intensity=round(min(1.0, max(0.0, cnt / max(1, max_count))), 3),
+            speed_mult=round(float(speed_map.get(cell, 1.0)), 3),
+            kind="demand",
+        )
+
+    for cell, mult in speed_map.items():
+        if cell not in cells_by_id and float(mult) < 0.90:
+            x_km, z_km = cell_to_local_km(cell)
+            cells_by_id[cell] = EngineTraceH3Cell(
+                h3_cell=cell,
+                x_km=round(x_km, 3),
+                z_km=round(z_km, 3),
+                intensity=round(min(1.0, max(0.1, 1.0 - float(mult))), 3),
+                speed_mult=round(float(mult), 3),
+                kind="demand",
+            )
+
+    for obs in working_snap.active_obstacles:
+        if not obs.active:
+            continue
+        if working_snap.sim_min < obs.start_min:
+            continue
+        if obs.end_min is not None and working_snap.sim_min >= obs.end_min:
+            continue
+        params = obs.params or {}
+        if obs.obstacle_type == ObstacleType.ROAD_WATERLOGGING:
+            cap = float(params.get("speed_cap_kmh", 7.0))
+            waterlog_mult = max(0.25, min(1.0, cap / OPERATING_SPEED_DRY_KMH))
+            intensity = round(min(1.0, max(0.45, float(obs.severity) / 2.0)), 3)
+            for cell in params.get("h3_cells") or []:
+                x_km, z_km = cell_to_local_km(str(cell))
+                prev = cells_by_id.get(str(cell))
+                eff_mult = min(prev.speed_mult, waterlog_mult) if prev else waterlog_mult
+                cells_by_id[str(cell)] = EngineTraceH3Cell(
+                    h3_cell=str(cell),
+                    x_km=round(x_km, 3),
+                    z_km=round(z_km, 3),
+                    intensity=intensity,
+                    speed_mult=round(eff_mult, 3),
+                    kind="waterlog",
+                )
+        elif obs.obstacle_type == ObstacleType.GATE_GRIDLOCK:
+            intensity = round(min(1.0, max(0.45, float(obs.severity) / 2.0)), 3)
+            for cell in params.get("h3_cells") or []:
+                x_km, z_km = cell_to_local_km(str(cell))
+                prev = cells_by_id.get(str(cell))
+                eff_mult = prev.speed_mult if prev else float(speed_map.get(str(cell), 0.78))
+                cells_by_id[str(cell)] = EngineTraceH3Cell(
+                    h3_cell=str(cell),
+                    x_km=round(x_km, 3),
+                    z_km=round(z_km, 3),
+                    intensity=intensity,
+                    speed_mult=round(eff_mult, 3),
+                    kind="gridlock",
+                )
+
+    kind_priority = {"waterlog": 0, "gridlock": 1, "demand": 2}
+    ordered = sorted(
+        cells_by_id.values(),
+        key=lambda c: (kind_priority.get(c.kind, 2), -c.intensity, c.h3_cell),
+    )
+    return ordered[:80]
+
+
+def _build_engine_trace_payload(
+    *,
+    session_id: str,
+    tenant_id: str,
+    snap: WorldSnapshot,
+    sku_graph: Any,
+    sku_stocks: Optional[Dict[int, Dict[str, int]]],
+    completed_tail: Sequence[OrderEvent],
+    cancelled_tail: Sequence[OrderEvent],
+    overrides: Dict[str, Any],
+    cached_plan: Optional[DispatchPlan],
+    cached_solver_latency_ms: float,
+    twin_max_speed_dry: float,
+    twin_max_speed_rain: float,
+    twin_max_consec_work: float,
+    twin_rain_batch_sizes: Sequence[int],
+) -> EngineTraceResponse:
+    """Assemble the full read-only EngineTraceResponse from a snapshot copy."""
+    t_total_0 = time.perf_counter()
+    engine = PulseCoreEngine(sku_graph=sku_graph, enable_repositioning=True)
+
+    # Stage 1: Snapshot & Telemetry
+    t_stage = time.perf_counter()
+    active_orders = [
+        o
+        for o in snap.active_orders
+        if o.status not in (OrderStatus.DELIVERED, OrderStatus.CANCELLED_STOCKOUT)
+    ]
+    active_riders = [
+        r
+        for r in snap.riders
+        if r.status != RiderStatus.OFF_SHIFT and not r.dropped_for_rain
+    ]
+    snapshot_ms = (time.perf_counter() - t_stage) * 1000.0
+
+    # Stage 2: Regime & Safety Clamp
+    t_stage = time.perf_counter()
+    regime_eval = engine.evaluate_regime(snap)
+    params = engine.compute_adaptation_params(snap, overrides=overrides)
+    working_snap = engine._enrich_snapshot(snap, params)  # noqa: SLF001
+    road_speed_kmh = (
+        params.rain_speed_cap_kmh
+        if (params.is_raining and params.rain_speed_cap_kmh is not None)
+        else engine.tenant_config.operating_speed_dry_kmh
+    )
+    clamp_ms = (time.perf_counter() - t_stage) * 1000.0
+
+    # Stage 3: Hysteresis Store Router (up to 10 active/recent orders)
+    t_stage = time.perf_counter()
+    order_pool_recent = sorted(
+        list(active_orders),
+        key=lambda o: (
+            1 if o.is_customer_injected else 0,
+            1 if (o.was_failover_store or o.was_substituted) else 0,
+            float(o.placed_min),
+            int(o.order_id),
+        ),
+        reverse=True,
+    )
+    if len(order_pool_recent) < 10:
+        fallback_recent = sorted(
+            list(completed_tail) + list(cancelled_tail),
+            key=lambda o: (float(o.placed_min), int(o.order_id)),
+            reverse=True,
+        )
+        seen_oids = {o.order_id for o in order_pool_recent}
+        for fo in fallback_recent:
+            if fo.order_id in seen_oids:
+                continue
+            order_pool_recent.append(fo)
+            seen_oids.add(fo.order_id)
+            if len(order_pool_recent) >= 10:
+                break
+    sample_orders = order_pool_recent[:10]
+    routing_decisions = [
+        _build_routing_decision(
+            order,
+            engine=engine,
+            working_snap=working_snap,
+            sku_stocks=sku_stocks,
+            road_speed_kmh=road_speed_kmh,
+            regime=params.regime,
+        )
+        for order in sample_orders
+    ]
+    router_ms = (time.perf_counter() - t_stage) * 1000.0
+
+    # Stage 4: JIT + FEFO Pick Queue
+    t_stage = time.perf_counter()
+    pick_orders = [
+        o
+        for o in active_orders
+        if o.status in (OrderStatus.QUEUED_PICK, OrderStatus.PICKING)
+    ]
+    fefo_inputs: List[Dict[str, Any]] = []
+    frozen_active_orders: List[Tuple[OrderEvent, float]] = []
+    for order in active_orders:
+        is_frozen = _order_has_frozen_sku(order, sku_graph)
+        if is_frozen:
+            sid = (
+                order.assigned_store_id
+                if order.assigned_store_id is not None
+                else order.nearest_store_id
+            )
+            st = next((s for s in working_snap.stores if s.store_id == sid), None)
+            if st is not None:
+                est_km = road_distance_km(
+                    st.x_km, st.z_km, order.x_km, order.z_km, engine.detour_factor
+                )
+                est_min = (est_km / max(1.0, road_speed_kmh)) * 60.0
+            else:
+                est_min = 0.0
+            frozen_active_orders.append((order, est_min))
+    for order in pick_orders:
+        lead_sku_id = str(order.sku_ids[0]) if order.sku_ids else "sku-milk"
+        sku_info = sku_graph.get_sku(lead_sku_id) if sku_graph is not None else None
+        sku_name = str(sku_info.name) if sku_info is not None else lead_sku_id
+        category = str(sku_info.category) if sku_info is not None else "General"
+        storage_cls, shelf_hours = classify_sku_storage(sku_name, category)
+        fefo_inputs.append(
+            {
+                "order_id": int(order.order_id),
+                "sku_id": lead_sku_id,
+                "sku_name": sku_name,
+                "category": category,
+                "storage_class": storage_cls.value,
+                "shelf_life_hours_remaining": float(shelf_hours),
+                "placed_min": float(order.placed_min),
+                "promised_sla_min": float(order.promised_sla_min),
+            }
+        )
+    fefo_items = (
+        prioritize_fefo_pick_queue(fefo_inputs, sim_min=working_snap.sim_min)
+        if fefo_inputs
+        else []
+    )
+    fefo_ms = (time.perf_counter() - t_stage) * 1000.0
+
+    # Stage 5: Micro-Batch MILP Solver (read-only cache or pure dry solve)
+    t_stage = time.perf_counter()
+    eligible_orders = engine.batch_solver.filter_eligible_orders(
+        working_snap.active_orders,
+        working_snap.sim_min,
+        jit_lookahead_min=params.jit_lookahead_min,
+    )
+    store_by_id = {s.store_id: s for s in working_snap.stores}
+    candidate_batches = (
+        engine.batch_solver.generate_candidate_batches(
+            working_snap, eligible_orders, params.max_batch_cap, store_by_id
+        )
+        if eligible_orders
+        else []
+    )
+    if cached_plan is not None:
+        plan = cached_plan
+        solver_latency_ms = max(0.0, float(cached_solver_latency_ms or plan.solver_latency_ms))
+    else:
+        plan = engine.solve_tick(working_snap, overrides=overrides or None)
+        solver_latency_ms = max(0.0, float(plan.solver_latency_ms))
+    deferred_order_ids = [int(oid) for oid in plan.deferred_order_ids]
+
+    rider_by_id = {int(r.rider_id): r for r in working_snap.riders}
+    order_by_id: Dict[int, OrderEvent] = {
+        int(o.order_id): o
+        for o in list(snap.active_orders) + list(completed_tail) + list(cancelled_tail)
+    }
+
+    batches: List[EngineTraceBatch] = []
+    if plan.assignments:
+        for assignment in plan.assignments:
+            rider = rider_by_id.get(int(assignment.rider_id))
+            store = store_by_id.get(int(assignment.store_id))
+            stop_ids = [
+                int(oid)
+                for oid in (assignment.route_stop_order_ids or assignment.order_ids)
+            ]
+            stop_orders = [order_by_id[oid] for oid in stop_ids if oid in order_by_id]
+            spread_deg, saved_km = _batch_geometry(
+                store, stop_orders, engine.detour_factor
+            )
+            batch_size = max(1, len(assignment.order_ids))
+            batches.append(
+                EngineTraceBatch(
+                    rider_id=int(assignment.rider_id),
+                    rider_name=str(rider.name) if rider is not None else f"R-{assignment.rider_id}",
+                    store_id=int(assignment.store_id),
+                    store_code=(
+                        str(store.code or f"DS-{store.store_id + 1}")
+                        if store is not None
+                        else f"DS-{assignment.store_id + 1}"
+                    ),
+                    order_ids=[int(oid) for oid in assignment.order_ids],
+                    route_stop_order_ids=stop_ids,
+                    batch_size=batch_size,
+                    estimated_trip_min=round(float(assignment.estimated_trip_min), 3),
+                    dispatch_cost=round(float(assignment.dispatch_cost), 4),
+                    bearing_spread_deg=spread_deg,
+                    distance_saved_km=saved_km,
+                    is_enroute_lookahead=bool(assignment.is_enroute_lookahead),
+                    is_batched=batch_size > 1,
+                )
+            )
+    else:
+        for rider in working_snap.riders:
+            if rider.status not in (
+                RiderStatus.APPROACHING_STORE,
+                RiderStatus.DELIVERING_SINGLE,
+                RiderStatus.DELIVERING_BATCH,
+            ) or not rider.assigned_order_ids:
+                continue
+            sid = (
+                int(rider.assigned_store_id)
+                if rider.assigned_store_id is not None
+                else int(rider.home_store_id)
+            )
+            store = store_by_id.get(sid)
+            stop_ids = [int(oid) for oid in rider.assigned_order_ids]
+            stop_orders = [order_by_id[oid] for oid in stop_ids if oid in order_by_id]
+            spread_deg, saved_km = _batch_geometry(
+                store, stop_orders, engine.detour_factor
+            )
+            batch_size = max(1, len(stop_ids))
+            rem_trip = max(0.0, float(rider.busy_until_min) - float(working_snap.sim_min))
+            batches.append(
+                EngineTraceBatch(
+                    rider_id=int(rider.rider_id),
+                    rider_name=str(rider.name) if rider.name else f"R-{rider.rider_id}",
+                    store_id=sid,
+                    store_code=(
+                        str(store.code or f"DS-{store.store_id + 1}")
+                        if store is not None
+                        else f"DS-{sid + 1}"
+                    ),
+                    order_ids=stop_ids,
+                    route_stop_order_ids=stop_ids,
+                    batch_size=batch_size,
+                    estimated_trip_min=round(rem_trip, 3),
+                    dispatch_cost=0.0,
+                    bearing_spread_deg=spread_deg,
+                    distance_saved_km=saved_km,
+                    is_enroute_lookahead=False,
+                    is_batched=batch_size > 1,
+                )
+            )
+
+    singleton_count = sum(1 for b in batches if not b.is_batched)
+    batched_order_count = sum(b.batch_size for b in batches if b.is_batched)
+    candidate_batch_count = max(len(batches), len(candidate_batches))
+    milp_ms = max(solver_latency_ms, (time.perf_counter() - t_stage) * 1000.0)
+
+    # Stage 6: Rescue & H3 Reposition
+    t_stage = time.perf_counter()
+    rescue_cmds = list(plan.rescue_commands or [])
+    repo_cmds = list(plan.reposition_commands or [])
+    broken_riders = sum(
+        1 for r in working_snap.riders if r.status == RiderStatus.BROKEN_DOWN
+    )
+    idle_riders = sum(1 for r in working_snap.riders if r.status == RiderStatus.IDLE)
+    rescue_ms = (time.perf_counter() - t_stage) * 1000.0
+
+    # Stage 7: Safety Gauges, Hawkes Burst Curves, H3 Overlay & Events
+    t_stage = time.perf_counter()
+    moving_speed_now = max(
+        (float(r.current_speed_kmh) for r in active_riders), default=0.0
+    )
+    if params.is_raining:
+        speed_ceiling = float(MAX_SPEED_RAIN_KMH)
+        speed_current = max(
+            twin_max_speed_rain,
+            max((float(r.max_recorded_speed_rain) for r in snap.riders), default=0.0),
+            moving_speed_now,
+        )
+        batch_ceiling = float(MAX_BATCH_RAIN)
+        batch_current = float(
+            max(
+                [b.batch_size for b in batches] + [int(x) for x in twin_rain_batch_sizes] + [0]
+            )
+        )
+    else:
+        speed_ceiling = float(MAX_SPEED_DRY_KMH)
+        speed_current = max(
+            twin_max_speed_dry,
+            max((float(r.max_recorded_speed_dry) for r in snap.riders), default=0.0),
+            moving_speed_now,
+        )
+        batch_ceiling = float(MAX_BATCH_DRY)
+        batch_current = float(max((b.batch_size for b in batches), default=0))
+
+    max_consec = max(
+        [twin_max_consec_work]
+        + [float(r.consec_work_min) for r in snap.riders]
+        + [float(r.max_consec_work_min) for r in snap.riders]
+        + [0.0]
+    )
+    max_frozen_transit = max(
+        (est_min for _ord, est_min in frozen_active_orders), default=0.0
+    )
+    frozen_compliant = max_frozen_transit <= float(FROZEN_MAX_TRANSIT_MIN) + 1e-6
+
+    safety_gauges = [
+        EngineTraceSafetyGauge(
+            id="speed_cap",
+            label="Rider Speed Cap",
+            current=round(speed_current, 2),
+            ceiling=speed_ceiling,
+            unit="km/h",
+            clamped_mode="RAIN" if params.is_raining else "DRY",
+            compliant=speed_current <= speed_ceiling + 1e-6,
+            note=(
+                f"Hard {'rain' if params.is_raining else 'dry'} ceiling "
+                f"{speed_ceiling:.0f} km/h enforced below policy layer"
+            ),
+        ),
+        EngineTraceSafetyGauge(
+            id="batch_cap",
+            label="Micro-Batch Cap",
+            current=round(batch_current, 1),
+            ceiling=batch_ceiling,
+            unit="orders",
+            clamped_mode="RAIN" if params.is_raining else "DRY",
+            compliant=(batch_current <= batch_ceiling + 1e-6)
+            and (params.max_batch_cap <= int(batch_ceiling)),
+            note=f"Effective cap k<={params.max_batch_cap} (legal ceiling k<={int(batch_ceiling)})",
+        ),
+        EngineTraceSafetyGauge(
+            id="max_consec_work",
+            label="Max Continuous Work",
+            current=round(max_consec, 2),
+            ceiling=float(MAX_CONTINUOUS_WORK_MIN),
+            unit="min",
+            clamped_mode="ALERT" if max_consec >= MANDATORY_BREAK_TRIGGER_MIN else "NORMAL",
+            compliant=max_consec <= float(MAX_CONTINUOUS_WORK_MIN) + 1e-6,
+            note=(
+                f"Mandatory {int(MANDATORY_BREAK_MIN)}m break at "
+                f"{int(MANDATORY_BREAK_TRIGGER_MIN)}m; lookahead cap "
+                f"{int(TRIP_SAFETY_LOOKAHEAD_CAP_MIN)}m"
+            ),
+        ),
+        EngineTraceSafetyGauge(
+            id="frozen_thermal_cap",
+            label="Frozen -18°C Transit Cap",
+            current=round(max_frozen_transit, 2),
+            ceiling=float(FROZEN_MAX_TRANSIT_MIN),
+            unit="min",
+            clamped_mode=(
+                "ALERT"
+                if (not frozen_compliant or max_frozen_transit >= FROZEN_MAX_TRANSIT_MIN - 2.0)
+                else "NORMAL"
+            ),
+            compliant=frozen_compliant,
+            note=(
+                f"Uninsulated melt cap {FROZEN_MAX_TRANSIT_MIN:.0f} min "
+                f"({len(frozen_active_orders)} active frozen orders)"
+            ),
+        ),
+    ]
+
+    # Hawkes Burst Forecasts + 12-point intensity curve per store
+    store_specs = [
+        {
+            "store_id": int(s.store_id),
+            "code": str(s.code or f"DS-{s.store_id + 1}"),
+            "name": str(s.name),
+            "active_pickers": int(s.active_pickers),
+            "queue_count": int(s.queue_count),
+            "picking_count": int(s.picking_count),
+            "packed_wait_count": int(s.packed_wait_count),
+            "picker_utilization": float(s.picker_utilization),
+        }
+        for s in working_snap.stores
+    ]
+    recent_arrivals_by_store: Dict[int, List[float]] = {}
+    for order in list(snap.active_orders) + list(completed_tail) + list(cancelled_tail):
+        placed = float(order.placed_min)
+        if working_snap.sim_min - _HAWKES_LOOKBACK_MIN <= placed <= working_snap.sim_min:
+            sid = (
+                int(order.assigned_store_id)
+                if order.assigned_store_id is not None
+                else int(order.nearest_store_id)
+            )
+            recent_arrivals_by_store.setdefault(sid, []).append(placed)
+
+    raw_advisories = forecast_store_bursts(
+        store_specs,
+        recent_arrivals_by_store,
+        sim_min=working_snap.sim_min,
+        horizon_min=30.0,
+        picker_throughput_per_hr=24.0,
+    )
+    hawkes_stores: List[EngineTraceHawkesStore] = []
+    for adv in raw_advisories:
+        sid = int(adv.store_id)
+        st = store_by_id.get(sid)
+        backlog = (
+            float(st.queue_count) + 0.5 * float(st.picking_count)
+            if st is not None
+            else 0.0
+        )
+        curve = _compute_hawkes_intensity_curve(
+            recent_arrivals_by_store.get(sid, ()),
+            sim_min=working_snap.sim_min,
+            backlog_orders=backlog,
+        )
+        hawkes_stores.append(
+            EngineTraceHawkesStore(
+                store_id=sid,
+                store_code=str(adv.store_code),
+                store_name=str(adv.store_name),
+                expected_orders_30m=float(adv.expected_orders_30m),
+                peak_rate_per_min=float(adv.peak_arrival_rate_per_min),
+                current_pickers=int(adv.current_pickers),
+                required_pickers=int(adv.required_pickers),
+                recommended_flex_pickers=int(adv.recommended_flex_pickers),
+                urgency=str(adv.urgency),
+                advisory=str(adv.advisory),
+                intensity_curve=curve,
+            )
+        )
+
+    h3_cells = _build_h3_cells(working_snap, active_orders)
+
+    # Synthesize chronological decision events (newest first, up to 24)
+    events: List[EngineTraceEvent] = []
+    base_sim = float(working_snap.sim_min)
+    base_clock = str(working_snap.clock)
+
+    if params.is_raining:
+        cap_val = params.rain_speed_cap_kmh or MAX_SPEED_RAIN_KMH
+        events.append(
+            EngineTraceEvent(
+                id=f"rain-cap-{int(round(base_sim * 4))}",
+                sim_min=round(base_sim, 3),
+                clock=base_clock,
+                type="RAIN_CAP_ENGAGED",
+                severity="warning",
+                title="Rain Safety Cap Engaged",
+                detail=(
+                    f"Speed clamped to <={cap_val:.1f} km/h (legal {MAX_SPEED_RAIN_KMH:.0f}) "
+                    f"and batch cap k<={params.max_batch_cap}"
+                ),
+                target_type=None,
+                target_id=None,
+            )
+        )
+
+    for cmd in rescue_cmds:
+        events.append(
+            EngineTraceEvent(
+                id=f"rescue-{cmd.command_id[:8]}",
+                sim_min=round(base_sim, 3),
+                clock=base_clock,
+                type="RESCUE_DISPATCHED",
+                severity="critical",
+                title=f"Rescue Dispatched (R-{cmd.incident_rider_id})",
+                detail=str(cmd.reason or cmd.recovery_action),
+                target_type="rider",
+                target_id=int(cmd.incident_rider_id),
+            )
+        )
+
+    for batch in batches:
+        if not batch.is_batched:
+            continue
+        events.append(
+            EngineTraceEvent(
+                id=f"batch-{batch.rider_id}-{'-'.join(str(x) for x in batch.order_ids[:3])}",
+                sim_min=round(base_sim, 3),
+                clock=base_clock,
+                type="BATCH_FORMED",
+                severity="success",
+                title=f"Batch k={batch.batch_size} Formed ({batch.store_code})",
+                detail=(
+                    f"{batch.rider_name or f'R-{batch.rider_id}'} assigned "
+                    f"{batch.order_ids} (saved {batch.distance_saved_km:.2f} km, "
+                    f"spread {batch.bearing_spread_deg:.0f}°)"
+                ),
+                target_type="rider",
+                target_id=int(batch.rider_id),
+            )
+        )
+
+    for oid in deferred_order_ids[:6]:
+        o_obj = order_by_id.get(oid)
+        ev_sim = float(o_obj.placed_min) if o_obj is not None else base_sim
+        events.append(
+            EngineTraceEvent(
+                id=f"defer-{oid}",
+                sim_min=round(ev_sim, 3),
+                clock=_clock_for_sim_min(ev_sim, base_sim, base_clock),
+                type="ORDER_DEFERRED",
+                severity="warning",
+                title=f"Order #{oid} Deferred",
+                detail="Held for next 15s MILP cycle awaiting safety-eligible rider capacity",
+                target_type="order",
+                target_id=int(oid),
+            )
+        )
+
+    for rd in routing_decisions:
+        o_obj = order_by_id.get(rd.order_id)
+        ev_sim = float(o_obj.placed_min) if o_obj is not None else base_sim
+        if rd.was_failover:
+            events.append(
+                EngineTraceEvent(
+                    id=f"failover-{rd.order_id}",
+                    sim_min=round(ev_sim, 3),
+                    clock=_clock_for_sim_min(ev_sim, base_sim, base_clock),
+                    type="FAILOVER_TRIGGERED",
+                    severity="warning",
+                    title=f"Store Failover (#{rd.order_id} → {rd.selected_store_code})",
+                    detail=f"Routed from store #{rd.home_store_id} ({rd.reason})",
+                    target_type="order",
+                    target_id=int(rd.order_id),
+                )
+            )
+        if rd.substitutions:
+            first_sub = rd.substitutions[0]
+            events.append(
+                EngineTraceEvent(
+                    id=f"sub-{rd.order_id}-{first_sub.missing_sku}",
+                    sim_min=round(ev_sim, 3),
+                    clock=_clock_for_sim_min(ev_sim, base_sim, base_clock),
+                    type="SKU_SUBSTITUTED",
+                    severity="info",
+                    title=f"O(1) SKU Swap (#{rd.order_id})",
+                    detail=f"{first_sub.missing_sku} → {first_sub.substitute_sku}",
+                    target_type="order",
+                    target_id=int(rd.order_id),
+                )
+            )
+
+    for f_order, est_min in frozen_active_orders:
+        if est_min >= FROZEN_MAX_TRANSIT_MIN - 2.0:
+            exceeded = est_min > FROZEN_MAX_TRANSIT_MIN
+            events.append(
+                EngineTraceEvent(
+                    id=f"thermal-{f_order.order_id}",
+                    sim_min=round(base_sim, 3),
+                    clock=base_clock,
+                    type="THERMAL_CLAMP",
+                    severity="critical" if exceeded else "warning",
+                    title=f"Thermal Clamp (#{f_order.order_id})",
+                    detail=(
+                        f"Frozen -18°C transit {est_min:.1f}m vs "
+                        f"{FROZEN_MAX_TRANSIT_MIN:.0f}m uninsulated cap"
+                    ),
+                    target_type="order",
+                    target_id=int(f_order.order_id),
+                )
+            )
+
+    for rcmd in repo_cmds[:4]:
+        events.append(
+            EngineTraceEvent(
+                id=f"repo-{rcmd.command_id[:8]}",
+                sim_min=round(base_sim, 3),
+                clock=base_clock,
+                type="REPOSITION_CMD",
+                severity="info",
+                title=f"Reposition Rider R-{rcmd.rider_id}",
+                detail=(
+                    f"Target H3 {rcmd.target_h3_cell or 'cluster'} "
+                    f"(demand score {rcmd.predicted_demand_score:.2f})"
+                ),
+                target_type="rider",
+                target_id=int(rcmd.rider_id),
+            )
+        )
+
+    events.sort(
+        key=lambda ev: (ev.sim_min, _SEVERITY_SORT_RANK.get(ev.severity, 0), ev.id),
+        reverse=True,
+    )
+    events = events[:24]
+
+    failover_count = sum(1 for rd in routing_decisions if rd.was_failover)
+    stockout_alert = any(rd.stockout_detected for rd in routing_decisions) or any(
+        s.stockout_active or s.shutdown_active for s in working_snap.stores
+    )
+    dispatch_ms = (time.perf_counter() - t_stage) * 1000.0
+    _ = (t_total_0, regime_eval)
+
+    stages = [
+        EngineTraceStage(
+            id="snapshot",
+            label="Snapshot & Telemetry",
+            latency_ms=round(snapshot_ms, 3),
+            items_in=len(active_orders) + len(snap.riders),
+            items_out=len(working_snap.stores),
+            status="ok",
+            detail=(
+                f"{len(working_snap.stores)} stores, {len(active_riders)} active riders, "
+                f"{len(working_snap.active_obstacles)} obstacles"
+            ),
+        ),
+        EngineTraceStage(
+            id="regime_clamp",
+            label="Regime & Safety Clamp",
+            latency_ms=round(clamp_ms, 3),
+            items_in=len(working_snap.active_obstacles),
+            items_out=int(params.max_batch_cap),
+            status=(
+                "clamped"
+                if (params.is_raining or params.regime == OperationalRegime.CRISIS_OVERLOAD)
+                else "ok"
+            ),
+            detail=(
+                f"regime={params.regime.value}, rain={params.is_raining}, "
+                f"batch_cap={params.max_batch_cap}"
+            ),
+        ),
+        EngineTraceStage(
+            id="store_router",
+            label="Hysteresis Store Router",
+            latency_ms=round(router_ms, 3),
+            items_in=len(sample_orders),
+            items_out=len(routing_decisions),
+            status=(
+                "alert"
+                if stockout_alert
+                else ("clamped" if failover_count > 0 else "ok")
+            ),
+            detail=f"{len(routing_decisions)} traced, {failover_count} failovers",
+        ),
+        EngineTraceStage(
+            id="jit_fefo",
+            label="JIT + FEFO Pick Queue",
+            latency_ms=round(fefo_ms, 3),
+            items_in=len(pick_orders),
+            items_out=len(fefo_items),
+            status="clamped" if frozen_active_orders else "ok",
+            detail=(
+                f"{len(fefo_items)} queued picks, {len(frozen_active_orders)} "
+                f"frozen (<={FROZEN_MAX_TRANSIT_MIN:.0f}m)"
+            ),
+        ),
+        EngineTraceStage(
+            id="milp_solver",
+            label="Micro-Batch MILP Solver",
+            latency_ms=round(milp_ms, 3),
+            items_in=len(eligible_orders) if eligible_orders else len(batches),
+            items_out=len(batches),
+            status=(
+                "alert"
+                if deferred_order_ids
+                else ("clamped" if params.is_raining else "ok")
+            ),
+            detail=(
+                f"{plan.solver_backend}: {candidate_batch_count} candidates -> "
+                f"{len(batches)} batches ({len(deferred_order_ids)} deferred)"
+            ),
+        ),
+        EngineTraceStage(
+            id="rescue_reposition",
+            label="Rescue & H3 Reposition",
+            latency_ms=round(rescue_ms, 3),
+            items_in=broken_riders + idle_riders,
+            items_out=len(rescue_cmds) + len(repo_cmds),
+            status="alert" if rescue_cmds else "ok",
+            detail=f"{len(rescue_cmds)} rescues, {len(repo_cmds)} reposition cmds",
+        ),
+        EngineTraceStage(
+            id="dispatch_plan",
+            label="Dispatch Plan Output",
+            latency_ms=round(dispatch_ms, 3),
+            items_in=len(batches) + len(deferred_order_ids),
+            items_out=batched_order_count + singleton_count,
+            status=(
+                "clamped"
+                if (params.is_raining or bool(deferred_order_ids))
+                else "ok"
+            ),
+            detail=(
+                f"{batched_order_count} batched, {singleton_count} solo, "
+                f"{len(deferred_order_ids)} deferred"
+            ),
+        ),
+    ]
+
+    return EngineTraceResponse(
+        session_id=session_id,
+        tenant_id=tenant_id,
+        city_id=str(working_snap.city_id or "blr-se"),
+        sim_min=round(float(working_snap.sim_min), 3),
+        clock=str(working_snap.clock),
+        source="backend_engine",
+        regime=str(params.regime.value),
+        is_raining=bool(params.is_raining),
+        solver_backend=str(plan.solver_backend or "HIGHS"),
+        solver_latency_ms=round(solver_latency_ms, 3),
+        max_batch_cap=int(params.max_batch_cap),
+        active_order_count=len(active_orders),
+        deferred_order_ids=deferred_order_ids,
+        stages=stages,
+        batches=batches,
+        candidate_batch_count=candidate_batch_count,
+        singleton_count=singleton_count,
+        batched_order_count=batched_order_count,
+        routing_decisions=routing_decisions,
+        safety_gauges=safety_gauges,
+        hawkes_stores=hawkes_stores,
+        h3_cells=h3_cells,
+        events=events,
+    )
+
+
+@router.get("/ops/{session_id}/engine-trace", response_model=EngineTraceResponse)
+async def get_engine_trace(
+    session_id: str,
+    manager: GatewaySessionManager = Depends(get_session_manager),
+    tenant_ctx: TenantContext = Depends(get_tenant_context),
+) -> EngineTraceResponse:
+    """Return read-only Backend Engine X-Ray trace for an active session."""
+    session = _resolve_read_only_session(manager, session_id, tenant_ctx.tenant_id)
+    if session is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Session '{session_id}' not found for tenant '{tenant_ctx.tenant_id}'.",
+        )
+
+    ctrl = session.controller
+    sku_graph = getattr(manager, "_sku_graph", None)
+    sku_stocks: Optional[Dict[int, Dict[str, int]]] = None
+    completed_tail: List[OrderEvent] = []
+    cancelled_tail: List[OrderEvent] = []
+    overrides: Dict[str, Any] = {}
+    cached_plan: Optional[DispatchPlan] = None
+    cached_solver_latency_ms = 0.0
+    twin_max_speed_dry = 0.0
+    twin_max_speed_rain = 0.0
+    twin_max_consec_work = 0.0
+    twin_rain_batch_sizes: List[int] = []
+
+    if ctrl.pulse_twin is not None:
+        async with session.async_lock:
+            twin = ctrl.pulse_twin
+            snap = twin.export_public_snapshot()
+            sku_stocks = {
+                int(sid): dict(smap)
+                for sid, smap in getattr(twin, "store_stocks", {}).items()
+            }
+            completed_tail = [
+                o.model_copy(update={"sku_ids": list(o.sku_ids)})
+                for o in getattr(twin, "completed_orders", [])[-40:]
+            ]
+            cancelled_tail = [
+                o.model_copy(update={"sku_ids": list(o.sku_ids)})
+                for o in getattr(twin, "cancelled_orders", [])[-20:]
+            ]
+            overrides = dict(getattr(ctrl, "_active_overrides", {}) or {})
+            cached_plan = getattr(session, "last_plan", None)
+            cached_solver_latency_ms = float(
+                getattr(session, "last_solver_latency_ms", 0.0) or 0.0
+            )
+            twin_rain_batch_sizes = list(getattr(twin, "rain_batch_sizes", []) or [])
+            kpis = compute_kpis(twin)
+            twin_max_speed_dry = float(kpis.max_speed_dry_kmh or 0.0)
+            twin_max_speed_rain = float(kpis.max_speed_rain_kmh or 0.0)
+            twin_max_consec_work = float(kpis.max_consec_work_min or 0.0)
+    else:
+        async with session.async_lock:
+            snap = await asyncio.to_thread(ctrl.client.get_state, session_id)
+            overrides = dict(getattr(ctrl, "_active_overrides", {}) or {})
+            cached_plan = getattr(session, "last_plan", None)
+            cached_solver_latency_ms = float(
+                getattr(session, "last_solver_latency_ms", 0.0) or 0.0
+            )
+
+    return _build_engine_trace_payload(
+        session_id=session.session_id,
+        tenant_id=tenant_ctx.tenant_id,
+        snap=snap,
+        sku_graph=sku_graph,
+        sku_stocks=sku_stocks,
+        completed_tail=completed_tail,
+        cancelled_tail=cancelled_tail,
+        overrides=overrides,
+        cached_plan=cached_plan,
+        cached_solver_latency_ms=cached_solver_latency_ms,
+        twin_max_speed_dry=twin_max_speed_dry,
+        twin_max_speed_rain=twin_max_speed_rain,
+        twin_max_consec_work=twin_max_consec_work,
+        twin_rain_batch_sizes=twin_rain_batch_sizes,
     )
 

@@ -11,6 +11,7 @@ import { RidersModule } from "@/components/riders/RidersModule";
 import { DarkStoresModule } from "@/components/dashboard/DarkStoresModule";
 import { AlertsRecoveryModule } from "@/components/alerts/AlertsRecoveryModule";
 import { SimulationLabModule } from "@/components/simulation/SimulationLabModule";
+import { EngineXrayModule } from "@/components/xray/EngineXrayModule";
 import { OpsSettingsPanel } from "@/components/dashboard/OpsSettingsPanel";
 import { OperationsCopilotDrawer } from "@/components/dashboard/OperationsCopilotDrawer";
 import {
@@ -29,6 +30,7 @@ const VALID_SECTIONS: OpsNavSection[] = [
   "dark-stores",
   "alerts",
   "simulation-lab",
+  "engine-xray",
   "settings",
 ];
 
@@ -147,6 +149,7 @@ function OpsShellContent({ initialTab }: { initialTab?: string }) {
               {activeSection === "dark-stores" && <DarkStoresModule />}
               {activeSection === "alerts" && <AlertsRecoveryModule />}
               {activeSection === "simulation-lab" && <SimulationLabModule />}
+              {activeSection === "engine-xray" && <EngineXrayModule />}
               {activeSection === "settings" && <OpsSettingsPanel />}
             </motion.div>
           </AnimatePresence>

@@ -38,6 +38,15 @@ export type CameraPresetId =
   | "ds4"
   | "street";
 
+export interface H3OverlayCell {
+  h3_cell: string;
+  x_km: number;
+  z_km: number;
+  intensity: number;
+  speed_mult: number;
+  kind: "demand" | "waterlog" | "gridlock";
+}
+
 interface BengaluruCity3DProps {
   snapshotRef: React.MutableRefObject<PolicySnapshot>;
   snapshot: PolicySnapshot;
@@ -54,6 +63,9 @@ interface BengaluruCity3DProps {
   showDelayedOnly?: boolean;
   showDisruptions?: boolean;
   showLabels?: boolean;
+  showBatchArcs?: boolean;
+  showH3Heatmap?: boolean;
+  h3OverlayCells?: H3OverlayCell[];
   filterLocality?: string;
   reducedMotion?: boolean;
   interactive?: boolean;
@@ -149,6 +161,183 @@ const _projVec = new THREE.Vector3();
 const MAX_ORDER_PINS = 420;
 const MAX_ROUTE_SEGMENTS = 1400;
 const RAIN_PARTICLE_COUNT = 800;
+
+const _hexLow = new THREE.Color(0x5a9d82);
+const _hexMid = new THREE.Color(0xb8be5c);
+const _hexHigh = new THREE.Color(0xe5ad48);
+const _hexWaterLow = new THREE.Color(0x477d85);
+const _hexWaterHigh = new THREE.Color(0x2d5e67);
+const _hexGridlock = new THREE.Color(0xbf6852);
+
+interface BatchArcRingAnim {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  baseOpacity: number;
+  phase: number;
+}
+
+interface H3TileAnim {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  edgeMat: THREE.LineBasicMaterial;
+  baseOpacity: number;
+  baseEdgeOpacity: number;
+  phase: number;
+}
+
+function disposeGroupResources(group: THREE.Group) {
+  const resources = new Set<{ dispose(): void }>();
+  group.traverse((obj) => {
+    if (
+      obj instanceof THREE.Mesh ||
+      obj instanceof THREE.Points ||
+      obj instanceof THREE.Line
+    ) {
+      resources.add(obj.geometry);
+      const materials = Array.isArray(obj.material)
+        ? obj.material
+        : [obj.material];
+      for (const material of materials) {
+        resources.add(material);
+      }
+    }
+  });
+  resources.forEach((resource) => resource.dispose());
+  group.clear();
+}
+
+function computeH3Color(
+  kind: H3OverlayCell["kind"],
+  intensity: number,
+  out: THREE.Color,
+) {
+  const t = THREE.MathUtils.clamp(intensity, 0, 1);
+  if (kind === "waterlog") {
+    out.copy(_hexWaterLow).lerp(_hexWaterHigh, t * 0.65);
+    return;
+  }
+  if (kind === "gridlock") {
+    out.copy(_hexGridlock);
+    return;
+  }
+  if (t <= 0.52) {
+    out.copy(_hexLow).lerp(_hexMid, t / 0.52);
+  } else {
+    out.copy(_hexMid).lerp(_hexHigh, (t - 0.52) / 0.48);
+  }
+}
+
+function deriveFallbackH3Cells(
+  snap: PolicySnapshot,
+  showDisruptions: boolean,
+): H3OverlayCell[] {
+  const cells: H3OverlayCell[] = [];
+  const stepKm = 0.56;
+  const dx = Math.sqrt(3) * stepKm;
+  const dz = 1.5 * stepKm;
+
+  for (let row = -3; row <= 3; row++) {
+    for (let col = -3; col <= 3; col++) {
+      const cx = (col + (Math.abs(row) % 2 === 1 ? 0.5 : 0)) * dx;
+      const cz = row * dz;
+      if (Math.abs(cx) > 2.95 || Math.abs(cz) > 2.95) continue;
+
+      let demandScore = 0;
+      let delayScore = 0;
+      let rainScore = 0;
+
+      for (let i = 0; i < snap.activeOrders.length; i++) {
+        const ord = snap.activeOrders[i];
+        if (ord.status === "DELIVERED" || ord.status === "CANCELLED_STOCKOUT") {
+          continue;
+        }
+        const dist = Math.hypot(ord.pos.x - cx, ord.pos.z - cz);
+        if (dist < 1.05) {
+          const w = 1 - dist / 1.05;
+          demandScore += w;
+          if (showDisruptions && snap.simMin > ord.deadlineMin - 0.5) {
+            delayScore += w * 1.15;
+          }
+        }
+      }
+
+      for (let i = 0; i < snap.stores.length; i++) {
+        const st = snap.stores[i];
+        const dist = Math.hypot(st.pos.x - cx, st.pos.z - cz);
+        if (dist < 1.1) {
+          const w = 1 - dist / 1.1;
+          demandScore +=
+            w *
+            (0.42 +
+              Math.min(1.15, st.queueCount * 0.1 + st.pickerUtilization * 0.58));
+          if (showDisruptions && st.stockoutActive) {
+            delayScore += w * 1.35;
+          }
+          if (showDisruptions && st.queueCount >= 7) {
+            delayScore += w * 0.72;
+          }
+          if (
+            showDisruptions &&
+            snap.isRaining &&
+            (st.id === 4 || st.id === 1 || st.id === 3)
+          ) {
+            rainScore += w * 0.92;
+          }
+        }
+      }
+
+      if (showDisruptions && snap.isRaining) {
+        for (let i = 0; i < snap.riders.length; i++) {
+          const r = snap.riders[i];
+          if (
+            r.status === "OFF_SHIFT" ||
+            r.status === "IDLE" ||
+            r.status === "ON_BREAK"
+          ) {
+            continue;
+          }
+          if (r.currentSpeedKmh > 0 && r.currentSpeedKmh < 15.5) {
+            const dist = Math.hypot(r.pos.x - cx, r.pos.z - cz);
+            if (dist < 0.9) {
+              rainScore += (1 - dist / 0.9) * 0.5;
+            }
+          }
+        }
+      }
+
+      if (showDisruptions && delayScore >= 0.92) {
+        cells.push({
+          h3_cell: `h3-${row + 3}-${col + 3}`,
+          x_km: cx,
+          z_km: cz,
+          intensity: THREE.MathUtils.clamp(0.42 + delayScore * 0.24, 0.42, 0.96),
+          speed_mult: 0.56,
+          kind: "gridlock",
+        });
+      } else if (showDisruptions && rainScore >= 0.48) {
+        cells.push({
+          h3_cell: `h3-${row + 3}-${col + 3}`,
+          x_km: cx,
+          z_km: cz,
+          intensity: THREE.MathUtils.clamp(0.38 + rainScore * 0.32, 0.38, 0.92),
+          speed_mult: 0.64,
+          kind: "waterlog",
+        });
+      } else if (demandScore >= 0.3) {
+        cells.push({
+          h3_cell: `h3-${row + 3}-${col + 3}`,
+          x_km: cx,
+          z_km: cz,
+          intensity: THREE.MathUtils.clamp(demandScore / 2.5, 0.18, 0.95),
+          speed_mult: 0.92,
+          kind: "demand",
+        });
+      }
+    }
+  }
+
+  return cells;
+}
 
 interface LabelScreenPos {
   id: number;
@@ -308,6 +497,9 @@ export function BengaluruCity3D({
   showDelayedOnly = false,
   showDisruptions = true,
   showLabels = true,
+  showBatchArcs = false,
+  showH3Heatmap = false,
+  h3OverlayCells,
   filterLocality = "All locations",
   reducedMotion = false,
   interactive = true,
@@ -333,6 +525,9 @@ export function BengaluruCity3D({
     showDelayedOnly,
     showDisruptions,
     showLabels,
+    showBatchArcs,
+    showH3Heatmap,
+    h3OverlayCells,
     filterLocality,
     reducedMotion,
     selectedEntity,
@@ -346,6 +541,9 @@ export function BengaluruCity3D({
     showDelayedOnly,
     showDisruptions,
     showLabels,
+    showBatchArcs,
+    showH3Heatmap,
+    h3OverlayCells,
     filterLocality,
     reducedMotion,
     selectedEntity,
@@ -619,6 +817,403 @@ export function BengaluruCity3D({
     const rainPoints = new THREE.LineSegments(rainGeo, rainMat);
     rainPoints.visible = false;
     scene.add(rainPoints);
+
+    // X-Ray Overlay 1: Elevated multi-order batch arcs (Store -> Drop 1 -> Drop 2 -> Drop 3)
+    const batchArcsGroup = new THREE.Group();
+    batchArcsGroup.name = "batch-arcs-overlay";
+    batchArcsGroup.renderOrder = 6;
+    scene.add(batchArcsGroup);
+    let lastBatchArcSig = "";
+    let batchArcRings: BatchArcRingAnim[] = [];
+
+    // X-Ray Overlay 2: Translucent H3 demand & disruption hex tiles
+    const h3Group = new THREE.Group();
+    h3Group.name = "h3-heatmap-overlay";
+    h3Group.renderOrder = 1;
+    scene.add(h3Group);
+    let lastH3Sig = "";
+    let h3Tiles: H3TileAnim[] = [];
+
+    const updateBatchArcsOverlay = (
+      snap: PolicySnapshot,
+      p: typeof propsRef.current,
+      locStoreId: number | null,
+      elapsedSec: number,
+    ) => {
+      if (!p.showBatchArcs) {
+        if (lastBatchArcSig !== "off") {
+          disposeGroupResources(batchArcsGroup);
+          batchArcRings = [];
+          lastBatchArcSig = "off";
+        }
+        batchArcsGroup.visible = false;
+        return;
+      }
+
+      batchArcsGroup.visible = true;
+
+      // Group active orders by riderId (or batchId when awaiting rider) to expose true micro-batching
+      const groups = new Map<
+        string,
+        {
+          key: string;
+          riderId: number | null;
+          orders: PolicySnapshot["activeOrders"];
+        }
+      >();
+      const activeById = new Map<number, PolicySnapshot["activeOrders"][number]>();
+
+      for (let i = 0; i < snap.activeOrders.length; i++) {
+        const ord = snap.activeOrders[i];
+        if (ord.status === "DELIVERED" || ord.status === "CANCELLED_STOCKOUT") {
+          continue;
+        }
+        if (locStoreId !== null && ord.assignedStoreId !== locStoreId) continue;
+        activeById.set(ord.id, ord);
+      }
+
+      const assignedOrderIds = new Set<number>();
+      for (let i = 0; i < snap.riders.length; i++) {
+        const r = snap.riders[i];
+        if (r.status === "OFF_SHIFT") continue;
+        if (
+          locStoreId !== null &&
+          r.assignedStoreId !== locStoreId &&
+          r.homeStoreId !== locStoreId
+        ) {
+          continue;
+        }
+        const matched: PolicySnapshot["activeOrders"] = [];
+        for (let j = 0; j < r.assignedOrderIds.length; j++) {
+          const ord = activeById.get(r.assignedOrderIds[j]);
+          if (ord) {
+            matched.push(ord);
+            assignedOrderIds.add(ord.id);
+          }
+        }
+        if (matched.length >= 2) {
+          const key = `rider-${r.id}`;
+          groups.set(key, { key, riderId: r.id, orders: matched });
+        }
+      }
+
+      activeById.forEach((ord) => {
+        if (assignedOrderIds.has(ord.id)) return;
+        const gKey =
+          ord.riderId !== null
+            ? `rider-${ord.riderId}`
+            : ord.batchId !== null
+              ? `batch-${ord.batchId}`
+              : null;
+        if (!gKey) return;
+        const existing = groups.get(gKey);
+        if (existing) {
+          existing.orders.push(ord);
+        } else {
+          groups.set(gKey, { key: gKey, riderId: ord.riderId, orders: [ord] });
+        }
+      });
+
+      const qualifying = Array.from(groups.values()).filter((g) => {
+        if (g.orders.length < 2) return false;
+        if (p.showDelayedOnly) {
+          return g.orders.some((o) => snap.simMin > o.deadlineMin - 0.5);
+        }
+        return true;
+      });
+
+      const sel = p.selectedEntity;
+      const selKey = sel ? `${sel.type}:${sel.id}` : "none";
+      let sig = `${selKey}|${p.showDisruptions ? 1 : 0}|${p.showDelayedOnly ? 1 : 0}|${locStoreId ?? "all"}`;
+      for (let i = 0; i < qualifying.length; i++) {
+        const g = qualifying[i];
+        const delayed =
+          p.showDisruptions &&
+          g.orders.some((o) => snap.simMin > o.deadlineMin - 0.5);
+        const ids = g.orders
+          .map(
+            (o) =>
+              `${o.id}@${Math.round(o.pos.x * 100)},${Math.round(o.pos.z * 100)}`,
+          )
+          .join(",");
+        sig += `|${g.key}:${delayed ? 1 : 0}:${ids}`;
+      }
+
+      if (sig !== lastBatchArcSig) {
+        disposeGroupResources(batchArcsGroup);
+        batchArcRings = [];
+        lastBatchArcSig = sig;
+
+        if (qualifying.length > 0) {
+          const sharedRingGeo = new THREE.RingGeometry(0.95, 1.48, 28);
+          sharedRingGeo.rotateX(-Math.PI / 2);
+
+          qualifying.forEach((g, batchIdx) => {
+            const storeId = g.orders[0].assignedStoreId;
+            const store =
+              snap.stores.find((s) => s.id === storeId) ?? snap.stores[0];
+            if (!store) return;
+
+            // Nearest-neighbor ordering from dark store -> Drop 1 -> Drop 2 -> Drop 3
+            const remaining = g.orders.slice();
+            const ordered: PolicySnapshot["activeOrders"] = [];
+            let curX = store.pos.x;
+            let curZ = store.pos.z;
+            while (remaining.length > 0) {
+              let bestIdx = 0;
+              let bestDist = Infinity;
+              for (let k = 0; k < remaining.length; k++) {
+                const cand = remaining[k];
+                const d = Math.hypot(cand.pos.x - curX, cand.pos.z - curZ);
+                if (d < bestDist) {
+                  bestDist = d;
+                  bestIdx = k;
+                }
+              }
+              const next = remaining.splice(bestIdx, 1)[0];
+              ordered.push(next);
+              curX = next.pos.x;
+              curZ = next.pos.z;
+            }
+
+            const isDelayed =
+              p.showDisruptions &&
+              ordered.some((o) => snap.simMin > o.deadlineMin - 0.5);
+            const matchesSel =
+              !sel ||
+              (sel.type === "store" && sel.id === storeId) ||
+              (sel.type === "rider" && g.riderId === sel.id) ||
+              (sel.type === "order" && ordered.some((o) => o.id === sel.id));
+
+            const arcHex = isDelayed
+              ? 0xbf6852
+              : batchIdx % 2 === 0
+                ? 0xe5ad48
+                : 0x439784;
+            const tubeOpacity = sel && !matchesSel ? 0.2 : 0.88;
+            const tubeRadius = sel && matchesSel ? 0.34 : 0.23;
+            const ringBaseOpacity = sel && !matchesSel ? 0.18 : 0.82;
+
+            let prevPt = new THREE.Vector3(
+              kmToWorldX(store.pos.x),
+              2.75,
+              kmToWorldZ(store.pos.z),
+            );
+
+            ordered.forEach((ord, legIdx) => {
+              const dropPt = new THREE.Vector3(
+                kmToWorldX(ord.pos.x),
+                1.0,
+                kmToWorldZ(ord.pos.z),
+              );
+              const segDist = Math.hypot(
+                dropPt.x - prevPt.x,
+                dropPt.z - prevPt.z,
+              );
+              const apexY = THREE.MathUtils.clamp(
+                4.4 + segDist * 0.2 + legIdx * 1.15,
+                4.8,
+                17.5,
+              );
+              const midPt = new THREE.Vector3(
+                (prevPt.x + dropPt.x) * 0.5,
+                apexY,
+                (prevPt.z + dropPt.z) * 0.5,
+              );
+              const curve = new THREE.QuadraticBezierCurve3(
+                prevPt,
+                midPt,
+                dropPt,
+              );
+              const tubeGeo = new THREE.TubeGeometry(
+                curve,
+                22,
+                tubeRadius,
+                6,
+                false,
+              );
+              const tubeMat = new THREE.MeshBasicMaterial({
+                color: arcHex,
+                transparent: true,
+                opacity: tubeOpacity,
+                depthWrite: false,
+              });
+              const tubeMesh = new THREE.Mesh(tubeGeo, tubeMat);
+              tubeMesh.renderOrder = 6;
+              batchArcsGroup.add(tubeMesh);
+
+              const ringMat = new THREE.MeshBasicMaterial({
+                color: arcHex,
+                transparent: true,
+                opacity: ringBaseOpacity,
+                side: THREE.DoubleSide,
+                depthWrite: false,
+              });
+              const ringMesh = new THREE.Mesh(sharedRingGeo, ringMat);
+              ringMesh.position.set(dropPt.x, 0.24, dropPt.z);
+              ringMesh.renderOrder = 5;
+              batchArcsGroup.add(ringMesh);
+              batchArcRings.push({
+                mesh: ringMesh,
+                mat: ringMat,
+                baseOpacity: ringBaseOpacity,
+                phase: batchIdx * 1.3 + legIdx * 0.85,
+              });
+
+              prevPt = dropPt;
+            });
+          });
+        }
+      }
+
+      for (let i = 0; i < batchArcRings.length; i++) {
+        const ring = batchArcRings[i];
+        if (p.reducedMotion) {
+          ring.mesh.scale.set(1, 1, 1);
+          ring.mat.opacity = ring.baseOpacity;
+        } else {
+          const wave = Math.sin(elapsedSec * 3.1 + ring.phase);
+          const s = 1 + 0.22 * wave;
+          ring.mesh.scale.set(s, 1, s);
+          ring.mat.opacity = ring.baseOpacity * (0.68 + 0.32 * wave);
+        }
+      }
+    };
+
+    const updateH3HeatmapOverlay = (
+      snap: PolicySnapshot,
+      p: typeof propsRef.current,
+      elapsedSec: number,
+    ) => {
+      if (!p.showH3Heatmap) {
+        if (lastH3Sig !== "off") {
+          disposeGroupResources(h3Group);
+          h3Tiles = [];
+          lastH3Sig = "off";
+        }
+        h3Group.visible = false;
+        return;
+      }
+
+      h3Group.visible = true;
+      const provided = p.h3OverlayCells;
+      const useProvided = Array.isArray(provided) && provided.length > 0;
+      const fallbackBucket = Math.floor(elapsedSec / 1.25);
+
+      let sig: string;
+      if (useProvided) {
+        sig =
+          "ext|" +
+          provided
+            .map(
+              (c) =>
+                `${c.h3_cell}:${c.kind}:${Math.round(c.intensity * 100)}`,
+            )
+            .join(",");
+      } else {
+        sig = `drv|${snap.isRaining ? 1 : 0}|${snap.stockoutStoreId ?? "n"}|${p.showDisruptions ? 1 : 0}|${fallbackBucket}`;
+      }
+
+      if (sig !== lastH3Sig) {
+        const cells = useProvided
+          ? provided
+          : deriveFallbackH3Cells(snap, p.showDisruptions);
+
+        disposeGroupResources(h3Group);
+        h3Tiles = [];
+        lastH3Sig = sig;
+
+        if (cells.length > 0) {
+          let hexRadius = 8.4;
+          if (useProvided && cells.length >= 2) {
+            let minDist = Infinity;
+            for (let i = 0; i < cells.length; i++) {
+              for (let j = i + 1; j < cells.length; j++) {
+                const d = Math.hypot(
+                  kmToWorldX(cells[i].x_km - cells[j].x_km),
+                  kmToWorldZ(cells[i].z_km - cells[j].z_km),
+                );
+                if (d > 1.0 && d < minDist) minDist = d;
+              }
+            }
+            if (Number.isFinite(minDist)) {
+              hexRadius = THREE.MathUtils.clamp(minDist * 0.52, 4.6, 8.8);
+            }
+          }
+
+          const hexGeo = new THREE.CylinderGeometry(
+            hexRadius,
+            hexRadius,
+            0.14,
+            6,
+          );
+          const edgeGeo = new THREE.EdgesGeometry(hexGeo, 25);
+
+          cells.forEach((cell, idx) => {
+            computeH3Color(cell.kind, cell.intensity, _color);
+            const baseOpacity = THREE.MathUtils.clamp(
+              0.16 + cell.intensity * 0.36,
+              0.16,
+              0.54,
+            );
+            const baseEdgeOpacity = Math.min(0.84, baseOpacity + 0.28);
+
+            const tileMat = new THREE.MeshBasicMaterial({
+              color: _color.clone(),
+              transparent: true,
+              opacity: baseOpacity,
+              depthWrite: false,
+              polygonOffset: true,
+              polygonOffsetFactor: -1,
+              polygonOffsetUnits: -1,
+            });
+            const tileMesh = new THREE.Mesh(hexGeo, tileMat);
+            tileMesh.position.set(
+              kmToWorldX(cell.x_km),
+              0.16,
+              kmToWorldZ(cell.z_km),
+            );
+            tileMesh.renderOrder = 1;
+
+            const edgeMat = new THREE.LineBasicMaterial({
+              color: _color.clone(),
+              transparent: true,
+              opacity: baseEdgeOpacity,
+              depthWrite: false,
+            });
+            const edgeLines = new THREE.LineSegments(edgeGeo, edgeMat);
+            edgeLines.position.y = 0.01;
+            edgeLines.renderOrder = 2;
+            tileMesh.add(edgeLines);
+
+            h3Group.add(tileMesh);
+            h3Tiles.push({
+              mesh: tileMesh,
+              mat: tileMat,
+              edgeMat,
+              baseOpacity,
+              baseEdgeOpacity,
+              phase: idx * 0.43,
+            });
+          });
+        }
+      }
+
+      for (let i = 0; i < h3Tiles.length; i++) {
+        const tile = h3Tiles[i];
+        if (p.reducedMotion) {
+          tile.mesh.scale.y = 1;
+          tile.mat.opacity = tile.baseOpacity;
+          tile.edgeMat.opacity = tile.baseEdgeOpacity;
+        } else {
+          const breathe = Math.sin(elapsedSec * 2.0 + tile.phase);
+          tile.mesh.scale.y = 1 + 0.22 * breathe;
+          tile.mat.opacity = tile.baseOpacity * (0.86 + 0.16 * breathe);
+          tile.edgeMat.opacity =
+            tile.baseEdgeOpacity * (0.88 + 0.14 * breathe);
+        }
+      }
+    };
 
     const raycaster = new THREE.Raycaster();
     let pointerDownPos = { x: 0, y: 0 };
@@ -970,6 +1565,11 @@ export function BengaluruCity3D({
         riderSymbols.flush(renderer.getPixelRatio());
         destinationSymbols.flush(renderer.getPixelRatio());
 
+        // Update 3D X-Ray Overlays (Batch Arcs + H3 Heatmap)
+        const elapsedSec = now / 1000;
+        updateBatchArcsOverlay(snap, p, locStoreId, elapsedSec);
+        updateH3HeatmapOverlay(snap, p, elapsedSec);
+
         // Selection ring + projected HTML labels (throttled every 3 frames for zero React overhead)
         const sel = p.selectedEntity;
         let selWorld: THREE.Vector3 | null = null;
@@ -1091,6 +1691,8 @@ export function BengaluruCity3D({
         onContextRestored,
       );
 
+      disposeGroupResources(batchArcsGroup);
+      disposeGroupResources(h3Group);
       environment.dispose();
       keyLight.shadow.dispose();
       // Release each geometry, material, texture and instance buffer once on

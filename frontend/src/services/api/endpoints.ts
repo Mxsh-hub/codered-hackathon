@@ -15,6 +15,7 @@ import type {
   DisruptionToggleResult,
   EconomicsPnlSummary,
   EconomicsPnlSummaryQuery,
+  EngineTraceResponse,
   GatewayHealth,
   IncidentEvaluateInput,
   IncidentEvaluateResult,
@@ -750,6 +751,19 @@ export const pulseApi = {
       `/api/v1/ops/${encodeURIComponent(sessionId)}/picker-queue`,
       {
         query: storeId !== undefined ? { store_id: storeId } : undefined,
+        signal,
+        timeoutMs: 6_000,
+      },
+    );
+  },
+
+  getEngineTrace(
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<EngineTraceResponse> {
+    return requestJson<EngineTraceResponse>(
+      `/api/v1/ops/${encodeURIComponent(sessionId)}/engine-trace`,
+      {
         signal,
         timeoutMs: 6_000,
       },

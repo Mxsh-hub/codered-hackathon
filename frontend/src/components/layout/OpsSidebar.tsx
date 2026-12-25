@@ -8,6 +8,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Compass,
+  Cpu,
   FlaskConical,
   LayoutDashboard,
   Package,
@@ -37,6 +38,7 @@ const SECTION_ICON: Record<OpsNavSection, typeof LayoutDashboard> = {
   "dark-stores": Store,
   alerts: BellRing,
   "simulation-lab": FlaskConical,
+  "engine-xray": Cpu,
   settings: Settings,
 };
 

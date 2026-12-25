@@ -827,7 +827,7 @@ class GatewaySessionManager:
                 update={"stochastic_fluctuations": merged_fluct}
             )
 
-        def _init_controller() -> DualLockstepController:
+        def _init_controller() -> Tuple[DualLockstepController, Optional[DispatchPlan]]:
             """Instantiate DualLockstepController and jump to initial_sim_min if set."""
             ctrl = DualLockstepController(
                 scenario=scenario_cfg,
@@ -836,11 +836,15 @@ class GatewaySessionManager:
                 session_id=req.session_id,
                 core_engine_url=self.core_engine_url,
             )
+            init_plan: Optional[DispatchPlan] = None
             if req.initial_sim_min > 0.0 and ctrl.mode != RuntimeMode.LIVE:
-                ctrl.jump_to_minute(req.initial_sim_min)
-            return ctrl
+                jump_res = ctrl.jump_to_minute(req.initial_sim_min)
+                raw_plan = jump_res.get("last_plan") if isinstance(jump_res, dict) else None
+                if isinstance(raw_plan, DispatchPlan):
+                    init_plan = raw_plan
+            return ctrl, init_plan
 
-        controller = await asyncio.to_thread(_init_controller)
+        controller, initial_plan = await asyncio.to_thread(_init_controller)
         session = ManagedSession(
             session_id=controller.session_id,
             controller=controller,
@@ -854,6 +858,10 @@ class GatewaySessionManager:
                 ticks_executed=controller._ticks_executed,
                 mode=controller.mode,
             ),
+            last_solver_latency_ms=(
+                float(initial_plan.solver_latency_ms) if initial_plan is not None else 0.0
+            ),
+            last_plan=initial_plan,
         )
 
         # Mirror initial snapshot, SKU stock ledgers, and obstacles into gateway StateStore
