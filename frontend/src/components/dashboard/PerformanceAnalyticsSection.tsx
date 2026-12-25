@@ -2,8 +2,14 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Database } from "lucide-react";
+import {
+  CfoUnitEconomicsCard,
+  type CfoObservedDeltas,
+  type EconomicsProvenance,
+} from "@/components/dashboard/CfoUnitEconomicsCard";
 import { cn } from "@/lib";
 import { VERIFIED_SC01_BENCHMARKS } from "@/services/mock/opsControlTower";
+import { VERIFIED_BENCHMARK_RESULTS } from "@/services/simulation/verifiedBenchmarks";
 import { usePulseOps } from "@/stores/PulseOpsContext";
 import type {
   DeliveryPerformanceBand,
@@ -19,6 +25,7 @@ interface PerformanceAnalyticsSectionProps {
   deliveryBands?: DeliveryPerformanceBand[];
   utilizationBands?: RiderUtilizationBand[];
   verifiedBenchmarks?: VerifiedBenchmarkMetric[];
+  showCfoCard?: boolean;
 }
 
 function readNum(
@@ -46,6 +53,7 @@ export function PerformanceAnalyticsSection({
   deliveryBands: propDeliveryBands,
   utilizationBands: propUtilizationBands,
   verifiedBenchmarks: propVerifiedBenchmarks,
+  showCfoCard = true,
 }: PerformanceAnalyticsSectionProps = {}) {
   const {
     snapshot,
@@ -266,6 +274,68 @@ export function PerformanceAnalyticsSection({
     return VERIFIED_SC01_BENCHMARKS;
   }, [propVerifiedBenchmarks, benchmarkJob, baselineKpis, snapshot.kpis]);
 
+  const activeBenchmarkMeta = useMemo<{
+    badge: string;
+    provenance: EconomicsProvenance;
+    deltas: CfoObservedDeltas;
+  }>(() => {
+    const latestCompleted =
+      benchmarkJob?.status === "completed" ? benchmarkJob.results[0] : null;
+    if (latestCompleted && latestCompleted.baseline_kpis) {
+      const bTot = readNum(latestCompleted.baseline_kpis, ["total_placed"], 1);
+      const pTot = readNum(latestCompleted.pulse_kpis, ["total_placed"], 1);
+      const bCan = readNum(latestCompleted.baseline_kpis, ["cancelled_stockout", "cancelled"]);
+      const pCan = readNum(latestCompleted.pulse_kpis, ["cancelled_stockout", "cancelled"]);
+      return {
+        badge: `Backend benchmark · ${latestCompleted.scenario_id} (Seed ${latestCompleted.seed})`,
+        provenance: "Synthetic Benchmark",
+        deltas: {
+          baselineCostPerOrderInr: readNum(latestCompleted.baseline_kpis, ["cost_per_order_inr", "cost_inr"]) || undefined,
+          rapidFlowCostPerOrderInr: readNum(latestCompleted.pulse_kpis, ["cost_per_order_inr", "cost_inr"]) || undefined,
+          baselineKmPerOrder: readNum(latestCompleted.baseline_kpis, ["km_per_order"]) || undefined,
+          rapidFlowKmPerOrder: readNum(latestCompleted.pulse_kpis, ["km_per_order"]) || undefined,
+          baselineSlaPct: readNum(latestCompleted.baseline_kpis, ["strict_10min_pct", "within_sla_pct", "sla_pct"]) || undefined,
+          rapidFlowSlaPct: readNum(latestCompleted.pulse_kpis, ["strict_10min_pct", "within_sla_pct", "sla_pct"]) || undefined,
+          baselineCancelRatePct: (bCan / Math.max(1, bTot)) * 100,
+          rapidFlowCancelRatePct: (pCan / Math.max(1, pTot)) * 100,
+          sourceLabel: `Python backend benchmark ${latestCompleted.scenario_id} (seed ${latestCompleted.seed})`,
+        },
+      };
+    }
+    if (baselineKpis) {
+      const p = snapshot.kpis;
+      const b = baselineKpis;
+      return {
+        badge:
+          connectionMode === "backend"
+            ? "Live dual-lockstep A/B stream"
+            : "Offline preview dual-stream",
+        provenance: connectionMode === "backend" ? "Live" : "Synthetic Benchmark",
+        deltas: {
+          baselineCostPerOrderInr: b.costPerOrderInr,
+          rapidFlowCostPerOrderInr: p.costPerOrderInr,
+          baselineKmPerOrder: b.kmPerOrder,
+          rapidFlowKmPerOrder: p.kmPerOrder,
+          baselineSlaPct: b.withinSlaPct,
+          rapidFlowSlaPct: p.withinSlaPct,
+          baselineCancelRatePct:
+            (b.cancelledStockout / Math.max(1, b.totalPlaced)) * 100,
+          rapidFlowCancelRatePct:
+            (p.cancelledStockout / Math.max(1, p.totalPlaced)) * 100,
+          sourceLabel:
+            connectionMode === "backend"
+              ? "Live lockstep Baseline vs. Rapid Flow telemetry"
+              : "Local browser preview comparison",
+        },
+      };
+    }
+    return {
+      badge: VERIFIED_BENCHMARK_RESULTS["SC-01"].dataSourceLabel,
+      provenance: "Synthetic Benchmark",
+      deltas: VERIFIED_BENCHMARK_RESULTS["SC-01"].cfoDefaults,
+    };
+  }, [benchmarkJob, baselineKpis, connectionMode, snapshot.kpis]);
+
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
 
   const chartWidth = 420;
@@ -325,7 +395,7 @@ export function PerformanceAnalyticsSection({
               Baseline vs. Rapid Flow performance
             </h2>
             <span className="rounded-full bg-ok-wash px-2.5 py-0.5 text-[11px] font-medium text-ok">
-              Verified benchmark · SC-01 (Seed 2026, 3,229 orders)
+              {activeBenchmarkMeta.badge}
             </span>
           </div>
           <span className="text-xs text-soft-dark">
@@ -682,6 +752,17 @@ export function PerformanceAnalyticsSection({
           </div>
         </div>
       </div>
+
+      {showCfoCard && (
+        <div className="border-t border-rule-dark pt-5">
+          <CfoUnitEconomicsCard
+            provenance={activeBenchmarkMeta.provenance}
+            deltas={activeBenchmarkMeta.deltas}
+            backendConnected={connectionMode === "backend"}
+            compact
+          />
+        </div>
+      )}
     </section>
   );
 }

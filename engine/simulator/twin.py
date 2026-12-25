@@ -314,6 +314,8 @@ class SimPyWorldTwin:
 
         self.dt_min: float = max(0.05, float(self.scenario.tick_sec) / 60.0)
         self.detour_factor: float = float(self.scenario.road_detour_factor)
+        self.routing_mode: str = f"haversine_{self.detour_factor:.2f}x"
+        self.osrm_active: bool = False
         self.safety: SafetyConstants = self._build_safety_constants()
         self.h3_grid: Tuple[str, ...] = tuple(cluster_h3_grid())
 
@@ -720,6 +722,7 @@ class SimPyWorldTwin:
                 "ambient_speed_kmh": self.safety.operating_speed_dry_kmh,
                 "scenario_id": self.scenario.scenario_id,
                 "seed": self.seed,
+                "routing_mode": self.routing_mode,
             },
         )
 
@@ -1836,11 +1839,16 @@ class SimPyWorldTwin:
                     target_stock[sid] -= 1
             self._dirty_stock_stores.add(assigned_store_id)
 
-        # Apply transparent Rain SLA & opt-in Flexible Slot Nudge for PULSE orders
-        base_sla = 14.0 if (is_pulse_intake and is_raining) else SLA_TARGET_MIN
-        if is_pulse_intake and flex_nudge_available and order.accepts_flex_nudge:
+        # Apply identical base Rain SLA clock to BOTH arms; track opt-in flex nudges transparently
+        base_sla = 14.0 if is_raining else SLA_TARGET_MIN
+        if (
+            is_pulse_intake
+            and flex_nudge_available
+            and flex_credit > 0.0
+            and order.accepts_flex_nudge
+        ):
             order.was_flex_nudged = True
-            order.nudge_credit_inr = flex_credit if flex_credit > 0.0 else 10.0
+            order.nudge_credit_inr = round(flex_credit, 2)
             order.promised_sla_min = base_sla + (flex_extra_min if flex_extra_min > 0 else 6)
         else:
             order.promised_sla_min = base_sla

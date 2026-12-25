@@ -1,5 +1,104 @@
 import { env, resolveApiBaseUrl } from "@/config/env";
 
+const AUTH_TOKEN_STORAGE_KEY = "rapidflow_auth_token";
+const API_KEY_STORAGE_KEY = "rapidflow_api_key";
+
+const memoryAuthFallback = new Map<string, string>();
+
+function normalizeBearerToken(raw: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim().replace(/^Bearer\s+/i, "").trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function normalizeSecret(raw: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function readStoredSecret(key: string): string | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+  try {
+    const fromSession = window.sessionStorage.getItem(key);
+    if (fromSession && fromSession.trim()) {
+      return fromSession.trim();
+    }
+    const fromLocal = window.localStorage.getItem(key);
+    if (fromLocal && fromLocal.trim()) {
+      return fromLocal.trim();
+    }
+    return null;
+  } catch {
+    return memoryAuthFallback.get(key) ?? null;
+  }
+}
+
+function writeStoredSecret(key: string, value: string | null): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  if (!value) {
+    memoryAuthFallback.delete(key);
+    try {
+      window.sessionStorage.removeItem(key);
+    } catch {
+      // ignore storage restrictions
+    }
+    try {
+      window.localStorage.removeItem(key);
+    } catch {
+      // ignore storage restrictions
+    }
+    return;
+  }
+
+  try {
+    window.sessionStorage.setItem(key, value);
+    memoryAuthFallback.delete(key);
+    try {
+      window.localStorage.removeItem(key);
+    } catch {
+      // ignore storage restrictions
+    }
+  } catch {
+    memoryAuthFallback.set(key, value);
+  }
+}
+
+export function setAuthToken(token: string | null): void {
+  writeStoredSecret(AUTH_TOKEN_STORAGE_KEY, normalizeBearerToken(token));
+}
+
+export function getAuthToken(): string | null {
+  return normalizeBearerToken(readStoredSecret(AUTH_TOKEN_STORAGE_KEY));
+}
+
+export function setApiKey(key: string | null): void {
+  writeStoredSecret(API_KEY_STORAGE_KEY, normalizeSecret(key));
+}
+
+export function getApiKey(): string | null {
+  return normalizeSecret(readStoredSecret(API_KEY_STORAGE_KEY));
+}
+
+function applyAuthHeaders(
+  headers: Record<string, string>,
+): Record<string, string> {
+  const token = getAuthToken();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+    return headers;
+  }
+  const apiKey = getApiKey();
+  if (apiKey) {
+    headers["X-API-Key"] = apiKey;
+  }
+  return headers;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly detail: unknown;
@@ -92,9 +191,9 @@ async function executeFetch(
   }
 
   try {
-    const headers: Record<string, string> = {
+    const headers: Record<string, string> = applyAuthHeaders({
       Accept: "application/json",
-    };
+    });
     let serializedBody: string | undefined;
     if (options.body !== undefined) {
       headers["Content-Type"] = "application/json";
@@ -187,4 +286,79 @@ export async function requestText(
     );
   }
   return text;
+}
+
+export async function requestMultipartJson<T>(
+  path: string,
+  formData: FormData,
+  opts: {
+    query?: Record<string, string | number | boolean | null | undefined>;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+  } = {},
+): Promise<T> {
+  const url = buildUrl(path, opts.query);
+  const timeoutMs = opts.timeoutMs ?? env.apiTimeoutMs;
+  const controller = new AbortController();
+  const timeoutId = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+
+  const onExternalAbort = () => controller.abort();
+  if (opts.signal) {
+    if (opts.signal.aborted) {
+      controller.abort();
+    } else {
+      opts.signal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: applyAuthHeaders({ Accept: "application/json" }),
+      body: formData,
+      signal: controller.signal,
+      cache: "no-store",
+    });
+  } catch (err) {
+    const message =
+      err instanceof Error && err.name === "AbortError"
+        ? `Request timed out after ${timeoutMs}ms (${path})`
+        : err instanceof Error
+          ? err.message
+          : "Network request failed";
+    throw new ApiError(message, {
+      status: 0,
+      detail: err,
+      url,
+      isNetworkError: true,
+    });
+  } finally {
+    globalThis.clearTimeout(timeoutId);
+    opts.signal?.removeEventListener("abort", onExternalAbort);
+  }
+
+  const text = await response.text();
+  let parsed: unknown = null;
+  if (text) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = text;
+    }
+  }
+  if (!response.ok) {
+    throw new ApiError(
+      extractErrorMessage(
+        parsed,
+        `HTTP ${response.status} ${response.statusText}`,
+      ),
+      {
+        status: response.status,
+        detail: parsed,
+        url,
+      },
+    );
+  }
+  return parsed as T;
 }

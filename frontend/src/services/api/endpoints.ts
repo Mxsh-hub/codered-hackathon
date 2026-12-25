@@ -1,4 +1,4 @@
-import { env } from "@/config/env";
+import { env, resolveApiBaseUrl } from "@/config/env";
 import type {
   ActiveObstacleItem,
   BenchmarkRunInput,
@@ -13,7 +13,11 @@ import type {
   DbHealthStatus,
   DisruptionToggleInput,
   DisruptionToggleResult,
+  EconomicsPnlSummary,
+  EconomicsPnlSummaryQuery,
   GatewayHealth,
+  IncidentEvaluateInput,
+  IncidentEvaluateResult,
   ObstacleCreateInput,
   ObstacleListResult,
   ObstaclePatchInput,
@@ -24,6 +28,7 @@ import type {
   PersistRunResult,
   PlaceOrderInput,
   PlaceOrderResult,
+  ReplayCompactReport,
   RiderIncidentDbItem,
   RiderTelemetryDbItem,
   RiderTelemetryInput,
@@ -34,9 +39,22 @@ import type {
   SkuSubstituteDbItem,
   StoreInventoryInput,
   StoreInventoryResult,
+  TenantCostConfig,
   TickTelemetryPoint,
 } from "@/types";
-import { requestJson, requestText } from "./client";
+import { requestJson, requestMultipartJson, requestText } from "./client";
+import type {
+  CfoPnlApiResponse,
+  CityConfigItem,
+  CreateCityInput,
+  PickerQueueResponse,
+  PitchStoryboardResponse,
+  ReplayJobResponse,
+  ReplayPresetItem,
+  ShiftForecastResponse,
+  UnitEconomicsRequestPayload,
+  UploadCityStoresInput,
+} from "@/types";
 
 export const pulseApi = {
   // -------------------------------------------------------------------------
@@ -469,21 +487,272 @@ export const pulseApi = {
   },
 
   // -------------------------------------------------------------------------
-  // Operations Copilot (OpenRouter Nemotron / Gemini + Read-Only DB Views)
+  // BYO-CSV Replay & Editable CFO Unit Economics
+  // -------------------------------------------------------------------------
+  calculateUnitEconomics(
+    req: UnitEconomicsRequestPayload,
+    signal?: AbortSignal,
+  ): Promise<CfoPnlApiResponse> {
+    return requestJson<CfoPnlApiResponse>("/api/v1/replay/unit-economics", {
+      method: "POST",
+      body: req,
+      signal,
+    });
+  },
+
+  listReplayPresets(signal?: AbortSignal): Promise<ReplayPresetItem[]> {
+    return requestJson<ReplayPresetItem[]>("/api/v1/replay/presets", {
+      signal,
+      timeoutMs: 8_000,
+    });
+  },
+
+  runReplayPreset(
+    presetId: string,
+    opts: { presetSeed?: number; maxDurationMin?: number } = {},
+    signal?: AbortSignal,
+  ): Promise<ReplayJobResponse> {
+    return requestJson<ReplayJobResponse>(
+      `/api/v1/replay/presets/${encodeURIComponent(presetId)}/run`,
+      {
+        method: "POST",
+        query: {
+          preset_seed: opts.presetSeed,
+          max_duration_min: opts.maxDurationMin,
+        },
+        signal,
+      },
+    );
+  },
+
+  uploadReplayFile(
+    file: File,
+    opts: { presetSeed?: number; maxDurationMin?: number } = {},
+    signal?: AbortSignal,
+  ): Promise<ReplayJobResponse> {
+    const fd = new FormData();
+    fd.append("file", file);
+    if (opts.presetSeed !== undefined) {
+      fd.append("preset_seed", String(opts.presetSeed));
+    }
+    if (opts.maxDurationMin !== undefined) {
+      fd.append("max_duration_min", String(opts.maxDurationMin));
+    }
+    return requestMultipartJson<ReplayJobResponse>("/api/v1/replay/upload", fd, {
+      timeoutMs: env.benchmarkTimeoutMs,
+      signal,
+    });
+  },
+
+  listReplayJobs(signal?: AbortSignal): Promise<ReplayJobResponse[]> {
+    return requestJson<ReplayJobResponse[]>("/api/v1/replay/jobs", { signal });
+  },
+
+  getReplayJob(
+    jobId: string,
+    signal?: AbortSignal,
+  ): Promise<ReplayJobResponse> {
+    return requestJson<ReplayJobResponse>(
+      `/api/v1/replay/jobs/${encodeURIComponent(jobId)}`,
+      { signal },
+    );
+  },
+
+  getReplayReport(
+    jobId: string,
+    signal?: AbortSignal,
+  ): Promise<ReplayCompactReport> {
+    return requestJson<ReplayCompactReport>(
+      `/api/v1/replay/${encodeURIComponent(jobId)}/report`,
+      { signal },
+    );
+  },
+
+  getReplayDownloadUrl(
+    jobId: string,
+    format: "json" | "csv" = "json",
+  ): string {
+    const base = resolveApiBaseUrl();
+    return `${base}/api/v1/replay/${encodeURIComponent(jobId)}/download?format=${encodeURIComponent(format)}`;
+  },
+
+  downloadReplay(
+    jobId: string,
+    format: "json" | "csv" = "json",
+    signal?: AbortSignal,
+  ): Promise<string> {
+    return requestText(
+      `/api/v1/replay/${encodeURIComponent(jobId)}/download`,
+      {
+        query: { format },
+        signal,
+      },
+    );
+  },
+
+  getEconomicsPnlSummary(
+    query: EconomicsPnlSummaryQuery = {},
+    signal?: AbortSignal,
+  ): Promise<EconomicsPnlSummary> {
+    return requestJson<EconomicsPnlSummary>("/api/v1/economics/pnl-summary", {
+      query: {
+        replay_job_id: query.replay_job_id,
+        session_id: query.session_id,
+        realized_capture_pct: query.realized_capture_pct,
+        stores_count: query.stores_count,
+        orders_per_store_per_day: query.orders_per_store_per_day,
+        currency_code: query.currency_code,
+      },
+      signal,
+    });
+  },
+
+  getTenantCostConfig(signal?: AbortSignal): Promise<TenantCostConfig> {
+    return requestJson<TenantCostConfig>("/api/v1/economics/cost-config", {
+      signal,
+    });
+  },
+
+  updateTenantCostConfig(
+    cfg: Partial<TenantCostConfig>,
+    signal?: AbortSignal,
+  ): Promise<TenantCostConfig> {
+    return requestJson<TenantCostConfig>("/api/v1/economics/cost-config", {
+      method: "PUT",
+      body: cfg,
+      signal,
+    });
+  },
+
+  // -------------------------------------------------------------------------
+  // Operations Copilot (Gemini Decision 2 + Optional Deep Explain Narrative)
   // -------------------------------------------------------------------------
   queryCopilot(
     req: CopilotQueryInput,
     signal?: AbortSignal,
   ): Promise<CopilotQueryResult> {
+    const deepExplain = Boolean(req.deep_explain || req.mode === "deep-explain");
     return requestJson<CopilotQueryResult>("/api/v1/ops/copilot/query", {
       method: "POST",
       body: {
         session_id: req.session_id,
         question: req.question,
         include_baseline_comparison: req.include_baseline_comparison ?? true,
+        mode: deepExplain ? "deep-explain" : "decision-2",
+        deep_explain: deepExplain,
+        incident_photo_base64: req.incident_photo_base64 ?? undefined,
+        incident_photo_mime_type: req.incident_photo_mime_type ?? "image/jpeg",
       },
-      timeoutMs: env.copilotTimeoutMs,
+      timeoutMs: deepExplain ? env.copilotTimeoutMs : env.decisionTimeoutMs,
       signal,
     });
+  },
+
+  evaluateIncident(
+    req: IncidentEvaluateInput,
+    signal?: AbortSignal,
+  ): Promise<IncidentEvaluateResult> {
+    return requestJson<IncidentEvaluateResult>(
+      "/api/v1/ops/copilot/evaluate-incident",
+      {
+        method: "POST",
+        body: {
+          session_id: req.session_id,
+          incident_photo_base64: req.incident_photo_base64,
+          incident_photo_mime_type: req.incident_photo_mime_type,
+          note: req.note ?? "",
+          rider_id: req.rider_id,
+          order_id: req.order_id,
+        },
+        timeoutMs: env.decisionTimeoutMs,
+        signal,
+      },
+    );
+  },
+
+  // -------------------------------------------------------------------------
+  // Phase 4: Multi-City Tenants, Pitch Storyboard, Shift Forecast & Picker
+  // -------------------------------------------------------------------------
+  listCities(signal?: AbortSignal): Promise<CityConfigItem[]> {
+    return requestJson<CityConfigItem[]>("/api/v1/tenants/cities", {
+      signal,
+      timeoutMs: 6_000,
+    });
+  },
+
+  createCity(
+    req: CreateCityInput,
+    signal?: AbortSignal,
+  ): Promise<CityConfigItem> {
+    return requestJson<CityConfigItem>("/api/v1/tenants/cities", {
+      method: "POST",
+      body: req,
+      signal,
+    });
+  },
+
+  uploadCityStores(
+    req: UploadCityStoresInput,
+    signal?: AbortSignal,
+  ): Promise<CityConfigItem> {
+    const fd = new FormData();
+    fd.append("file", req.file);
+    fd.append("city_id", req.city_id);
+    fd.append("display_name", req.display_name);
+    if (req.circuity_factor !== undefined) {
+      fd.append("circuity_factor", String(req.circuity_factor));
+    }
+    if (req.timezone !== undefined) {
+      fd.append("timezone", req.timezone);
+    }
+    return requestMultipartJson<CityConfigItem>(
+      "/api/v1/tenants/cities/upload",
+      fd,
+      {
+        timeoutMs: env.benchmarkTimeoutMs,
+        signal,
+      },
+    );
+  },
+
+  getPitchStoryboard(
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<PitchStoryboardResponse> {
+    return requestJson<PitchStoryboardResponse>(
+      `/api/v1/ops/${encodeURIComponent(sessionId)}/pitch-storyboard`,
+      {
+        signal,
+        timeoutMs: 6_000,
+      },
+    );
+  },
+
+  getShiftForecast(
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<ShiftForecastResponse> {
+    return requestJson<ShiftForecastResponse>(
+      `/api/v1/ops/${encodeURIComponent(sessionId)}/shift-forecast`,
+      {
+        signal,
+        timeoutMs: 6_000,
+      },
+    );
+  },
+
+  getPickerQueue(
+    sessionId: string,
+    storeId?: number,
+    signal?: AbortSignal,
+  ): Promise<PickerQueueResponse> {
+    return requestJson<PickerQueueResponse>(
+      `/api/v1/ops/${encodeURIComponent(sessionId)}/picker-queue`,
+      {
+        query: storeId !== undefined ? { store_id: storeId } : undefined,
+        signal,
+        timeoutMs: 6_000,
+      },
+    );
   },
 };

@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertTriangle,
   Bike,
@@ -17,6 +18,8 @@ import { cn } from "@/lib";
 import { buildStoreInventoryRows } from "@/services/simulation/operationalAdapter";
 import { LOCALITY_FILTERS } from "@/services/simulation/scenarios";
 import { usePulseOps } from "@/stores/PulseOpsContext";
+
+const RF_EASE = [0.22, 1, 0.36, 1] as const;
 
 export function DarkStoresModule() {
   const {
@@ -120,7 +123,12 @@ export function DarkStoresModule() {
   return (
     <div className="space-y-4">
       {/* Locality Selector Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-rule-dark bg-panel-dark px-4 py-3 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
+      <motion.div
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.22, ease: RF_EASE }}
+        className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-rule-dark bg-panel-dark px-4 py-3 shadow-[0_1px_2px_rgba(25,44,38,0.04)]"
+      >
         <div className="flex flex-wrap items-center gap-2">
           <MapPin className="h-4 w-4 text-pulse" />
           <span className="text-[13px] font-medium text-surface">Locality:</span>
@@ -149,11 +157,11 @@ export function DarkStoresModule() {
         <span className="text-[12px] text-soft-dark">
           Dedicated store fulfillment &amp; inventory workspace
         </span>
-      </div>
+      </motion.div>
 
       {/* Store Directory Grid */}
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-5">
-        {visibleStores.map((st) => {
+        {visibleStores.map((st, idx) => {
           const isSelected = activeStore?.id === st.id;
           const loadPct = Math.round(st.pickerUtilization * 100);
           const isOverloaded = st.queueCount >= 8 || loadPct >= 85;
@@ -173,15 +181,20 @@ export function DarkStoresModule() {
           ).length;
 
           return (
-            <button
+            <motion.button
               key={st.id}
               type="button"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.24, delay: idx * 0.04, ease: RF_EASE }}
+              whileHover={{ y: -2 }}
+              whileTap={{ scale: 0.985 }}
               onClick={() => setSelectedStoreId(st.id)}
               className={cn(
-                "rounded-[14px] border p-4 text-left shadow-[0_1px_2px_rgba(25,44,38,0.04)] transition-colors",
+                "rounded-[14px] border p-4 text-left shadow-[0_1px_2px_rgba(25,44,38,0.04)] transition-all duration-200",
                 isSelected
-                  ? "border-forest bg-mint/65 ring-1 ring-forest"
-                  : "border-rule-dark bg-panel-dark hover:border-soft-dark",
+                  ? "border-pulse bg-mint/65 shadow-[0_8px_20px_rgba(229,173,72,0.16)] ring-2 ring-pulse/55"
+                  : "border-rule-dark bg-panel-dark hover:border-forest/60 hover:shadow-[0_6px_16px_rgba(25,44,38,0.06)]",
               )}
             >
               <div className="flex items-start justify-between gap-2">
@@ -229,17 +242,25 @@ export function DarkStoresModule() {
                   </dd>
                 </div>
               </dl>
-            </button>
+            </motion.button>
           );
         })}
       </div>
 
       {/* Individual Dark Store Workspace */}
+      <AnimatePresence mode="wait">
       {activeStore && storeDetails && (
-        <div className="space-y-4">
+        <motion.div
+          key={`store-detail-${activeStore.id}`}
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -6 }}
+          transition={{ duration: 0.22, ease: RF_EASE }}
+          className="space-y-4"
+        >
           <div className="flex flex-wrap items-center justify-between gap-4 rounded-[14px] border border-rule-dark bg-panel-dark p-5 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
             <div className="flex items-start gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-[6px] border border-rule-dark bg-track-dark text-pulse">
+              <div className="flex h-10 w-10 items-center justify-center rounded-[10px] border border-rule-dark bg-track-dark text-pulse">
                 <Store className="h-5 w-5" />
               </div>
               <div>
@@ -433,7 +454,7 @@ export function DarkStoresModule() {
                   ({ store, roadKm, canAcceptFailover }) => (
                     <div
                       key={store.id}
-                      className="flex items-center justify-between rounded-[6px] border border-rule-dark bg-track-dark px-3 py-2 text-[13px]"
+                      className="flex items-center justify-between rounded-[10px] border border-rule-dark bg-track-dark px-3 py-2 text-[13px] transition-colors hover:border-forest/40"
                     >
                       <div>
                         <p className="font-medium text-surface">
@@ -460,7 +481,7 @@ export function DarkStoresModule() {
                 )}
               </div>
 
-              <div className="space-y-2.5 rounded-[6px] border border-rule-dark bg-panel-dark p-4">
+              <div className="space-y-2.5 rounded-[14px] border border-rule-dark bg-panel-dark p-4 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
                 <div className="flex items-center justify-between border-b border-rule-dark pb-2">
                   <span className="inline-flex items-center gap-1.5 font-display text-[15px] font-semibold text-surface">
                     <Bike className="h-4 w-4 text-teal-text" />
@@ -524,8 +545,9 @@ export function DarkStoresModule() {
               </div>
             </div>
           </div>
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
     </div>
   );
 }

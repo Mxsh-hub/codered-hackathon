@@ -13,8 +13,10 @@ frontend/.env*
 !frontend/.env.example
 *.pem
 *.key
+.vercel/
 
 # Next.js build artifacts
+.next/
 frontend/.next/
 frontend/.turbo/
 frontend/out/
@@ -23,13 +25,28 @@ frontend/next-env.d.ts
 
 # Python & test artifacts
 .venv/
+venv/
 __pycache__/
 *.py[cod]
 *.egg-info/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.coverage
+htmlcov/
 results/
+
+# Local databases, temp & OS artifacts
+*.db
+*.sqlite
+*.sqlite3
+data/uploads/
+tmp/
+*.tmp
+*.swp
+Thumbs.db
+supabase/.temp/
+supabase/.branches/
 
 # Editor settings
 .vscode/

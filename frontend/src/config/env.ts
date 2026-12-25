@@ -59,6 +59,7 @@ export const env = {
   initialDemoMinute: 0,
   localFallbackDemoMinute: 708,
   apiTimeoutMs: 45_000,
+  decisionTimeoutMs: 12_000,
   copilotTimeoutMs: 65_000,
   benchmarkTimeoutMs: 30_000,
   wsReconnectBaseMs: 800,

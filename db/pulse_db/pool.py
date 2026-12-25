@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import ssl
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
@@ -12,6 +13,7 @@ from .config import DatabaseSettings, get_settings, validate_schema_name
 
 _pool: asyncpg.Pool | None = None
 _active_schema: str = "pulse"
+_TENANT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$")
 
 
 def _build_ssl_ctx(dsn: str) -> ssl.SSLContext | str | bool:
@@ -90,9 +92,35 @@ def qualify_table(table: str, schema: str | None = None) -> str:
     return f"{target_schema}.{table}"
 
 
+def validate_tenant_id(tenant_id: str) -> str:
+    """Validate a tenant identifier before binding it to `app.tenant_id`."""
+    if not isinstance(tenant_id, str):
+        raise ValueError(f"Invalid tenant_id: {tenant_id!r}")
+    cleaned = tenant_id.strip()
+    if not _TENANT_ID_RE.match(cleaned):
+        raise ValueError(f"Invalid tenant_id: {tenant_id!r}")
+    return cleaned
+
+
+async def set_tenant_context(conn: asyncpg.Connection, tenant_id: str) -> str:
+    """Bind tenant_id to the current Postgres transaction via `app.tenant_id`."""
+    validated = validate_tenant_id(tenant_id)
+    await conn.execute("SELECT set_config('app.tenant_id', $1, true)", validated)
+    return validated
+
+
 @asynccontextmanager
-async def acquire_connection(pool: asyncpg.Pool | None = None) -> AsyncIterator[asyncpg.Connection]:
-    """Acquire a connection from the explicit or global pool."""
+async def acquire_connection(
+    pool: asyncpg.Pool | None = None,
+    *,
+    tenant_id: str | None = None,
+) -> AsyncIterator[asyncpg.Connection]:
+    """Acquire a connection from the explicit or global pool, optionally scoping RLS tenant."""
     target_pool = pool or get_pool()
     async with target_pool.acquire() as conn:
-        yield conn
+        if tenant_id is not None:
+            async with conn.transaction():
+                await set_tenant_context(conn, tenant_id)
+                yield conn
+        else:
+            yield conn

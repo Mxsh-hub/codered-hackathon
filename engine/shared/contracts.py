@@ -86,6 +86,8 @@ class DarkStoreState(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     store_id: int = Field(ge=0)
+    tenant_id: str = "default"
+    city_id: str = "blr-se"
     code: str
     name: str
     zone: str
@@ -118,6 +120,8 @@ class RiderState(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     rider_id: int = Field(ge=0)
+    tenant_id: str = "default"
+    city_id: str = "blr-se"
     name: str = ""
     home_store_id: int = Field(default=0, ge=0)
     shift_start_min: float = 0.0
@@ -176,6 +180,8 @@ class OrderEvent(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     order_id: int = Field(ge=0)
+    tenant_id: str = "default"
+    city_id: str = "blr-se"
     placed_min: float = Field(ge=0.0)
     x_km: float
     z_km: float
@@ -220,6 +226,7 @@ class ActiveObstacle(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     obstacle_id: str
+    tenant_id: str = "default"
     obstacle_type: ObstacleType
     severity: float = Field(default=1.0, ge=0.0)
     start_min: float
@@ -237,6 +244,8 @@ class DomainEvent(BaseModel):
     event_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     event_type: DomainEventType
     session_id: str
+    tenant_id: str = "default"
+    city_id: str = "blr-se"
     sim_min: float = Field(ge=0.0)
     timestamp_utc: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     source: str = "world"
@@ -249,6 +258,8 @@ class WorldSnapshot(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     session_id: str
+    tenant_id: str = "default"
+    city_id: str = "blr-se"
     runtime_mode: RuntimeMode = RuntimeMode.SIMULATION
     sim_min: float = Field(ge=0.0)
     clock: str = "07:00:00"
@@ -321,6 +332,8 @@ class DispatchPlan(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     session_id: str
+    tenant_id: str = "default"
+    city_id: str = "blr-se"
     sim_min: float = Field(ge=0.0)
     regime: OperationalRegime = OperationalRegime.NORMAL
     assignments: List[BatchAssignment] = Field(default_factory=list)

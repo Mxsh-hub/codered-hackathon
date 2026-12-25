@@ -10,6 +10,7 @@ import uvicorn
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
+from api.auth import TenantAuthMiddleware
 from api.routes import (
     benchmarks_router,
     chaos_router,
@@ -19,6 +20,10 @@ from api.routes import (
     live_router,
     ops_router,
 )
+from api.routes.dry_run import router as dry_run_router
+from api.routes.economics import router as economics_router
+from api.routes.replay import router as replay_router
+from api.routes.tenants import router as tenants_router
 from api.session_manager import GatewaySessionManager, SessionNotFoundError
 from db.pulse_db.config import get_settings as get_db_settings
 from db.pulse_db.pool import close_pool, init_pool
@@ -100,6 +105,8 @@ def create_app(
     api.state.session_manager = manager
     api.state.db_connected = False
 
+    # Auth middleware sits inside CORSMiddleware so 401 responses still carry CORS headers.
+    api.add_middleware(TenantAuthMiddleware)
     cors_origins = _parse_cors_origins(settings.CORS_ORIGINS)
     api.add_middleware(
         CORSMiddleware,
@@ -116,6 +123,10 @@ def create_app(
     api.include_router(benchmarks_router)
     api.include_router(copilot_router)
     api.include_router(db_router)
+    api.include_router(replay_router)
+    api.include_router(economics_router)
+    api.include_router(dry_run_router)
+    api.include_router(tenants_router)
 
     @api.get("/health")
     async def health() -> Dict[str, Any]:

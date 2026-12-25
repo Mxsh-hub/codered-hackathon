@@ -52,6 +52,8 @@ import type {
   CopilotQueryResult,
   DbHealthStatus,
   GatewayHealth,
+  IncidentEvaluateInput,
+  IncidentEvaluateResult,
   ObstacleCreateInput,
   OperatorOverrideInput,
   OpsNavSection,
@@ -1114,10 +1116,17 @@ export function PulseOpsProvider({
     async (
       question: string,
       includeBaselineComparison = true,
+      opts?: {
+        deepExplain?: boolean;
+        incidentPhotoBase64?: string | null;
+        incidentPhotoMimeType?: string;
+      },
     ): Promise<CopilotQueryResult | null> => {
       const trimmed = question.trim();
       if (!trimmed) return null;
 
+      const deepExplain = Boolean(opts?.deepExplain);
+      const hasPhoto = Boolean(opts?.incidentPhotoBase64);
       const exchangeId = `copilot-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       const timestampIso = new Date().toISOString();
 
@@ -1128,6 +1137,10 @@ export function PulseOpsProvider({
           session_id: sessionIdRef.current ?? undefined,
           question: trimmed,
           include_baseline_comparison: includeBaselineComparison,
+          mode: deepExplain ? "deep-explain" : "decision-2",
+          deep_explain: deepExplain,
+          incident_photo_base64: opts?.incidentPhotoBase64 ?? undefined,
+          incident_photo_mime_type: opts?.incidentPhotoMimeType ?? "image/jpeg",
         });
         setCopilotMessages((prev) => [
           ...prev,
@@ -1135,6 +1148,8 @@ export function PulseOpsProvider({
             id: exchangeId,
             question: trimmed,
             timestampIso,
+            hasPhoto,
+            deepExplain,
             result,
             error: null,
           },
@@ -1152,7 +1167,70 @@ export function PulseOpsProvider({
             id: exchangeId,
             question: trimmed,
             timestampIso,
+            hasPhoto,
+            deepExplain,
             result: null,
+            error: msg,
+          },
+        ]);
+        return null;
+      } finally {
+        setCopilotLoading(false);
+      }
+    },
+    [],
+  );
+
+  const evaluateIncidentPhoto = useCallback(
+    async (
+      req: IncidentEvaluateInput,
+    ): Promise<IncidentEvaluateResult | null> => {
+      if (!req.incident_photo_base64.trim()) return null;
+
+      const trimmedNote = req.note?.trim();
+      const label = trimmedNote
+        ? `Inspect incident photo: ${trimmedNote}`
+        : "Inspect attached incident photo";
+      const exchangeId = `incident-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const timestampIso = new Date().toISOString();
+
+      setCopilotLoading(true);
+      setCopilotError(null);
+      try {
+        const incidentResult = await pulseApi.evaluateIncident({
+          ...req,
+          session_id: req.session_id ?? sessionIdRef.current ?? undefined,
+        });
+        setCopilotMessages((prev) => [
+          ...prev,
+          {
+            id: exchangeId,
+            question: label,
+            timestampIso,
+            hasPhoto: true,
+            deepExplain: false,
+            result: null,
+            incidentResult,
+            error: null,
+          },
+        ]);
+        return incidentResult;
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : "Incident photo inspection failed";
+        setCopilotError(msg);
+        setCopilotMessages((prev) => [
+          ...prev,
+          {
+            id: exchangeId,
+            question: label,
+            timestampIso,
+            hasPhoto: true,
+            deepExplain: false,
+            result: null,
+            incidentResult: null,
             error: msg,
           },
         ]);
@@ -1258,6 +1336,7 @@ export function PulseOpsProvider({
     copilotLoading,
     copilotError,
     askCopilot,
+    evaluateIncidentPhoto,
     clearCopilotHistory,
   };
 

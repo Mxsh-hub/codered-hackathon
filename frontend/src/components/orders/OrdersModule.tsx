@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertTriangle,
   ArrowRight,
@@ -24,6 +25,8 @@ import {
 import { LOCALITY_FILTERS } from "@/services/simulation/scenarios";
 import type { ActiveOrderState } from "@/services/simulation/types";
 import { usePulseOps } from "@/stores/PulseOpsContext";
+
+const RF_EASE = [0.22, 1, 0.36, 1] as const;
 
 type OrderFilterMode =
   | "ALL"
@@ -284,7 +287,10 @@ export function OrdersModule() {
       </div>
 
       {/* 2. Visual Fulfilment Pipeline (Primary Top Process Centrepiece) */}
-      <section
+      <motion.section
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.24, ease: RF_EASE }}
         aria-label="Order fulfilment stages pipeline"
         className="rounded-[14px] border border-rule-dark bg-panel-dark p-5 shadow-[0_1px_2px_rgba(25,44,38,0.04)]"
       >
@@ -344,16 +350,21 @@ export function OrdersModule() {
 
             return (
               <div key={step.filterKey} className="relative flex items-stretch">
-                <button
+                <motion.button
                   type="button"
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.22, delay: idx * 0.04, ease: RF_EASE }}
+                  whileHover={{ y: -2 }}
+                  whileTap={{ scale: 0.985 }}
                   onClick={() =>
                     setFilterMode(isSelected ? "ALL" : step.filterKey)
                   }
                   className={cn(
-                    "flex w-full flex-col justify-between rounded-[12px] border p-3.5 text-left transition-colors",
+                    "flex w-full flex-col justify-between rounded-[12px] border p-3.5 text-left transition-all duration-200",
                     isSelected
-                      ? "border-forest bg-mint/75 ring-1 ring-forest"
-                      : "border-rule-dark bg-track-dark/65 hover:border-soft-dark hover:bg-track-dark",
+                      ? "border-forest bg-mint/75 shadow-[0_6px_16px_rgba(32,45,41,0.08)] ring-1 ring-forest"
+                      : "border-rule-dark bg-track-dark/65 hover:border-soft-dark hover:bg-track-dark hover:shadow-[0_4px_12px_rgba(25,44,38,0.05)]",
                   )}
                 >
                   <div>
@@ -389,7 +400,7 @@ export function OrdersModule() {
                       ))}
                     </div>
                   )}
-                </button>
+                </motion.button>
 
                 {idx < PIPELINE_STEPS.length - 1 && (
                   <ArrowRight
@@ -401,10 +412,13 @@ export function OrdersModule() {
             );
           })}
         </div>
-      </section>
+      </motion.section>
 
       {/* 3. Exceptions & Disruption Strip (Muted Mint / Terracotta highlight) */}
-      <section
+      <motion.section
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.24, delay: 0.08, ease: RF_EASE }}
         aria-label="Order exceptions and disruption summary"
         className="rounded-[14px] border border-rule-dark bg-mint p-4 shadow-[0_1px_2px_rgba(25,44,38,0.04)]"
       >
@@ -485,10 +499,15 @@ export function OrdersModule() {
             </span>
           </div>
         </div>
-      </section>
+      </motion.section>
 
       {/* 4. Order Directory Table & 5. Order Detail Drawer */}
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+      <motion.div
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.24, delay: 0.12, ease: RF_EASE }}
+        className="grid grid-cols-1 gap-4 xl:grid-cols-12"
+      >
         <div
           className={cn(
             "overflow-hidden rounded-[14px] border border-rule-dark bg-panel-dark shadow-[0_1px_2px_rgba(25,44,38,0.04)]",
@@ -592,8 +611,9 @@ export function OrdersModule() {
                         key={ord.id}
                         onClick={() => setSelectedOrderId(ord.id)}
                         className={cn(
-                          "cursor-pointer transition-colors hover:bg-track-dark/70",
-                          selected && "bg-mint/45",
+                          "cursor-pointer transition-all duration-150 hover:bg-track-dark/80",
+                          selected &&
+                            "bg-mint/50 shadow-[inset_3px_0_0_#E5AD48]",
                         )}
                       >
                         <td className="px-4 py-3.5 font-semibold tabular-nums text-surface">
@@ -685,8 +705,16 @@ export function OrdersModule() {
         </div>
 
         {/* 5. Order Detail Drawer */}
-        {inspectedOrder && (
-          <aside className="space-y-4 rounded-[14px] border border-rule-dark bg-panel-dark p-5 shadow-[0_1px_2px_rgba(25,44,38,0.04)] xl:col-span-4">
+        <AnimatePresence mode="wait">
+          {inspectedOrder && (
+            <motion.aside
+              key={`order-drawer-${inspectedOrder.ord.id}`}
+              initial={{ opacity: 0, x: 14 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: 10 }}
+              transition={{ duration: 0.22, ease: RF_EASE }}
+              className="space-y-4 rounded-[14px] border border-rule-dark bg-panel-dark p-5 shadow-[0_8px_24px_rgba(25,44,38,0.06)] xl:col-span-4"
+            >
             <div className="flex items-start justify-between border-b border-rule-dark pb-3">
               <div>
                 <span className="text-[12px] font-medium text-amber-text">
@@ -839,14 +867,15 @@ export function OrdersModule() {
               onClick={() =>
                 viewEntityOnMap({ type: "order", id: inspectedOrder.ord.id })
               }
-              className="flex h-9 w-full items-center justify-center gap-1.5 rounded-[9px] border border-rule-dark bg-track-dark text-[13px] font-medium text-surface transition-colors hover:border-forest"
+              className="flex h-9 w-full items-center justify-center gap-1.5 rounded-[9px] border border-rule-dark bg-track-dark text-[13px] font-medium text-surface transition-colors hover:border-forest active:scale-[0.99]"
             >
               <Compass className="h-3.5 w-3.5 text-teal-text" />
               View route context on live map
             </button>
-          </aside>
-        )}
-      </div>
+          </motion.aside>
+          )}
+        </AnimatePresence>
+      </motion.div>
 
       <CustomerOrderDemoModal
         open={demoModalOpen}

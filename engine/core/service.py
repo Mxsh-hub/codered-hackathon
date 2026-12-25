@@ -41,6 +41,10 @@ from engine.shared.geo import (
     local_km_to_latlon,
 )
 from engine.shared.ports import (
+    CatalogProvider,
+    CityProfileProvider,
+    DefaultCatalogProvider,
+    DefaultCityProfileProvider,
     EventBus,
     InMemoryEventBus,
     InMemoryStateStore,
@@ -48,6 +52,7 @@ from engine.shared.ports import (
     RedisStateStore,
     RoutingProvider,
     StateStore,
+    TenantSafetyAndCostConfig,
 )
 
 
@@ -60,6 +65,8 @@ class CreateSessionRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     session_id: Optional[str] = None
+    tenant_id: Optional[str] = None
+    city_id: Optional[str] = None
     runtime_mode: RuntimeMode = RuntimeMode.HYBRID
     sim_min: float = Field(default=0.0, ge=0.0)
     clock: str = "07:00:00"
@@ -188,22 +195,50 @@ class _ServiceRuntime:
         state_store: Optional[StateStore],
         event_bus: Optional[EventBus],
         routing_provider: Optional[RoutingProvider],
+        catalog_provider: Optional[CatalogProvider] = None,
+        city_profile_provider: Optional[CityProfileProvider] = None,
+        tenant_config: Optional[TenantSafetyAndCostConfig] = None,
+        tenant_id: Optional[str] = None,
     ) -> None:
         """Initialize service ports, PULSE engine, and per-session state registries."""
+        self.tenant_id: str = tenant_id or settings.DEFAULT_TENANT_ID
+        self.tenant_config: TenantSafetyAndCostConfig = (
+            tenant_config or TenantSafetyAndCostConfig(tenant_id=self.tenant_id)
+        )
+        self.catalog_provider: CatalogProvider = (
+            catalog_provider or DefaultCatalogProvider()
+        )
+        self.city_profile_provider: CityProfileProvider = (
+            city_profile_provider or DefaultCityProfileProvider()
+        )
+        default_profile = self.city_profile_provider.get_profile()
+
         self.explicit_state_store = state_store is not None
         self.explicit_event_bus = event_bus is not None
         self.state_store: StateStore = state_store or InMemoryStateStore()
         self.event_bus: EventBus = event_bus or InMemoryEventBus()
-        self.routing_provider: RoutingProvider = routing_provider or OsrmRoutingProvider()
+        self.routing_provider: RoutingProvider = routing_provider or OsrmRoutingProvider(
+            base_url=default_profile.routing_url or settings.OSRM_BASE_URL,
+            detour_factor=default_profile.detour_factor,
+        )
         self.engine = PulseCoreEngine(
             solver_cap_ms=settings.SOLVER_WALL_CLOCK_CAP_MS,
             routing_provider=self.routing_provider,
+            catalog_provider=self.catalog_provider,
+            city_profile_provider=self.city_profile_provider,
+            tenant_config=self.tenant_config,
+            tenant_id=self.tenant_id,
         )
         self.redis_client: Optional[aioredis.Redis] = None
         self.active_sessions: set[str] = set()
         self.deleted_sessions: set[str] = set()
+        self.session_tenants: Dict[str, str] = {}
         self.session_overrides: Dict[str, Dict[str, Any]] = {}
         self._session_locks: Dict[str, asyncio.Lock] = {}
+
+    def tenant_for(self, session_id: str) -> str:
+        """Return tenant_id owning session_id, defaulting to runtime tenant_id."""
+        return self.session_tenants.get(session_id, self.tenant_id)
 
     def lock_for(self, session_id: str) -> asyncio.Lock:
         """Return or lazily create the per-session asyncio lock."""
@@ -214,11 +249,23 @@ class _ServiceRuntime:
         return lock
 
 
-def _default_stores() -> List[DarkStoreState]:
-    """Build default DarkStoreState objects for the 5 Bengaluru dark stores."""
+def _default_stores(
+    city_profile_provider: Optional[CityProfileProvider] = None,
+    tenant_id: str = "default",
+) -> List[DarkStoreState]:
+    """Build default DarkStoreState objects from city profile provider or SE Bengaluru."""
+    if city_profile_provider is not None:
+        profile = city_profile_provider.get_profile()
+        store_cfgs = city_profile_provider.get_dark_stores() or BENGALURU_DARK_STORES
+        city_id = profile.city_id
+    else:
+        store_cfgs = BENGALURU_DARK_STORES
+        city_id = settings.DEFAULT_CITY_ID
     return [
         DarkStoreState(
             store_id=cfg.store_id,
+            tenant_id=tenant_id,
+            city_id=city_id,
             code=cfg.code,
             name=cfg.name,
             zone=cfg.zone,
@@ -231,7 +278,7 @@ def _default_stores() -> List[DarkStoreState]:
             pickers_peak=cfg.pickers_peak,
             active_pickers=cfg.pickers_normal,
         )
-        for cfg in BENGALURU_DARK_STORES
+        for cfg in store_cfgs
     ]
 
 
@@ -265,12 +312,17 @@ def _nearest_store_id(
 
 
 async def _load_all_sku_stocks(
-    store: StateStore, session_id: str, stores: List[DarkStoreState]
+    store: StateStore,
+    session_id: str,
+    stores: List[DarkStoreState],
+    tenant_id: str = "default",
 ) -> Dict[int, Dict[str, int]]:
     """Load SKU stock ledgers for all dark stores in a session."""
     stocks: Dict[int, Dict[str, int]] = {}
     for dark_store in stores:
-        smap = await store.get_sku_stock(session_id, dark_store.store_id)
+        smap = await store.get_sku_stock(
+            session_id, dark_store.store_id, tenant_id=tenant_id
+        )
         if smap:
             stocks[dark_store.store_id] = smap
     return stocks
@@ -295,7 +347,7 @@ async def _require_snapshot(rt: _ServiceRuntime, session_id: str) -> WorldSnapsh
     """Fetch an active session WorldSnapshot or raise HTTP 404."""
     if session_id in rt.deleted_sessions:
         raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found")
-    snap = await rt.state_store.get_snapshot(session_id)
+    snap = await rt.state_store.get_snapshot(session_id, tenant_id=rt.tenant_for(session_id))
     if snap is None:
         raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found")
     return snap
@@ -336,7 +388,7 @@ async def _handle_order_placed(
         sku_ids = payload.get("sku_ids") or []
         if sku_ids:
             total_wt = sum(
-                (sku.weight_kg if (sku := rt.engine.sku_graph.get_sku(sid)) else 0.5)
+                (sku.weight_kg if (sku := rt.catalog_provider.get_sku(sid)) else 0.5)
                 for sid in sku_ids
             )
             payload["basket_weight_kg"] = round(max(0.2, total_wt), 3)
@@ -346,7 +398,10 @@ async def _handle_order_placed(
         payload["promised_sla_min"] = 10.0
 
     order = OrderEvent.model_validate(payload)
-    sku_stocks = await _load_all_sku_stocks(rt.state_store, session_id, snapshot.stores)
+    tenant_id = rt.tenant_for(session_id)
+    sku_stocks = await _load_all_sku_stocks(
+        rt.state_store, session_id, snapshot.stores, tenant_id=tenant_id
+    )
     routing = rt.engine.route_order(order, snapshot, sku_stocks=sku_stocks or None)
 
     if routing.store_id < 0:
@@ -364,7 +419,7 @@ async def _handle_order_placed(
         if order.sku_ids and routing.store_id in sku_stocks:
             for sku_id in order.sku_ids:
                 await rt.state_store.atomic_decrement_sku(
-                    session_id, routing.store_id, sku_id, qty=1
+                    session_id, routing.store_id, sku_id, qty=1, tenant_id=tenant_id
                 )
 
     eta = rt.engine.quote_checkout(order, snapshot, sku_stocks=sku_stocks or None)
@@ -402,19 +457,26 @@ async def _handle_inventory_updated(
     """Apply SKU stock updates and store stockout flags from an inventory event."""
     payload = event.payload
     store_id = int(payload.get("store_id", 0))
-    current = await rt.state_store.get_sku_stock(session_id, store_id)
+    tenant_id = rt.tenant_for(session_id)
+    current = await rt.state_store.get_sku_stock(
+        session_id, store_id, tenant_id=tenant_id
+    )
 
     if isinstance(payload.get("stock_map"), dict):
         for k, v in payload["stock_map"].items():
             current[str(k)] = max(0, int(v))
-        await rt.state_store.set_sku_stock(session_id, store_id, current)
+        await rt.state_store.set_sku_stock(
+            session_id, store_id, current, tenant_id=tenant_id
+        )
     elif payload.get("sku_id"):
         sku_id = str(payload["sku_id"])
         if "qty" in payload:
             current[sku_id] = max(0, int(payload["qty"]))
         elif "delta" in payload:
             current[sku_id] = max(0, current.get(sku_id, 0) + int(payload["delta"]))
-        await rt.state_store.set_sku_stock(session_id, store_id, current)
+        await rt.state_store.set_sku_stock(
+            session_id, store_id, current, tenant_id=tenant_id
+        )
 
     low_skus = [sku for sku, qty in current.items() if qty <= 0]
     for store in snapshot.stores:
@@ -483,7 +545,10 @@ async def _handle_rider_telemetry(
     if "assigned_order_ids" in payload and payload["assigned_order_ids"] is not None:
         existing.assigned_order_ids = [int(oid) for oid in payload["assigned_order_ids"]]
 
-    await rt.state_store.update_rider_geo(session_id, rider_id, lat, lon)
+    tenant_id = rt.tenant_for(session_id)
+    await rt.state_store.update_rider_geo(
+        session_id, rider_id, lat, lon, tenant_id=tenant_id
+    )
     updated_h3 = rt.engine.record_rider_telemetry(
         session_id=session_id,
         rider_id=rider_id,
@@ -496,7 +561,7 @@ async def _handle_rider_telemetry(
     )
     if h3_cell in updated_h3:
         await rt.state_store.update_h3_speed_mult(
-            session_id, h3_cell, updated_h3[h3_cell]
+            session_id, h3_cell, updated_h3[h3_cell], tenant_id=tenant_id
         )
     snapshot.h3_observed_speed_mult.update(updated_h3)
 
@@ -522,8 +587,11 @@ async def _handle_rider_telemetry(
                 store.ewma_residual_min = ewma_res
                 break
         await rt.state_store.update_store_metrics(
-            session_id, store_id, {"ewma_residual_min": ewma_res}
+            session_id, store_id, {"ewma_residual_min": ewma_res}, tenant_id=tenant_id
         )
+    await rt.engine.persist_runtime_telemetry(
+        rt.state_store, session_id, tenant_id=tenant_id
+    )
 
 
 async def _handle_rider_incident(
@@ -582,7 +650,10 @@ async def _handle_rider_incident(
         and o.status not in (OrderStatus.DELIVERED, OrderStatus.CANCELLED_STOCKOUT)
     ]
 
-    sku_stocks = await _load_all_sku_stocks(rt.state_store, session_id, snapshot.stores)
+    tenant_id = rt.tenant_for(session_id)
+    sku_stocks = await _load_all_sku_stocks(
+        rt.state_store, session_id, snapshot.stores, tenant_id=tenant_id
+    )
     rescue_commands = rt.engine.handle_rider_incident(
         incident_rider=incident_rider,
         affected_orders=affected_orders,
@@ -626,9 +697,10 @@ async def _handle_obstacle_injected(
     action = str(payload.get("action", "upsert")).lower()
     raw_obs = payload.get("obstacle", payload)
 
+    tenant_id = rt.tenant_for(session_id)
     if action == "remove":
         obs_id = str(raw_obs.get("obstacle_id", payload.get("obstacle_id", "")))
-        await rt.state_store.remove_obstacle(session_id, obs_id)
+        await rt.state_store.remove_obstacle(session_id, obs_id, tenant_id=tenant_id)
         snapshot.active_obstacles = [
             o for o in snapshot.active_obstacles if o.obstacle_id != obs_id
         ]
@@ -638,7 +710,7 @@ async def _handle_obstacle_injected(
     obs_dict.setdefault("obstacle_id", str(uuid.uuid4()))
     obs_dict.setdefault("start_min", event.sim_min)
     obstacle = ActiveObstacle.model_validate(obs_dict)
-    await rt.state_store.upsert_obstacle(session_id, obstacle)
+    await rt.state_store.upsert_obstacle(session_id, obstacle, tenant_id=tenant_id)
 
     idx = next(
         (i for i, o in enumerate(snapshot.active_obstacles) if o.obstacle_id == obstacle.obstacle_id),
@@ -657,9 +729,21 @@ def create_app(
     state_store: Optional[StateStore] = None,
     event_bus: Optional[EventBus] = None,
     routing_provider: Optional[RoutingProvider] = None,
+    catalog_provider: Optional[CatalogProvider] = None,
+    city_profile_provider: Optional[CityProfileProvider] = None,
+    tenant_config: Optional[TenantSafetyAndCostConfig] = None,
+    tenant_id: Optional[str] = None,
 ) -> FastAPI:
     """Create the standalone PULSE Core Engine FastAPI microservice."""
-    rt = _ServiceRuntime(state_store, event_bus, routing_provider)
+    rt = _ServiceRuntime(
+        state_store=state_store,
+        event_bus=event_bus,
+        routing_provider=routing_provider,
+        catalog_provider=catalog_provider,
+        city_profile_provider=city_profile_provider,
+        tenant_config=tenant_config,
+        tenant_id=tenant_id,
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -702,6 +786,8 @@ def create_app(
             "service": "pulse-core-engine",
             "state_backend": type(rt.state_store).__name__,
             "event_bus_backend": type(rt.event_bus).__name__,
+            "tenant_id": rt.tenant_id,
+            "city_id": rt.city_profile_provider.get_profile().city_id,
             "active_sessions": len(rt.active_sessions),
         }
 
@@ -709,9 +795,17 @@ def create_app(
     async def create_session(req: CreateSessionRequest) -> SessionInitResponse:
         """Create and initialize a new engine session with dark stores and 1,500-SKU stocks."""
         session_id = req.session_id or str(uuid.uuid4())
-        stores = list(req.stores) if req.stores else _default_stores()
+        tenant_id = req.tenant_id or rt.tenant_id
+        city_id = req.city_id or rt.city_profile_provider.get_profile().city_id
+        stores = (
+            list(req.stores)
+            if req.stores
+            else _default_stores(rt.city_profile_provider, tenant_id=tenant_id)
+        )
         snapshot = WorldSnapshot(
             session_id=session_id,
+            tenant_id=tenant_id,
+            city_id=city_id,
             runtime_mode=req.runtime_mode,
             sim_min=req.sim_min,
             clock=req.clock,
@@ -725,25 +819,28 @@ def create_app(
 
         rt.deleted_sessions.discard(session_id)
         rt.active_sessions.add(session_id)
+        rt.session_tenants[session_id] = tenant_id
         rt.session_overrides[session_id] = {}
         rt.engine.clear_session_state(session_id)
 
-        await rt.state_store.set_snapshot(session_id, snapshot)
+        await rt.state_store.set_snapshot(session_id, snapshot, tenant_id=tenant_id)
         sku_count = 0
         for store in stores:
             stock_map = (
                 req.sku_stocks[store.store_id]
                 if req.sku_stocks and store.store_id in req.sku_stocks
-                else rt.engine.sku_graph.default_store_stock(store.store_id)
+                else rt.catalog_provider.default_store_stock(store.store_id)
             )
             sku_count = len(stock_map)
-            await rt.state_store.set_sku_stock(session_id, store.store_id, stock_map)
+            await rt.state_store.set_sku_stock(
+                session_id, store.store_id, stock_map, tenant_id=tenant_id
+            )
 
         for obs in req.active_obstacles:
-            await rt.state_store.upsert_obstacle(session_id, obs)
+            await rt.state_store.upsert_obstacle(session_id, obs, tenant_id=tenant_id)
         for rider in req.riders:
             await rt.state_store.update_rider_geo(
-                session_id, rider.rider_id, rider.lat, rider.lon
+                session_id, rider.rider_id, rider.lat, rider.lon, tenant_id=tenant_id
             )
 
         return SessionInitResponse(
@@ -758,18 +855,19 @@ def create_app(
 
     @api.delete("/v1/engine/sessions/{session_id}")
     async def delete_session(session_id: str) -> Dict[str, str]:
-        """Delete an active engine session and clear its in-memory caches."""
-        snap = await rt.state_store.get_snapshot(session_id)
+        """Delete an active engine session and clear all hot state and engine caches."""
+        tenant_id = rt.tenant_for(session_id)
+        snap = await rt.state_store.get_snapshot(session_id, tenant_id=tenant_id)
         if snap is None and session_id not in rt.active_sessions:
             raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found")
 
         rt.active_sessions.discard(session_id)
         rt.deleted_sessions.add(session_id)
         rt.session_overrides.pop(session_id, None)
+        rt.session_tenants.pop(session_id, None)
         rt._session_locks.pop(session_id, None)
         rt.engine.clear_session_state(session_id)
-        if isinstance(rt.state_store, InMemoryStateStore):
-            rt.state_store._snapshots.pop(session_id, None)  # noqa: SLF001
+        await rt.state_store.delete_session(session_id, tenant_id=tenant_id)
         return {"session_id": session_id, "status": "deleted"}
 
     @api.get("/v1/engine/sessions/{session_id}/state", response_model=WorldSnapshot)
@@ -817,7 +915,9 @@ def create_app(
             snapshot.is_raining = params.is_raining
             snapshot.rain_speed_cap_kmh = params.rain_speed_cap_kmh
 
-            await rt.state_store.set_snapshot(session_id, snapshot)
+            await rt.state_store.set_snapshot(
+                session_id, snapshot, tenant_id=rt.tenant_for(session_id)
+            )
             await rt.event_bus.publish_domain_event(event)
 
             return EventIngestResponse(
@@ -856,12 +956,22 @@ def create_app(
             if merged_overrides:
                 snapshot.metadata["overrides"] = dict(merged_overrides)
 
+            tenant_id = rt.tenant_for(session_id)
+            if (
+                session_id not in rt.engine._h3_speed_mult  # noqa: SLF001
+                and session_id not in rt.engine._store_ewma_residual  # noqa: SLF001
+            ):
+                await rt.engine.hydrate_runtime_telemetry(
+                    rt.state_store, session_id, tenant_id=tenant_id
+                )
             plan = rt.engine.solve_tick(snapshot, overrides=merged_overrides or None)
             snapshot.regime = plan.regime
             snapshot.metadata["last_solver_ms"] = plan.solver_latency_ms
             snapshot.metadata["last_solver_backend"] = plan.solver_backend
 
-            await rt.state_store.set_snapshot(session_id, snapshot)
+            await rt.state_store.set_snapshot(
+                session_id, snapshot, tenant_id=tenant_id
+            )
             await rt.event_bus.publish_command(session_id, plan)
             return plan
 
@@ -882,7 +992,7 @@ def create_app(
             weight_kg = req.basket_weight_kg
         elif req.sku_ids:
             weight_kg = sum(
-                (sku.weight_kg if (sku := rt.engine.sku_graph.get_sku(sid)) else 0.5)
+                (sku.weight_kg if (sku := rt.catalog_provider.get_sku(sid)) else 0.5)
                 for sid in req.sku_ids
             )
         else:
@@ -906,7 +1016,12 @@ def create_app(
             promised_sla_min=req.promised_sla_min,
         )
 
-        sku_stocks = await _load_all_sku_stocks(rt.state_store, session_id, snapshot.stores)
+        sku_stocks = await _load_all_sku_stocks(
+            rt.state_store,
+            session_id,
+            snapshot.stores,
+            tenant_id=rt.tenant_for(session_id),
+        )
         details = rt.engine.quote_checkout_with_details(
             order=order,
             snapshot=snapshot,
@@ -951,7 +1066,9 @@ def create_app(
                     current[field_name] = val
 
             snapshot.metadata["overrides"] = dict(current)
-            await rt.state_store.set_snapshot(session_id, snapshot)
+            await rt.state_store.set_snapshot(
+                session_id, snapshot, tenant_id=rt.tenant_for(session_id)
+            )
             return {
                 "session_id": session_id,
                 "overrides": dict(current),

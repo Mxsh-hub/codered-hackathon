@@ -1,23 +1,29 @@
-"""Coordinate and PostGIS WKT helpers (always lon, lat order for SRID 4326)."""
+"""Coordinate and PostGIS WKT helpers aligned with engine.shared.geo (SRID 4326)."""
 
 from __future__ import annotations
 
 import math
 from typing import Tuple
 
-# Cluster center near Koramangala / HSR boundary (aligned with BENGALURU_DARK_STORES)
-CENTER_LAT = 12.9300
-CENTER_LON = 77.6380
-_KM_PER_DEG_LAT = 110.574
-_KM_PER_DEG_LON = 111.320 * math.cos(math.radians(CENTER_LAT))
+# Canonical SE Bengaluru tangent-plane projection (exact parity with engine.shared.geo)
+CLUSTER_CENTER_LAT: float = 12.9279
+CLUSTER_CENTER_LON: float = 77.6271
+KM_PER_DEG_LAT: float = 111.32
+KM_PER_DEG_LON: float = KM_PER_DEG_LAT * math.cos(math.radians(CLUSTER_CENTER_LAT))
 
-# Approximate WGS84 coordinates for the 5 Bengaluru dark stores (from spec & plan §4.1)
-DARK_STORE_COORDS: dict[int, Tuple[float, float]] = {
-    0: (12.9352, 77.6245),  # DS-1 Koramangala 4th Block
-    1: (12.9116, 77.6474),  # DS-2 HSR Layout Sector 2
-    2: (12.9784, 77.6408),  # DS-3 Indiranagar 100ft Rd
-    3: (12.9166, 77.6101),  # DS-4 BTM Layout 2nd Stage
-    4: (12.9260, 77.6762),  # DS-5 Bellandur Sarjapur Rd
+# Backward-compatible aliases
+CENTER_LAT: float = CLUSTER_CENTER_LAT
+CENTER_LON: float = CLUSTER_CENTER_LON
+_KM_PER_DEG_LAT: float = KM_PER_DEG_LAT
+_KM_PER_DEG_LON: float = KM_PER_DEG_LON
+
+# Canonical local km offsets (x_km East, z_km South) matching engine.shared.geo.BENGALURU_DARK_STORES
+DARK_STORE_LOCAL_KM: dict[int, Tuple[float, float]] = {
+    0: (-0.65, -0.35),  # DS-1 Koramangala 4th Block
+    1: (0.75, 0.95),    # DS-2 HSR Layout Sector 2
+    2: (0.85, -1.65),   # DS-3 Indiranagar 100ft Rd
+    3: (-1.65, 1.15),   # DS-4 BTM Layout 2nd Stage
+    4: (2.05, 0.35),    # DS-5 Bellandur Sarjapur Rd
 }
 
 
@@ -32,13 +38,20 @@ def make_point_wkt(lon: float, lat: float) -> str:
 
 def km_to_latlon(x_km: float, z_km: float) -> Tuple[float, float]:
     """Convert simulator km offset (x=East, z=South) to (lat, lon) in Bengaluru."""
-    lat = CENTER_LAT - (z_km / _KM_PER_DEG_LAT)
-    lon = CENTER_LON + (x_km / _KM_PER_DEG_LON)
-    return round(lat, 6), round(lon, 6)
+    lat = CLUSTER_CENTER_LAT - (z_km / KM_PER_DEG_LAT)
+    lon = CLUSTER_CENTER_LON + (x_km / KM_PER_DEG_LON)
+    return (lat, lon)
 
 
 def latlon_to_km(lat: float, lon: float) -> Tuple[float, float]:
     """Convert (lat, lon) in Bengaluru back to simulator km offset (x_km, z_km)."""
-    x_km = (lon - CENTER_LON) * _KM_PER_DEG_LON
-    z_km = (CENTER_LAT - lat) * _KM_PER_DEG_LAT
-    return round(x_km, 4), round(z_km, 4)
+    x_km = (lon - CLUSTER_CENTER_LON) * KM_PER_DEG_LON
+    z_km = (CLUSTER_CENTER_LAT - lat) * KM_PER_DEG_LAT
+    return (x_km, z_km)
+
+
+# Exact WGS84 coordinates for the 5 Bengaluru dark stores (derived identically to engine.shared.geo)
+DARK_STORE_COORDS: dict[int, Tuple[float, float]] = {
+    store_id: km_to_latlon(x_km, z_km)
+    for store_id, (x_km, z_km) in DARK_STORE_LOCAL_KM.items()
+}

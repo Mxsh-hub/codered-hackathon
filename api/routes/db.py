@@ -17,6 +17,7 @@ import pyarrow.parquet as pq
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
+from api.auth import TenantContext, get_tenant_context
 from api.routes import get_session_manager, handle_gateway_exception
 from api.session_manager import GatewaySessionManager, ManagedSession
 from db.pulse_db.config import get_settings as get_db_settings
@@ -39,11 +40,18 @@ from db.pulse_db.repositories import (
     stores as stores_repo,
     telemetry as telemetry_repo,
 )
+from engine.core.sku_graph import BULKY_WEIGHT_THRESHOLD_KG
 from engine.evaluation.kpi import compute_kpis
 from engine.evaluation.safety_audit import export_run_artifacts, verify_safety_audit
 from engine.shared.config import settings
 from engine.shared.contracts import OrderStatus, RiderStatus
-from engine.shared.geo import BENGALURU_DARK_STORES, latlon_to_local_km, local_km_to_latlon
+from engine.shared.geo import (
+    BENGALURU_DARK_STORES,
+    CLUSTER_CENTER_LAT,
+    CLUSTER_CENTER_LON,
+    latlon_to_local_km,
+    local_km_to_latlon,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/db", tags=["database"])
@@ -95,6 +103,7 @@ class SkuRecord(BaseModel):
     """Catalog record matching the `skus` table schema."""
 
     sku_id: str
+    sku_code: Optional[str] = None
     name: str
     category: str
     abc_class: str
@@ -243,6 +252,13 @@ def _is_db_pool_active() -> bool:
         return True
     except RuntimeError:
         return False
+
+
+async def _set_conn_tenant_context(conn: Any, tenant_id: str) -> None:
+    """Set Postgres RLS tenant GUC on an asyncpg connection when supported."""
+    execute = getattr(conn, "execute", None)
+    if callable(execute):
+        await execute("SELECT set_config('app.tenant_id', $1, true)", tenant_id)
 
 
 def _try_parse_uuid(value: str) -> Optional[UUID]:
@@ -425,8 +441,10 @@ def _build_run_record(session: ManagedSession) -> SimulationRunRecord:
 @router.get("/health", response_model=DbHealthResponse)
 async def db_health(
     manager: GatewaySessionManager = Depends(get_session_manager),
+    tenant_ctx: TenantContext = Depends(get_tenant_context),
 ) -> DbHealthResponse:
     """Check Supabase/PostgreSQL pool, Supabase REST, Redis, and Parquet storage readiness."""
+    _ = tenant_ctx
     configured, reachable, err, schema = await _probe_postgres_pool()
     (
         supabase_url_configured,
@@ -457,11 +475,13 @@ async def db_health(
 
 
 @router.get("/dark-stores", response_model=List[DarkStoreRecord])
-async def list_dark_stores() -> List[DarkStoreRecord]:
+async def list_dark_stores(
+    tenant_ctx: TenantContext = Depends(get_tenant_context),
+) -> List[DarkStoreRecord]:
     """Return canonical Bengaluru dark store master records."""
     if _is_db_pool_active():
         try:
-            db_rows = await stores_repo.list_dark_stores()
+            db_rows = await stores_repo.list_dark_stores(tenant_id=tenant_ctx.tenant_id)
             if db_rows:
                 fallback_by_id = {cfg.store_id: cfg for cfg in BENGALURU_DARK_STORES}
                 results: List[DarkStoreRecord] = []
@@ -519,24 +539,25 @@ async def list_skus(
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     manager: GatewaySessionManager = Depends(get_session_manager),
+    tenant_ctx: TenantContext = Depends(get_tenant_context),
 ) -> SkuListResponse:
     """Query the 1,500-SKU catalog with ABC, category, bulky, and text filters."""
     if _is_db_pool_active():
         try:
-            fetch_limit = 1500 if (search or bulky_only) else limit
-            fetch_offset = 0 if (search or bulky_only) else offset
+            fetch_limit = max(2000, offset + limit)
             db_rows = await skus_repo.list_skus(
                 category=category,
                 abc_class=abc_class,
+                tenant_id=tenant_ctx.tenant_id,
                 limit=fetch_limit,
-                offset=fetch_offset,
+                offset=0,
             )
             if db_rows:
                 q = search.lower().strip() if search else None
                 mapped: List[SkuRecord] = []
                 for r in db_rows:
                     sku_key = r.sku_code or str(r.sku_id)
-                    is_bulky = float(r.weight_kg) >= 3.0
+                    is_bulky = float(r.weight_kg) > BULKY_WEIGHT_THRESHOLD_KG
                     if bulky_only and not is_bulky:
                         continue
                     if q and q not in r.name.lower() and q not in sku_key.lower():
@@ -544,6 +565,7 @@ async def list_skus(
                     mapped.append(
                         SkuRecord(
                             sku_id=sku_key,
+                            sku_code=r.sku_code or sku_key,
                             name=r.name,
                             category=r.category,
                             abc_class=r.abc_class,
@@ -553,7 +575,7 @@ async def list_skus(
                             bulky=is_bulky,
                         )
                     )
-                page = mapped[offset : offset + limit] if (search or bulky_only) else mapped
+                page = mapped[offset : offset + limit]
                 return SkuListResponse(
                     total=len(mapped),
                     limit=limit,
@@ -588,6 +610,7 @@ async def list_skus(
         items=[
             SkuRecord(
                 sku_id=s.sku_id,
+                sku_code=s.sku_id,
                 name=s.name,
                 category=s.category,
                 abc_class=s.abc_class,
@@ -605,11 +628,14 @@ async def list_skus(
 async def get_sku_substitutes(
     sku_id: str,
     manager: GatewaySessionManager = Depends(get_session_manager),
+    tenant_ctx: TenantContext = Depends(get_tenant_context),
 ) -> List[SkuSubstituteRecord]:
     """Return precomputed O(1) substitution edges for a SKU."""
     if _is_db_pool_active() and sku_id.isdigit():
         try:
-            subs = await skus_repo.get_substitutes(int(sku_id))
+            subs = await skus_repo.get_substitutes(
+                int(sku_id), tenant_id=tenant_ctx.tenant_id
+            )
             if subs:
                 return [
                     SkuSubstituteRecord(
@@ -654,11 +680,13 @@ async def get_sku_substitutes(
 @router.get("/runs", response_model=List[SimulationRunRecord])
 async def list_simulation_runs(
     manager: GatewaySessionManager = Depends(get_session_manager),
+    tenant_ctx: TenantContext = Depends(get_tenant_context),
 ) -> List[SimulationRunRecord]:
     """List active session runs, Supabase Postgres runs, and Parquet/benchmark runs."""
     records: List[SimulationRunRecord] = [
         _build_run_record(session)
         for session in list(manager._sessions.values())  # noqa: SLF001
+        if session.tenant_id == tenant_ctx.tenant_id
     ]
     seen_ids = {r.run_id for r in records}
 
@@ -666,6 +694,7 @@ async def list_simulation_runs(
         try:
             t_runs = qualify_table("simulation_runs")
             async with acquire_connection() as conn:
+                await _set_conn_tenant_context(conn, tenant_ctx.tenant_id)
                 db_rows = await conn.fetch(
                     f"""
                     SELECT run_id, scenario_id, policy_mode, rng_seed, config_sha256,
@@ -713,10 +742,11 @@ async def list_simulation_runs(
 async def get_simulation_run(
     run_id: str,
     manager: GatewaySessionManager = Depends(get_session_manager),
+    tenant_ctx: TenantContext = Depends(get_tenant_context),
 ) -> SimulationRunRecord:
     """Fetch a single simulation run record by run_id/session_id."""
     try:
-        session = manager._get_session(run_id)  # noqa: SLF001
+        session = manager._get_session(run_id, tenant_id=tenant_ctx.tenant_id)  # noqa: SLF001
         return _build_run_record(session)
     except Exception as exc:
         run_uuid = _try_parse_uuid(run_id)
@@ -756,6 +786,7 @@ async def list_run_orders(
     limit: int = Query(default=100, ge=1, le=1000),
     offset: int = Query(default=0, ge=0),
     manager: GatewaySessionManager = Depends(get_session_manager),
+    tenant_ctx: TenantContext = Depends(get_tenant_context),
 ) -> List[OrderDbRecord]:
     """Query orders for a session/run matching the `orders` PostgreSQL schema."""
     run_uuid = _try_parse_uuid(run_id)
@@ -778,6 +809,7 @@ async def list_run_orders(
                 LIMIT $5 OFFSET $6
             """
             async with acquire_connection() as conn:
+                await _set_conn_tenant_context(conn, tenant_ctx.tenant_id)
                 db_rows = await conn.fetch(
                     sql, run_uuid, status, assigned_store, substituted, limit, offset
                 )
@@ -816,7 +848,7 @@ async def list_run_orders(
             logger.warning("DB list_run_orders failed; falling back to in-memory: %s", exc)
 
     try:
-        session = manager._get_session(run_id)  # noqa: SLF001
+        session = manager._get_session(run_id, tenant_id=tenant_ctx.tenant_id)  # noqa: SLF001
         twin = session.controller.pulse_twin
         if twin is not None:
             raw_orders = (
@@ -940,6 +972,7 @@ async def list_tick_telemetry(
     limit: int = Query(default=200, ge=1, le=5000),
     offset: int = Query(default=0, ge=0),
     manager: GatewaySessionManager = Depends(get_session_manager),
+    tenant_ctx: TenantContext = Depends(get_tenant_context),
 ) -> List[TickTelemetryRecord]:
     """Query tick telemetry rows matching the `tick_telemetry` schema."""
     run_uuid = _try_parse_uuid(run_id)
@@ -955,6 +988,7 @@ async def list_tick_telemetry(
                 LIMIT $2 OFFSET $3
             """
             async with acquire_connection() as conn:
+                await _set_conn_tenant_context(conn, tenant_ctx.tenant_id)
                 db_rows = await conn.fetch(sql, run_uuid, limit, offset)
             if db_rows or run_id not in manager._sessions:  # noqa: SLF001
                 return [
@@ -974,7 +1008,7 @@ async def list_tick_telemetry(
             logger.warning("DB list_tick_telemetry failed; falling back to in-memory: %s", exc)
 
     try:
-        session = manager._get_session(run_id)  # noqa: SLF001
+        session = manager._get_session(run_id, tenant_id=tenant_ctx.tenant_id)  # noqa: SLF001
         twin = session.controller.pulse_twin
         if twin is None:
             snap = await manager.state_store.get_snapshot(run_id)
@@ -1045,6 +1079,7 @@ async def list_rider_telemetry(
     limit: int = Query(default=200, ge=1, le=5000),
     offset: int = Query(default=0, ge=0),
     manager: GatewaySessionManager = Depends(get_session_manager),
+    tenant_ctx: TenantContext = Depends(get_tenant_context),
 ) -> List[RiderTelemetryDbRecord]:
     """Query rider telemetry rows matching the `rider_telemetry` PostGIS schema."""
     run_uuid = _try_parse_uuid(run_id)
@@ -1063,6 +1098,7 @@ async def list_rider_telemetry(
                 LIMIT $3 OFFSET $4
             """
             async with acquire_connection() as conn:
+                await _set_conn_tenant_context(conn, tenant_ctx.tenant_id)
                 db_rows = await conn.fetch(sql, run_uuid, rider_id, limit, offset)
             if db_rows or run_id not in manager._sessions:  # noqa: SLF001
                 return [
@@ -1083,7 +1119,7 @@ async def list_rider_telemetry(
             logger.warning("DB list_rider_telemetry failed; falling back to in-memory: %s", exc)
 
     try:
-        session = manager._get_session(run_id)  # noqa: SLF001
+        session = manager._get_session(run_id, tenant_id=tenant_ctx.tenant_id)  # noqa: SLF001
         twin = session.controller.pulse_twin
         if twin is None:
             snap = await manager.state_store.get_snapshot(run_id)
@@ -1124,8 +1160,8 @@ async def list_rider_telemetry(
                 speed_kmh=float(rec.get("speed_kmh", 0.0)),
                 consec_work_min=float(rec.get("consec_work_min", 0.0)),
                 on_break=bool(rec.get("on_break", False)),
-                lat=float(rec.get("lat", 12.9279)),
-                lon=float(rec.get("lon", 77.6271)),
+                lat=float(rec.get("lat", CLUSTER_CENTER_LAT)),
+                lon=float(rec.get("lon", CLUSTER_CENTER_LON)),
             )
             for rec in page
         ]
@@ -1145,8 +1181,8 @@ async def list_rider_telemetry(
                     speed_kmh=float(rec.get("speed_kmh", rec.get("current_speed_kmh", 0.0))),
                     consec_work_min=float(rec.get("consec_work_min", 0.0)),
                     on_break=bool(rec.get("on_break", str(rec.get("status", "")) == "ON_BREAK")),
-                    lat=float(rec.get("lat", 12.9279)),
-                    lon=float(rec.get("lon", 77.6271)),
+                    lat=float(rec.get("lat", CLUSTER_CENTER_LAT)),
+                    lon=float(rec.get("lon", CLUSTER_CENTER_LON)),
                 )
                 for rec in pq_riders[offset : offset + limit]
             ]
@@ -1158,12 +1194,15 @@ async def list_run_obstacles(
     run_id: str,
     active_only: bool = Query(default=False),
     manager: GatewaySessionManager = Depends(get_session_manager),
+    tenant_ctx: TenantContext = Depends(get_tenant_context),
 ) -> List[ActiveObstacleDbRecord]:
     """Query obstacle rows matching the `active_obstacles` table (Part 2 §10.1)."""
     run_uuid = _try_parse_uuid(run_id)
     if _is_db_pool_active() and run_uuid is not None:
         try:
-            db_obs = await chaos_repo.list_obstacles(run_uuid, active_only=active_only)
+            db_obs = await chaos_repo.list_obstacles(
+                run_uuid, active_only=active_only, tenant_id=tenant_ctx.tenant_id
+            )
             if db_obs or run_id not in manager._sessions:  # noqa: SLF001
                 return [
                     ActiveObstacleDbRecord(
@@ -1183,6 +1222,7 @@ async def list_run_obstacles(
             logger.warning("DB list_obstacles failed; falling back to in-memory: %s", exc)
 
     try:
+        manager._get_session(run_id, tenant_id=tenant_ctx.tenant_id)  # noqa: SLF001
         obs_list = await manager.list_obstacles(
             run_id, export_yaml=False, active_only=active_only
         )
@@ -1208,12 +1248,15 @@ async def list_run_obstacles(
 async def list_run_incidents(
     run_id: str,
     manager: GatewaySessionManager = Depends(get_session_manager),
+    tenant_ctx: TenantContext = Depends(get_tenant_context),
 ) -> List[RiderIncidentDbRecord]:
     """Query rider incident & rescue rows matching `rider_incidents` (Part 2 §10.1)."""
     run_uuid = _try_parse_uuid(run_id)
     if _is_db_pool_active() and run_uuid is not None:
         try:
-            db_inc = await incidents_repo.list_incidents(run_uuid)
+            db_inc = await incidents_repo.list_incidents(
+                run_uuid, tenant_id=tenant_ctx.tenant_id
+            )
             if db_inc or run_id not in manager._sessions:  # noqa: SLF001
                 return [
                     RiderIncidentDbRecord(
@@ -1232,7 +1275,7 @@ async def list_run_incidents(
             logger.warning("DB list_incidents failed; falling back to in-memory: %s", exc)
 
     try:
-        session = manager._get_session(run_id)  # noqa: SLF001
+        session = manager._get_session(run_id, tenant_id=tenant_ctx.tenant_id)  # noqa: SLF001
         incidents: List[RiderIncidentDbRecord] = []
         plan = session.last_plan
         if plan is not None:
@@ -1275,10 +1318,11 @@ async def list_run_incidents(
 async def persist_run_artifacts(
     run_id: str,
     manager: GatewaySessionManager = Depends(get_session_manager),
+    tenant_ctx: TenantContext = Depends(get_tenant_context),
 ) -> PersistRunResponse:
     """Persist run telemetry to Parquet + SHA-256 manifest.json and optional Supabase Postgres."""
     try:
-        session = manager._get_session(run_id)  # noqa: SLF001
+        session = manager._get_session(run_id, tenant_id=tenant_ctx.tenant_id)  # noqa: SLF001
         twin = session.controller.pulse_twin
         if twin is None:
             raise HTTPException(
@@ -1349,8 +1393,8 @@ async def persist_run_artifacts(
                         speed_kmh=float(rec.get("speed_kmh", 0.0)),
                         consec_work_min=float(rec.get("consec_work_min", 0.0)),
                         on_break=bool(rec.get("on_break", False)),
-                        lat=float(rec.get("lat", 12.9279)),
-                        lon=float(rec.get("lon", 77.6271)),
+                        lat=float(rec.get("lat", CLUSTER_CENTER_LAT)),
+                        lon=float(rec.get("lon", CLUSTER_CENTER_LON)),
                     )
                     for rec in twin.rider_safety_ticks
                 ]

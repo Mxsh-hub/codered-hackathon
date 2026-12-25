@@ -49,7 +49,15 @@ from engine.shared.geo import (
     local_km_to_latlon,
     road_distance_km,
 )
-from engine.shared.ports import RoutingProvider
+from engine.shared.ports import (
+    CatalogProvider,
+    CityProfileProvider,
+    DefaultCatalogProvider,
+    DefaultCityProfileProvider,
+    RoutingProvider,
+    StateStore,
+    TenantSafetyAndCostConfig,
+)
 
 
 @runtime_checkable
@@ -84,6 +92,7 @@ class RegimeAdaptationParams:
     bulky_throttle_active: bool
     fleet_utilization: float
     backlog_min: float
+    flex_nudge_eligible: bool = False
 
 
 @dataclass
@@ -387,11 +396,15 @@ class AnalyticalETAEstimator:
         sub_available = bool(routing_result and routing_result.substitutions_applied) or (
             stockout_detected and order.accepts_substitution
         )
+        has_fleet_shortage = snapshot.fleet_drop_active or any(
+            o.obstacle_type == ObstacleType.FLEET_SHORTAGE for o in active_obs
+        )
+        severe_overload = total_min >= max(15.0, order.promised_sla_min + 5.0)
         flex_available = (
-            total_min > max(7.5, order.promised_sla_min - 1.5)
-            or is_raining
+            is_raining
             or snapshot.regime == OperationalRegime.CRISIS_OVERLOAD
-            or snapshot.fleet_drop_active
+            or has_fleet_shortage
+            or severe_overload
         )
 
         return DecomposedETA(
@@ -410,6 +423,12 @@ class AnalyticalETAEstimator:
             substitution_available=sub_available,
             flex_nudge_available=flex_available,
         )
+
+
+DEFAULT_PEAK_WINDOWS_SIM_MIN: Tuple[Tuple[float, float], ...] = (
+    (120.0, 240.0),
+    (660.0, 840.0),
+)
 
 
 class PulseCoreEngine:
@@ -432,10 +451,39 @@ class PulseCoreEngine:
         routing_provider: Optional[RoutingProvider] = None,
         solver_cap_ms: int = settings.SOLVER_WALL_CLOCK_CAP_MS,
         detour_factor: float = ROAD_DETOUR_FACTOR,
+        catalog_provider: Optional[CatalogProvider] = None,
+        city_profile_provider: Optional[CityProfileProvider] = None,
+        tenant_config: Optional[TenantSafetyAndCostConfig] = None,
+        tenant_id: str = settings.DEFAULT_TENANT_ID,
+        peak_windows: Optional[Tuple[Tuple[float, float], ...]] = None,
+        start_hour: float = 7.0,
+        enable_repositioning: bool = False,
     ) -> None:
         """Initialize standalone PulseCoreEngine sub-components and online telemetry state."""
-        self.detour_factor = float(detour_factor)
-        self.sku_graph = sku_graph or SKUGraph()
+        self.tenant_id = tenant_id or settings.DEFAULT_TENANT_ID
+        self.start_hour = float(start_hour)
+        self.enable_repositioning = bool(enable_repositioning)
+        self._peak_windows: Tuple[Tuple[float, float], ...] = (
+            DEFAULT_PEAK_WINDOWS_SIM_MIN
+            if peak_windows is None
+            else tuple((float(start), float(end)) for start, end in peak_windows)
+        )
+        self.tenant_config = tenant_config or TenantSafetyAndCostConfig(
+            tenant_id=self.tenant_id
+        )
+        self.city_profile_provider = city_profile_provider or DefaultCityProfileProvider()
+        self.city_profile = self.city_profile_provider.get_profile()
+        resolved_detour = (
+            float(detour_factor)
+            if detour_factor != ROAD_DETOUR_FACTOR
+            else float(self.city_profile.detour_factor)
+        )
+        self.detour_factor = resolved_detour
+        self.catalog_provider = catalog_provider or DefaultCatalogProvider(
+            sku_graph=sku_graph
+        )
+        underlying_graph = getattr(self.catalog_provider, "sku_graph", None)
+        self.sku_graph = sku_graph or underlying_graph or SKUGraph()
         self.store_router = store_router or HysteresisStoreRouter(
             sku_graph=self.sku_graph,
             road_detour_factor=self.detour_factor,
@@ -452,16 +500,44 @@ class PulseCoreEngine:
             detour_factor=self.detour_factor,
         )
         self.eta_estimator: ETAEstimatorProtocol = eta_estimator or DecomposedETAEstimator(
-            detour_factor=self.detour_factor
+            detour_factor=self.detour_factor,
+            start_hour=self.start_hour,
         )
         self.routing_provider = routing_provider
+        self.last_routing_mode: str = f"haversine_{self.detour_factor:.2f}x"
 
         # Per-session online learned telemetry state (never reads hidden ground truth)
         self._h3_speed_mult: Dict[str, Dict[str, float]] = {}
         self._store_ewma_residual: Dict[str, Dict[int, float]] = {}
+        self._store_ewma_count: Dict[str, Dict[int, int]] = {}
         self._store_ewma_dispatch_wait: Dict[str, Dict[int, float]] = {}
         self._h3_handover_residual: Dict[str, Dict[str, float]] = {}
         self._repositioners: Dict[str, H3DemandRepositioner] = {}
+
+    def _default_stores_for_profile(self) -> List[DarkStoreState]:
+        """Build default DarkStoreState list from injected CityProfileProvider."""
+        stores = self.city_profile_provider.get_dark_stores()
+        if not stores:
+            return _canonical_stores()
+        return [
+            DarkStoreState(
+                store_id=cfg.store_id,
+                tenant_id=self.tenant_id,
+                city_id=self.city_profile.city_id,
+                code=cfg.code,
+                name=cfg.name,
+                zone=cfg.zone,
+                x_km=cfg.x_km,
+                z_km=cfg.z_km,
+                lat=cfg.lat,
+                lon=cfg.lon,
+                h3_cell=cfg.h3_cell,
+                pickers_normal=cfg.pickers_normal,
+                pickers_peak=cfg.pickers_peak,
+                active_pickers=cfg.pickers_normal,
+            )
+            for cfg in stores
+        ]
 
     def _session_repositioner(self, session_id: str) -> H3DemandRepositioner:
         """Return session-scoped H3DemandRepositioner so arrival histories stay isolated."""
@@ -481,9 +557,96 @@ class PulseCoreEngine:
         """Release per-session online EWMA maps and repositioner state."""
         self._h3_speed_mult.pop(session_id, None)
         self._store_ewma_residual.pop(session_id, None)
+        self._store_ewma_count.pop(session_id, None)
         self._store_ewma_dispatch_wait.pop(session_id, None)
         self._h3_handover_residual.pop(session_id, None)
         self._repositioners.pop(session_id, None)
+
+    def export_runtime_telemetry(self, session_id: str) -> Dict[str, Any]:
+        """Export JSON-serializable online runtime telemetry dicts for a session."""
+        residuals = self._store_ewma_residual.get(session_id, {})
+        counts = self._store_ewma_count.get(session_id, {})
+        waits = self._store_ewma_dispatch_wait.get(session_id, {})
+        return {
+            "h3_speed_mult": dict(self._h3_speed_mult.get(session_id, {})),
+            "store_ewma_residual": {str(k): float(v) for k, v in residuals.items()},
+            "store_ewma_err": {str(k): float(v) for k, v in residuals.items()},
+            "store_ewma_count": {str(k): int(v) for k, v in counts.items()},
+            "store_ewma_dispatch_wait": {str(k): float(v) for k, v in waits.items()},
+            "h3_handover_residual": dict(self._h3_handover_residual.get(session_id, {})),
+        }
+
+    def load_runtime_telemetry(
+        self, session_id: str, telemetry: Dict[str, Any]
+    ) -> None:
+        """Hydrate per-session online runtime telemetry dicts from StateStore payload."""
+        if not telemetry:
+            return
+        raw_h3 = telemetry.get("h3_speed_mult") or telemetry.get("_h3_speed_mult")
+        if isinstance(raw_h3, dict):
+            self._h3_speed_mult[session_id] = {
+                str(k): float(v) for k, v in raw_h3.items()
+            }
+        raw_res = (
+            telemetry.get("store_ewma_residual")
+            or telemetry.get("store_ewma_err")
+            or telemetry.get("_store_ewma_err")
+        )
+        if isinstance(raw_res, dict):
+            self._store_ewma_residual[session_id] = {
+                int(k): float(v) for k, v in raw_res.items()
+            }
+        raw_cnt = telemetry.get("store_ewma_count") or telemetry.get("_store_ewma_count")
+        if isinstance(raw_cnt, dict):
+            self._store_ewma_count[session_id] = {
+                int(k): max(0, int(v)) for k, v in raw_cnt.items()
+            }
+        raw_wait = telemetry.get("store_ewma_dispatch_wait")
+        if isinstance(raw_wait, dict):
+            self._store_ewma_dispatch_wait[session_id] = {
+                int(k): float(v) for k, v in raw_wait.items()
+            }
+        raw_handover = telemetry.get("h3_handover_residual")
+        if isinstance(raw_handover, dict):
+            self._h3_handover_residual[session_id] = {
+                str(k): float(v) for k, v in raw_handover.items()
+            }
+
+    async def persist_runtime_telemetry(
+        self,
+        state_store: StateStore,
+        session_id: str,
+        tenant_id: Optional[str] = None,
+    ) -> None:
+        """Persist session online runtime telemetry dicts into the configured StateStore."""
+        await state_store.set_engine_runtime_telemetry(
+            session_id,
+            self.export_runtime_telemetry(session_id),
+            tenant_id=tenant_id or self.tenant_id,
+        )
+
+    async def hydrate_runtime_telemetry(
+        self,
+        state_store: StateStore,
+        session_id: str,
+        tenant_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Load session online runtime telemetry dicts from StateStore into engine memory."""
+        telemetry = await state_store.get_engine_runtime_telemetry(
+            session_id, tenant_id=tenant_id or self.tenant_id
+        )
+        if telemetry:
+            self.load_runtime_telemetry(session_id, telemetry)
+        return telemetry
+
+    def get_peak_windows(self) -> Tuple[Tuple[float, float], ...]:
+        """Return configured simulation-minute peak windows as immutable (start, end) pairs."""
+        return self._peak_windows
+
+    def is_peak_sim_min(self, sim_min: float) -> bool:
+        """Return True if sim_min falls inside any configured peak window (inclusive)."""
+        val = float(sim_min)
+        return any(start <= val <= end for start, end in self._peak_windows)
 
     def get_observed_h3_speeds(self, session_id: str) -> Dict[str, float]:
         """Return live EWMA H3 observed speed multipliers for session_id."""
@@ -514,7 +677,11 @@ class PulseCoreEngine:
             nominal = (
                 float(baseline_speed_kmh)
                 if baseline_speed_kmh is not None and baseline_speed_kmh > 1.0
-                else (OPERATING_SPEED_RAIN_KMH if is_raining else OPERATING_SPEED_DRY_KMH)
+                else (
+                    self.tenant_config.operating_speed_rain_kmh
+                    if is_raining
+                    else self.tenant_config.operating_speed_dry_kmh
+                )
             )
             obs_mult = max(0.25, min(1.25, float(speed_kmh) / nominal))
             prev = cell_map.get(cell, 1.0)
@@ -539,6 +706,8 @@ class PulseCoreEngine:
         prev = store_map.get(store_id, 0.0)
         updated = round((1.0 - alpha) * prev + alpha * err, 4)
         store_map[store_id] = updated
+        count_map = self._store_ewma_count.setdefault(session_id, {})
+        count_map[store_id] = count_map.get(store_id, 0) + 1
 
         if dispatch_wait_min is not None:
             wait_map = self._store_ewma_dispatch_wait.setdefault(session_id, {})
@@ -643,8 +812,7 @@ class PulseCoreEngine:
                 o.obstacle_type in (ObstacleType.FLASH_DEMAND_SURGE, ObstacleType.FLEET_SHORTAGE)
                 for o in active_obs
             )
-            or (120.0 <= snapshot.sim_min <= 240.0)
-            or (660.0 <= snapshot.sim_min <= 840.0)
+            or self.is_peak_sim_min(snapshot.sim_min)
         )
         if is_peak:
             return OperationalRegime.PEAK_SURGE
@@ -659,12 +827,14 @@ class PulseCoreEngine:
         fleet_util, backlog_min = self._compute_fleet_and_backlog(snapshot, active_obs)
         regime = self.evaluate_regime(snapshot)
 
-        hard_batch_cap = MAX_BATCH_RAIN if is_raining else MAX_BATCH_DRY
+        hard_batch_cap = self.tenant_config.max_batch_cap(is_raining)
+        if is_raining and rain_cap is not None:
+            rain_cap = min(rain_cap, self.tenant_config.max_speed_rain_kmh)
         max_batch_cap = hard_batch_cap
         jit_lookahead_min = 1.25
         enroute_lookahead_min = 3.2
         batch_synergy_bonus = 8.5 if is_raining else 6.5
-        flex_nudge_credit_inr = 10.0
+        flex_nudge_credit_inr = self.tenant_config.flex_nudge_credit
         flex_nudge_extra_min = 6
 
         has_fleet_shortage = snapshot.fleet_drop_active or any(
@@ -686,6 +856,14 @@ class PulseCoreEngine:
         elif regime in (OperationalRegime.RAIN_SURGE, OperationalRegime.RAIN_AND_STOCKOUT):
             flex_nudge_credit_inr = max(flex_nudge_credit_inr, 12.0)
 
+        severe_overload = fleet_util >= 0.88 or backlog_min >= 15.0
+        flex_nudge_eligible = (
+            is_raining
+            or regime == OperationalRegime.CRISIS_OVERLOAD
+            or has_fleet_shortage
+            or severe_overload
+        )
+
         if overrides:
             if overrides.get("max_batch_override") is not None:
                 req_cap = int(overrides["max_batch_override"])
@@ -693,6 +871,8 @@ class PulseCoreEngine:
                 max_batch_cap = max(1, min(hard_batch_cap, req_cap))
             if overrides.get("nudge_credit_inr") is not None:
                 flex_nudge_credit_inr = max(0.0, float(overrides["nudge_credit_inr"]))
+                if flex_nudge_credit_inr <= 0.0:
+                    flex_nudge_eligible = False
 
         return RegimeAdaptationParams(
             regime=regime,
@@ -707,6 +887,7 @@ class PulseCoreEngine:
             bulky_throttle_active=(regime == OperationalRegime.CRISIS_OVERLOAD),
             fleet_utilization=round(fleet_util, 4),
             backlog_min=round(backlog_min, 2),
+            flex_nudge_eligible=flex_nudge_eligible,
         )
 
     def _enrich_snapshot(
@@ -738,7 +919,7 @@ class PulseCoreEngine:
                 for cell in (obs.params or {}).get("h3_cells", []):
                     merged_handover[cell] = max(merged_handover.get(cell, 0.0), extra)
 
-        stores = list(snapshot.stores) if snapshot.stores else _canonical_stores()
+        stores = list(snapshot.stores) if snapshot.stores else self._default_stores_for_profile()
         res_map = self._store_ewma_residual.get(sid, {})
         wait_map = self._store_ewma_dispatch_wait.get(sid, {})
         updated_stores: List[DarkStoreState] = []
@@ -775,7 +956,7 @@ class PulseCoreEngine:
         road_speed = (
             params.rain_speed_cap_kmh
             if (params.is_raining and params.rain_speed_cap_kmh is not None)
-            else OPERATING_SPEED_DRY_KMH
+            else self.tenant_config.operating_speed_dry_kmh
         )
         return self.store_router.select_store(
             order=order,
@@ -801,7 +982,7 @@ class PulseCoreEngine:
         road_speed = (
             params.rain_speed_cap_kmh
             if (params.is_raining and params.rain_speed_cap_kmh is not None)
-            else OPERATING_SPEED_DRY_KMH
+            else self.tenant_config.operating_speed_dry_kmh
         )
         routing = self.store_router.select_store(
             order=order,
@@ -825,6 +1006,12 @@ class PulseCoreEngine:
             dist_override = self.routing_provider.get_route_distance_km_sync(
                 (store.lat, store.lon), (o_lat, o_lon)
             )
+            used_fallback = bool(getattr(self.routing_provider, "last_used_fallback", True))
+            self.last_routing_mode = (
+                f"haversine_{self.detour_factor:.2f}x" if used_fallback else "osrm"
+            )
+        else:
+            self.last_routing_mode = f"haversine_{self.detour_factor:.2f}x"
 
         eta = self.eta_estimator.estimate_eta(
             order=order,
@@ -833,8 +1020,21 @@ class PulseCoreEngine:
             routing_result=routing,
             road_distance_km_override=dist_override,
         )
-        nudge_credit = params.flex_nudge_credit_inr if eta.flex_nudge_available else 0.0
-        nudge_extra = params.flex_nudge_extra_min if eta.flex_nudge_available else 0
+        # During dry shortages/overload, only offer flex credits on orders actually
+        # facing SLA breach risk (avoid paying ₹18-₹20 for 3-9 min orders).
+        order_at_sla_risk = params.is_raining or (
+            eta.total_min >= float(order.promised_sla_min)
+        )
+        nudge_allowed = bool(
+            eta.flex_nudge_available
+            and params.flex_nudge_eligible
+            and order_at_sla_risk
+            and params.flex_nudge_credit_inr > 0.0
+        )
+        if eta.flex_nudge_available != nudge_allowed:
+            eta = eta.model_copy(update={"flex_nudge_available": nudge_allowed})
+        nudge_credit = params.flex_nudge_credit_inr if nudge_allowed else 0.0
+        nudge_extra = params.flex_nudge_extra_min if nudge_allowed else 0
 
         return CheckoutQuoteDetails(
             eta=eta,
@@ -890,21 +1090,24 @@ class PulseCoreEngine:
         )
         eligible.sort(key=lambda o: (o.placed_min, o.order_id))
 
+        lookahead_cap = min(
+            TRIP_SAFETY_LOOKAHEAD_CAP_MIN, self.tenant_config.trip_safety_lookahead_cap_min
+        )
         idle_riders = [
             r
             for r in working.riders
             if r.status == RiderStatus.IDLE
             and not r.dropped_for_rain
-            and r.consec_work_min < TRIP_SAFETY_LOOKAHEAD_CAP_MIN
+            and r.consec_work_min < lookahead_cap
         ]
         used_riders: set[int] = set()
         assignments: List[BatchAssignment] = []
         deferred: List[int] = []
-        stores = working.stores or _canonical_stores()
+        stores = working.stores or self._default_stores_for_profile()
         base_speed = (
             working.rain_speed_cap_kmh
             if (working.is_raining and working.rain_speed_cap_kmh is not None)
-            else OPERATING_SPEED_DRY_KMH
+            else self.tenant_config.operating_speed_dry_kmh
         )
 
         for order in eligible:
@@ -928,7 +1131,7 @@ class PulseCoreEngine:
                     rider.x_km, rider.z_km, store.x_km, store.z_km, self.detour_factor
                 )
                 trip_min = ((app_km + drop_km) / max(4.0, base_speed)) * 60.0 + order.handover_min + 0.45
-                if rider.consec_work_min + trip_min > TRIP_SAFETY_LOOKAHEAD_CAP_MIN:
+                if rider.consec_work_min + trip_min > lookahead_cap:
                     continue
                 if app_km < best_app_km:
                     best_app_km = app_km
@@ -1021,11 +1224,15 @@ class PulseCoreEngine:
         )
 
         # 5. Proactive H3 Res-8 demand forecasting & rider repositioning LP
-        repo = self._session_repositioner(working.session_id)
         force_rebalance = bool(overrides and overrides.get("force_rebalance"))
-        reposition_commands: List[RepositionCommand] = repo.reposition(
-            working, force=force_rebalance
-        )
+        disable_rebalance = bool(overrides and overrides.get("disable_rebalance"))
+        if (self.enable_repositioning and not disable_rebalance) or force_rebalance:
+            repo = self._session_repositioner(working.session_id)
+            reposition_commands: List[RepositionCommand] = repo.reposition(
+                working, force=force_rebalance
+            )
+        else:
+            reposition_commands = []
 
         warnings: List[str] = []
         if params.regime == OperationalRegime.CRISIS_OVERLOAD:

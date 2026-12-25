@@ -31,8 +31,8 @@ export function SimulationLabPreview() {
             Evening surge + monsoon + DS-1 stock-out
           </h3>
           <p className="mt-1.5 text-xs leading-relaxed text-soft-dark">
-            3,229 orders across 5 South-East Bengaluru stores with 16.0 km/h
-            rain speed cap and 35% SKU depletion at DS-1 Koramangala.
+            3,596 orders across 5 South-East Bengaluru stores with 16.0 km/h
+            rain speed cap and 35% SKU depletion at DS-1 Koramangala (10.10m avg vs 23.54m Baseline).
           </p>
         </div>
 
@@ -44,8 +44,8 @@ export function SimulationLabPreview() {
             Dry peak + DS-1 stock-out
           </h3>
           <p className="mt-1.5 text-xs leading-relaxed text-soft-dark">
-            3,260 orders testing dry peak picker congestion and instant swap /
-            failover recovery (7.78 min avg vs 8.60 min Baseline).
+            3,575 orders testing dry peak picker congestion and instant swap /
+            failover recovery (8.60 min avg vs 9.10 min Baseline).
           </p>
         </div>
 
@@ -57,8 +57,8 @@ export function SimulationLabPreview() {
             Extreme surge + 110m rain + 70m stock-out
           </h3>
           <p className="mt-1.5 text-xs leading-relaxed text-soft-dark">
-            3,508 orders stress-testing extreme storm endurance and rider
-            fairness guardrails (11.11 min avg vs 30.79 min Baseline).
+            4,139 orders stress-testing extreme storm endurance and rider
+            fairness guardrails (14.45 min avg vs 32.61 min Baseline).
           </p>
         </div>
       </div>

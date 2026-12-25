@@ -10,7 +10,7 @@ import asyncpg
 import yaml
 
 from db.pulse_db.models import ObstacleCreate, ObstacleRow
-from db.pulse_db.pool import get_active_schema, get_pool, qualify_table
+from db.pulse_db.pool import get_active_schema, get_pool, qualify_table, set_tenant_context
 
 
 def _row_to_obstacle(row: asyncpg.Record) -> ObstacleRow:
@@ -24,6 +24,7 @@ async def inject_obstacle(
     payload: ObstacleCreate,
     *,
     obstacle_id: UUID | None = None,
+    tenant_id: str | None = None,
     conn: asyncpg.Connection | None = None,
     schema: str | None = None,
 ) -> ObstacleRow:
@@ -31,65 +32,133 @@ async def inject_obstacle(
     t_obs = qualify_table("active_obstacles", target_schema)
     t_evt = qualify_table("obstacle_events", target_schema)
     params_json = json.dumps(payload.params)
+    effective_tenant = tenant_id if tenant_id is not None else payload.tenant_id
 
     async def _run(c: asyncpg.Connection) -> ObstacleRow:
         async with c.transaction():
+            active_tenant = (
+                await set_tenant_context(c, effective_tenant)
+                if effective_tenant is not None
+                else None
+            )
             if obstacle_id is not None:
-                row = await c.fetchrow(
-                    f"""
-                    INSERT INTO {t_obs} (
-                        obstacle_id, session_id, obstacle_type, severity, params,
-                        start_sim_min, end_sim_min, active, preset_name, created_by
+                if active_tenant is not None:
+                    row = await c.fetchrow(
+                        f"""
+                        INSERT INTO {t_obs} (
+                            obstacle_id, session_id, obstacle_type, severity, params,
+                            start_sim_min, end_sim_min, active, preset_name, created_by, tenant_id
+                        )
+                        VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, TRUE, $8, $9, $10)
+                        ON CONFLICT (obstacle_id) DO UPDATE SET
+                            severity = EXCLUDED.severity,
+                            params   = EXCLUDED.params,
+                            end_sim_min = EXCLUDED.end_sim_min,
+                            active   = TRUE
+                        RETURNING *
+                        """,
+                        obstacle_id,
+                        payload.session_id,
+                        payload.obstacle_type,
+                        payload.severity,
+                        params_json,
+                        payload.start_sim_min,
+                        payload.end_sim_min,
+                        payload.preset_name,
+                        payload.created_by,
+                        active_tenant,
                     )
-                    VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, TRUE, $8, $9)
-                    ON CONFLICT (obstacle_id) DO UPDATE SET
-                        severity = EXCLUDED.severity,
-                        params   = EXCLUDED.params,
-                        end_sim_min = EXCLUDED.end_sim_min,
-                        active   = TRUE
-                    RETURNING *
+                else:
+                    row = await c.fetchrow(
+                        f"""
+                        INSERT INTO {t_obs} (
+                            obstacle_id, session_id, obstacle_type, severity, params,
+                            start_sim_min, end_sim_min, active, preset_name, created_by
+                        )
+                        VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, TRUE, $8, $9)
+                        ON CONFLICT (obstacle_id) DO UPDATE SET
+                            severity = EXCLUDED.severity,
+                            params   = EXCLUDED.params,
+                            end_sim_min = EXCLUDED.end_sim_min,
+                            active   = TRUE
+                        RETURNING *
+                        """,
+                        obstacle_id,
+                        payload.session_id,
+                        payload.obstacle_type,
+                        payload.severity,
+                        params_json,
+                        payload.start_sim_min,
+                        payload.end_sim_min,
+                        payload.preset_name,
+                        payload.created_by,
+                    )
+            else:
+                if active_tenant is not None:
+                    row = await c.fetchrow(
+                        f"""
+                        INSERT INTO {t_obs} (
+                            session_id, obstacle_type, severity, params,
+                            start_sim_min, end_sim_min, active, preset_name, created_by, tenant_id
+                        )
+                        VALUES ($1, $2, $3, $4::jsonb, $5, $6, TRUE, $7, $8, $9)
+                        RETURNING *
+                        """,
+                        payload.session_id,
+                        payload.obstacle_type,
+                        payload.severity,
+                        params_json,
+                        payload.start_sim_min,
+                        payload.end_sim_min,
+                        payload.preset_name,
+                        payload.created_by,
+                        active_tenant,
+                    )
+                else:
+                    row = await c.fetchrow(
+                        f"""
+                        INSERT INTO {t_obs} (
+                            session_id, obstacle_type, severity, params,
+                            start_sim_min, end_sim_min, active, preset_name, created_by
+                        )
+                        VALUES ($1, $2, $3, $4::jsonb, $5, $6, TRUE, $7, $8)
+                        RETURNING *
+                        """,
+                        payload.session_id,
+                        payload.obstacle_type,
+                        payload.severity,
+                        params_json,
+                        payload.start_sim_min,
+                        payload.end_sim_min,
+                        payload.preset_name,
+                        payload.created_by,
+                    )
+
+            if active_tenant is not None:
+                await c.execute(
+                    f"""
+                    INSERT INTO {t_evt} (obstacle_id, session_id, action, sim_min, severity, params_diff, tenant_id)
+                    VALUES ($1, $2, 'INJECTED', $3, $4, $5::jsonb, $6)
                     """,
-                    obstacle_id,
+                    row["obstacle_id"],
                     payload.session_id,
-                    payload.obstacle_type,
+                    payload.start_sim_min,
                     payload.severity,
                     params_json,
-                    payload.start_sim_min,
-                    payload.end_sim_min,
-                    payload.preset_name,
-                    payload.created_by,
+                    active_tenant,
                 )
             else:
-                row = await c.fetchrow(
+                await c.execute(
                     f"""
-                    INSERT INTO {t_obs} (
-                        session_id, obstacle_type, severity, params,
-                        start_sim_min, end_sim_min, active, preset_name, created_by
-                    )
-                    VALUES ($1, $2, $3, $4::jsonb, $5, $6, TRUE, $7, $8)
-                    RETURNING *
+                    INSERT INTO {t_evt} (obstacle_id, session_id, action, sim_min, severity, params_diff)
+                    VALUES ($1, $2, 'INJECTED', $3, $4, $5::jsonb)
                     """,
+                    row["obstacle_id"],
                     payload.session_id,
-                    payload.obstacle_type,
+                    payload.start_sim_min,
                     payload.severity,
                     params_json,
-                    payload.start_sim_min,
-                    payload.end_sim_min,
-                    payload.preset_name,
-                    payload.created_by,
                 )
-
-            await c.execute(
-                f"""
-                INSERT INTO {t_evt} (obstacle_id, session_id, action, sim_min, severity, params_diff)
-                VALUES ($1, $2, 'INJECTED', $3, $4, $5::jsonb)
-                """,
-                row["obstacle_id"],
-                payload.session_id,
-                payload.start_sim_min,
-                payload.severity,
-                params_json,
-            )
             return _row_to_obstacle(row)
 
     if conn is not None:
@@ -104,6 +173,7 @@ async def tune_obstacle(
     sim_min: float,
     severity: Optional[float] = None,
     params_patch: Optional[dict[str, Any]] = None,
+    tenant_id: str | None = None,
     conn: asyncpg.Connection | None = None,
     schema: str | None = None,
 ) -> Optional[ObstacleRow]:
@@ -114,31 +184,61 @@ async def tune_obstacle(
 
     async def _run(c: asyncpg.Connection) -> Optional[ObstacleRow]:
         async with c.transaction():
-            row = await c.fetchrow(
-                f"""
-                UPDATE {t_obs}
-                SET severity = COALESCE($2, severity),
-                    params   = params || $3::jsonb
-                WHERE obstacle_id = $1
-                RETURNING *
-                """,
-                obstacle_id,
-                severity,
-                patch_json,
-            )
-            if not row:
-                return None
-            await c.execute(
-                f"""
-                INSERT INTO {t_evt} (obstacle_id, session_id, action, sim_min, severity, params_diff)
-                VALUES ($1, $2, 'TUNED', $3, $4, $5::jsonb)
-                """,
-                obstacle_id,
-                row["session_id"],
-                sim_min,
-                row["severity"],
-                patch_json,
-            )
+            if tenant_id is not None:
+                active_tenant = await set_tenant_context(c, tenant_id)
+                row = await c.fetchrow(
+                    f"""
+                    UPDATE {t_obs}
+                    SET severity = COALESCE($2, severity),
+                        params   = params || $3::jsonb
+                    WHERE obstacle_id = $1 AND tenant_id = $4
+                    RETURNING *
+                    """,
+                    obstacle_id,
+                    severity,
+                    patch_json,
+                    active_tenant,
+                )
+                if not row:
+                    return None
+                await c.execute(
+                    f"""
+                    INSERT INTO {t_evt} (obstacle_id, session_id, action, sim_min, severity, params_diff, tenant_id)
+                    VALUES ($1, $2, 'TUNED', $3, $4, $5::jsonb, $6)
+                    """,
+                    obstacle_id,
+                    row["session_id"],
+                    sim_min,
+                    row["severity"],
+                    patch_json,
+                    active_tenant,
+                )
+            else:
+                row = await c.fetchrow(
+                    f"""
+                    UPDATE {t_obs}
+                    SET severity = COALESCE($2, severity),
+                        params   = params || $3::jsonb
+                    WHERE obstacle_id = $1
+                    RETURNING *
+                    """,
+                    obstacle_id,
+                    severity,
+                    patch_json,
+                )
+                if not row:
+                    return None
+                await c.execute(
+                    f"""
+                    INSERT INTO {t_evt} (obstacle_id, session_id, action, sim_min, severity, params_diff)
+                    VALUES ($1, $2, 'TUNED', $3, $4, $5::jsonb)
+                    """,
+                    obstacle_id,
+                    row["session_id"],
+                    sim_min,
+                    row["severity"],
+                    patch_json,
+                )
             return _row_to_obstacle(row)
 
     if conn is not None:
@@ -151,6 +251,7 @@ async def resolve_obstacle(
     *,
     obstacle_id: UUID,
     sim_min: float,
+    tenant_id: str | None = None,
     conn: asyncpg.Connection | None = None,
     schema: str | None = None,
 ) -> Optional[ObstacleRow]:
@@ -160,30 +261,59 @@ async def resolve_obstacle(
 
     async def _run(c: asyncpg.Connection) -> Optional[ObstacleRow]:
         async with c.transaction():
-            row = await c.fetchrow(
-                f"""
-                UPDATE {t_obs}
-                SET active      = FALSE,
-                    end_sim_min = COALESCE(end_sim_min, $2),
-                    resolved_at = now()
-                WHERE obstacle_id = $1
-                RETURNING *
-                """,
-                obstacle_id,
-                sim_min,
-            )
-            if not row:
-                return None
-            await c.execute(
-                f"""
-                INSERT INTO {t_evt} (obstacle_id, session_id, action, sim_min, severity, params_diff)
-                VALUES ($1, $2, 'RESOLVED', $3, $4, '{{}}'::jsonb)
-                """,
-                obstacle_id,
-                row["session_id"],
-                sim_min,
-                row["severity"],
-            )
+            if tenant_id is not None:
+                active_tenant = await set_tenant_context(c, tenant_id)
+                row = await c.fetchrow(
+                    f"""
+                    UPDATE {t_obs}
+                    SET active      = FALSE,
+                        end_sim_min = COALESCE(end_sim_min, $2),
+                        resolved_at = now()
+                    WHERE obstacle_id = $1 AND tenant_id = $3
+                    RETURNING *
+                    """,
+                    obstacle_id,
+                    sim_min,
+                    active_tenant,
+                )
+                if not row:
+                    return None
+                await c.execute(
+                    f"""
+                    INSERT INTO {t_evt} (obstacle_id, session_id, action, sim_min, severity, params_diff, tenant_id)
+                    VALUES ($1, $2, 'RESOLVED', $3, $4, '{{}}'::jsonb, $5)
+                    """,
+                    obstacle_id,
+                    row["session_id"],
+                    sim_min,
+                    row["severity"],
+                    active_tenant,
+                )
+            else:
+                row = await c.fetchrow(
+                    f"""
+                    UPDATE {t_obs}
+                    SET active      = FALSE,
+                        end_sim_min = COALESCE(end_sim_min, $2),
+                        resolved_at = now()
+                    WHERE obstacle_id = $1
+                    RETURNING *
+                    """,
+                    obstacle_id,
+                    sim_min,
+                )
+                if not row:
+                    return None
+                await c.execute(
+                    f"""
+                    INSERT INTO {t_evt} (obstacle_id, session_id, action, sim_min, severity, params_diff)
+                    VALUES ($1, $2, 'RESOLVED', $3, $4, '{{}}'::jsonb)
+                    """,
+                    obstacle_id,
+                    row["session_id"],
+                    sim_min,
+                    row["severity"],
+                )
             return _row_to_obstacle(row)
 
     if conn is not None:
@@ -196,37 +326,62 @@ async def list_obstacles(
     session_id: UUID,
     *,
     active_only: bool = False,
+    tenant_id: str | None = None,
     conn: asyncpg.Connection | None = None,
     schema: str | None = None,
 ) -> list[ObstacleRow]:
     t_obs = qualify_table("active_obstacles", schema or get_active_schema())
-    sql = f"""
-        SELECT * FROM {t_obs}
-        WHERE session_id = $1
-          AND ($2::bool = FALSE OR active = TRUE)
-        ORDER BY start_sim_min ASC, created_at ASC
-    """
-    if conn is not None:
-        rows = await conn.fetch(sql, session_id, active_only)
+    if tenant_id is not None:
+        sql = f"""
+            SELECT * FROM {t_obs}
+            WHERE session_id = $1
+              AND tenant_id = $3
+              AND ($2::bool = FALSE OR active = TRUE)
+            ORDER BY start_sim_min ASC, created_at ASC
+        """
+        async def _run(c: asyncpg.Connection) -> list[ObstacleRow]:
+            async with c.transaction():
+                active_tenant = await set_tenant_context(c, tenant_id)
+                rows = await c.fetch(sql, session_id, active_only, active_tenant)
+                return [_row_to_obstacle(r) for r in rows]
     else:
-        async with get_pool().acquire() as c:
+        sql = f"""
+            SELECT * FROM {t_obs}
+            WHERE session_id = $1
+              AND ($2::bool = FALSE OR active = TRUE)
+            ORDER BY start_sim_min ASC, created_at ASC
+        """
+        async def _run(c: asyncpg.Connection) -> list[ObstacleRow]:
             rows = await c.fetch(sql, session_id, active_only)
-    return [_row_to_obstacle(r) for r in rows]
+            return [_row_to_obstacle(r) for r in rows]
+
+    if conn is not None:
+        return await _run(conn)
+    async with get_pool().acquire() as c:
+        return await _run(c)
 
 
 async def get_chaos_timeline(
     session_id: UUID,
     *,
+    tenant_id: str | None = None,
     conn: asyncpg.Connection | None = None,
     schema: str | None = None,
 ) -> list[dict[str, Any]]:
     t_view = qualify_table("v_chaos_timeline", schema or get_active_schema())
     sql = f"SELECT * FROM {t_view} WHERE session_id = $1 ORDER BY sim_min ASC, event_id ASC"
+    async def _run(c: asyncpg.Connection) -> list[asyncpg.Record]:
+        if tenant_id is not None:
+            async with c.transaction():
+                await set_tenant_context(c, tenant_id)
+                return await c.fetch(sql, session_id)
+        return await c.fetch(sql, session_id)
+
     if conn is not None:
-        rows = await conn.fetch(sql, session_id)
+        rows = await _run(conn)
     else:
         async with get_pool().acquire() as c:
-            rows = await c.fetch(sql, session_id)
+            rows = await _run(c)
     out = []
     for r in rows:
         d = dict(r)
@@ -242,22 +397,34 @@ async def record_override(
     session_id: UUID,
     sim_min: float,
     payload: dict[str, Any],
+    tenant_id: str | None = None,
     conn: asyncpg.Connection | None = None,
     schema: str | None = None,
 ) -> None:
     t_ovr = qualify_table("operator_overrides", schema or get_active_schema())
-    sql = f"INSERT INTO {t_ovr} (session_id, sim_min, payload) VALUES ($1, $2, $3::jsonb)"
     payload_json = json.dumps(payload)
+    if tenant_id is not None:
+        sql = f"INSERT INTO {t_ovr} (session_id, sim_min, payload, tenant_id) VALUES ($1, $2, $3::jsonb, $4)"
+        async def _run(c: asyncpg.Connection) -> None:
+            async with c.transaction():
+                active_tenant = await set_tenant_context(c, tenant_id)
+                await c.execute(sql, session_id, sim_min, payload_json, active_tenant)
+    else:
+        sql = f"INSERT INTO {t_ovr} (session_id, sim_min, payload) VALUES ($1, $2, $3::jsonb)"
+        async def _run(c: asyncpg.Connection) -> None:
+            await c.execute(sql, session_id, sim_min, payload_json)
+
     if conn is not None:
-        await conn.execute(sql, session_id, sim_min, payload_json)
+        await _run(conn)
     else:
         async with get_pool().acquire() as c:
-            await c.execute(sql, session_id, sim_min, payload_json)
+            await _run(c)
 
 
 async def export_session_yaml(
     session_id: UUID,
     *,
+    tenant_id: str | None = None,
     conn: asyncpg.Connection | None = None,
     schema: str | None = None,
 ) -> str:
@@ -268,25 +435,54 @@ async def export_session_yaml(
     t_evt = qualify_table("obstacle_events", target_schema)
 
     async def _run(c: asyncpg.Connection) -> dict[str, Any]:
-        sess = await c.fetchrow(f"SELECT * FROM {t_sess} WHERE session_id = $1", session_id)
-        if not sess:
-            raise KeyError(f"Session {session_id} not found")
-        obs_rows = await c.fetch(
-            f"""
-            SELECT * FROM {t_obs}
-            WHERE session_id = $1
-            ORDER BY start_sim_min ASC, created_at ASC
-            """,
-            session_id,
-        )
-        evt_rows = await c.fetch(
-            f"""
-            SELECT * FROM {t_evt}
-            WHERE session_id = $1
-            ORDER BY sim_min ASC, id ASC
-            """,
-            session_id,
-        )
+        if tenant_id is not None:
+            async with c.transaction():
+                active_tenant = await set_tenant_context(c, tenant_id)
+                sess = await c.fetchrow(
+                    f"SELECT * FROM {t_sess} WHERE session_id = $1 AND tenant_id = $2",
+                    session_id,
+                    active_tenant,
+                )
+                if not sess:
+                    raise KeyError(f"Session {session_id} not found")
+                obs_rows = await c.fetch(
+                    f"""
+                    SELECT * FROM {t_obs}
+                    WHERE session_id = $1 AND tenant_id = $2
+                    ORDER BY start_sim_min ASC, created_at ASC
+                    """,
+                    session_id,
+                    active_tenant,
+                )
+                evt_rows = await c.fetch(
+                    f"""
+                    SELECT * FROM {t_evt}
+                    WHERE session_id = $1 AND tenant_id = $2
+                    ORDER BY sim_min ASC, id ASC
+                    """,
+                    session_id,
+                    active_tenant,
+                )
+        else:
+            sess = await c.fetchrow(f"SELECT * FROM {t_sess} WHERE session_id = $1", session_id)
+            if not sess:
+                raise KeyError(f"Session {session_id} not found")
+            obs_rows = await c.fetch(
+                f"""
+                SELECT * FROM {t_obs}
+                WHERE session_id = $1
+                ORDER BY start_sim_min ASC, created_at ASC
+                """,
+                session_id,
+            )
+            evt_rows = await c.fetch(
+                f"""
+                SELECT * FROM {t_evt}
+                WHERE session_id = $1
+                ORDER BY sim_min ASC, id ASC
+                """,
+                session_id,
+            )
         disruptions = []
         for o in obs_rows:
             params = json.loads(o["params"]) if isinstance(o["params"], str) else dict(o["params"])

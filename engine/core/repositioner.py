@@ -14,6 +14,7 @@ from engine.shared.config import (
 )
 from engine.shared.contracts import (
     DarkStoreState,
+    OperationalRegime,
     OrderEvent,
     RepositionCommand,
     RiderState,
@@ -60,16 +61,27 @@ class H3DemandRepositioner:
         interval_min: float = 2.0,
         lookback_window_min: float = 10.0,
         min_dist_km: float = 0.7,
-        max_dist_km: float = 2.2,
+        max_dist_km: float = 2.0,
         detour_factor: float = ROAD_DETOUR_FACTOR,
+        rider_cooldown_min: float = 10.0,
+        supply_radius_km: float = 1.4,
+        min_target_live_load: int = 4,
+        min_deficit: int = 3,
+        min_origin_surplus: int = 2,
     ) -> None:
         self.interval_min = float(interval_min)
         self.lookback_window_min = float(lookback_window_min)
         self.min_dist_km = float(min_dist_km)
         self.max_dist_km = float(max_dist_km)
         self.detour_factor = float(detour_factor)
+        self.rider_cooldown_min = float(rider_cooldown_min)
+        self.supply_radius_km = float(supply_radius_km)
+        self.min_target_live_load = int(min_target_live_load)
+        self.min_deficit = int(min_deficit)
+        self.min_origin_surplus = int(min_origin_surplus)
 
         self._last_reposition_min: float = -10.0
+        self._last_rider_move_min: Dict[int, float] = {}
         self._seen_order_ids: Set[int] = set()
         self._cell_arrivals: Dict[str, List[float]] = {}
         self._cell_coords: Dict[str, Tuple[float, float]] = {}
@@ -162,7 +174,8 @@ class H3DemandRepositioner:
         c = np.zeros(n_edges, dtype=np.float64)
         for e_idx, (_r_idx, s_idx, dist) in enumerate(edges):
             _store, def_mag, fscore = deficit_stores[s_idx]
-            c[e_idx] = dist - (20.0 + 3.0 * def_mag + 2.0 * fscore)
+            # Higher dead-km weight so only short, high-deficit moves clear the LP threshold
+            c[e_idx] = 3.0 * dist - (8.0 + 2.5 * def_mag + 1.0 * fscore)
 
         rows: List[np.ndarray] = []
         rhs: List[float] = []
@@ -179,7 +192,7 @@ class H3DemandRepositioner:
                 rows.append(row)
                 rhs.append(1.0)
 
-        # 2. Each deficit store receives at most min(3, deficit_magnitude) riders
+        # 2. Each deficit store receives at most min(2, max(1, def_mag // 2)) riders
         for s_idx, (_store, def_mag, _fscore) in enumerate(deficit_stores):
             row = np.zeros(n_edges, dtype=np.float64)
             has_col = False
@@ -189,7 +202,7 @@ class H3DemandRepositioner:
                     has_col = True
             if has_col:
                 rows.append(row)
-                rhs.append(float(min(3, max(1, def_mag))))
+                rhs.append(float(min(2, max(1, def_mag // 2))))
 
         # 3. Each surplus origin store retains enough idle riders to stay non-deficit
         origin_sids = sorted({origin_sid for _r, origin_sid in surplus_riders})
@@ -233,7 +246,7 @@ class H3DemandRepositioner:
             store, def_mag, fscore = deficit_stores[s_idx]
             if rider.rider_id in used_riders:
                 continue
-            if store_counts.get(store.store_id, 0) >= min(3, max(1, def_mag)):
+            if store_counts.get(store.store_id, 0) >= min(2, max(1, def_mag // 2)):
                 continue
             if origin_used.get(origin_sid, 0) >= store_surplus.get(origin_sid, 0):
                 continue
@@ -261,6 +274,15 @@ class H3DemandRepositioner:
             self._last_reposition_min = sim_min
             return []
 
+        # Avoid burning empty-km or starving stores during rain or crisis overload
+        if snapshot.is_raining or snapshot.regime in (
+            OperationalRegime.RAIN_SURGE,
+            OperationalRegime.RAIN_AND_STOCKOUT,
+            OperationalRegime.CRISIS_OVERLOAD,
+        ):
+            self._last_reposition_min = sim_min
+            return []
+
         h3_forecast = self.forecast_2min_demand(sim_min)
         store_forecast = self._store_forecast_scores(stores, h3_forecast)
 
@@ -271,24 +293,66 @@ class H3DemandRepositioner:
             and not r.dropped_for_rain
             and r.consec_work_min < MANDATORY_BREAK_TRIGGER_MIN
         ]
-        if not eligible_idle:
+        if len(eligible_idle) < 4:
             self._last_reposition_min = sim_min
             return []
 
+        # Assign idle riders to their nearest open store so supply is never double-counted
+        nearest_idle_by_store: Dict[int, List[RiderState]] = {s.store_id: [] for s in stores}
+        for rider in eligible_idle:
+            nearest = min(
+                stores,
+                key=lambda s: euclidean_km(rider.x_km, rider.z_km, s.x_km, s.z_km),
+            )
+            if (
+                euclidean_km(rider.x_km, rider.z_km, nearest.x_km, nearest.z_km)
+                <= self.supply_radius_km
+            ):
+                nearest_idle_by_store[nearest.store_id].append(rider)
+
+        # Count riders already en-route repositioning or completing trips near each store soon
+        inbound_by_store: Dict[int, int] = {s.store_id: 0 for s in stores}
+        for rider in snapshot.riders:
+            if rider.dropped_for_rain or rider.consec_work_min >= MANDATORY_BREAK_TRIGGER_MIN:
+                continue
+            if rider.status == RiderStatus.REPOSITIONING and rider.assigned_store_id in inbound_by_store:
+                inbound_by_store[rider.assigned_store_id] += 1
+            elif rider.status in (RiderStatus.DELIVERING_SINGLE, RiderStatus.DELIVERING_BATCH):
+                rem = rider.busy_until_min - sim_min
+                if 0.0 <= rem <= 3.0:
+                    nearest_ret = min(
+                        stores,
+                        key=lambda s: euclidean_km(
+                            rider.next_free_x_km, rider.next_free_z_km, s.x_km, s.z_km
+                        ),
+                    )
+                    if (
+                        euclidean_km(
+                            rider.next_free_x_km,
+                            rider.next_free_z_km,
+                            nearest_ret.x_km,
+                            nearest_ret.z_km,
+                        )
+                        <= self.supply_radius_km
+                    ):
+                        inbound_by_store[nearest_ret.store_id] += 1
+
         store_balance: Dict[int, int] = {}
+        origin_surplus: Dict[int, int] = {}
         deficit_stores: List[Tuple[DarkStoreState, int, float]] = []
 
         for store in stores:
-            idle_near = sum(
-                1
-                for r in eligible_idle
-                if euclidean_km(r.x_km, r.z_km, store.x_km, store.z_km) <= 0.9
-            )
+            idle_near = len(nearest_idle_by_store[store.store_id])
+            inbound = inbound_by_store[store.store_id]
             fscore = store_forecast.get(store.store_id, 0.0)
-            pressure = store.queue_count + store.picking_count + store.packed_wait_count + fscore
-            balance = idle_near - math.ceil(pressure * 0.65)
+            live_load = store.queue_count + store.picking_count + store.packed_wait_count
+            pressure = live_load + 0.5 * fscore
+            # Deficit sees inbound returning/repositioning riders so we don't over-dispatch
+            balance = (idle_near + inbound) - math.ceil(pressure * 0.75)
             store_balance[store.store_id] = balance
-            if balance <= -2:
+            # Origin surplus ignores inbound riders and keeps a >= 1 idle buffer on-site
+            origin_surplus[store.store_id] = idle_near - math.ceil(live_load * 0.85) - 1
+            if live_load >= self.min_target_live_load and balance <= -self.min_deficit:
                 deficit_stores.append((store, abs(balance), fscore))
 
         self._last_reposition_min = sim_min
@@ -298,22 +362,24 @@ class H3DemandRepositioner:
         deficit_stores.sort(key=lambda item: (-item[1], -item[2], item[0].store_id))
 
         surplus_riders: List[Tuple[RiderState, int]] = []
-        for rider in eligible_idle:
-            nearest_store = min(
-                stores,
-                key=lambda s: euclidean_km(rider.x_km, rider.z_km, s.x_km, s.z_km),
-            )
-            if store_balance.get(nearest_store.store_id, 0) >= 1:
-                surplus_riders.append((rider, nearest_store.store_id))
+        for store in stores:
+            if origin_surplus.get(store.store_id, 0) < self.min_origin_surplus:
+                continue
+            for rider in nearest_idle_by_store[store.store_id]:
+                last_move = self._last_rider_move_min.get(rider.rider_id, -1e9)
+                if (sim_min - last_move) < self.rider_cooldown_min:
+                    continue
+                surplus_riders.append((rider, store.store_id))
 
         if not surplus_riders:
             return []
 
         assignments = self._solve_transport_lp(
-            surplus_riders, deficit_stores, store_balance
+            surplus_riders, deficit_stores, origin_surplus
         )
         commands: List[RepositionCommand] = []
         for rider, target_store, fscore in assignments:
+            self._last_rider_move_min[rider.rider_id] = sim_min
             target_h3 = target_store.h3_cell or local_km_to_h3(
                 target_store.x_km, target_store.z_km
             )

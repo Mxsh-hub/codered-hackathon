@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { OpsHeader } from "@/components/layout/OpsHeader";
 import { OpsSidebar } from "@/components/layout/OpsSidebar";
 import { OverviewView } from "@/components/dashboard/OverviewView";
@@ -12,8 +13,13 @@ import { AlertsRecoveryModule } from "@/components/alerts/AlertsRecoveryModule";
 import { SimulationLabModule } from "@/components/simulation/SimulationLabModule";
 import { OpsSettingsPanel } from "@/components/dashboard/OpsSettingsPanel";
 import { OperationsCopilotDrawer } from "@/components/dashboard/OperationsCopilotDrawer";
+import {
+  DEFAULT_CITY_PRESET,
+  MultiCityModal,
+} from "@/components/dashboard/MultiCityModal";
+import { PitchStorybar } from "@/components/dashboard/PitchStorybar";
 import { PulseOpsProvider, usePulseOps } from "@/stores/PulseOpsContext";
-import type { OpsNavSection } from "@/types";
+import type { CityConfigItem, OpsNavSection } from "@/types";
 
 const VALID_SECTIONS: OpsNavSection[] = [
   "overview",
@@ -32,11 +38,23 @@ function OpsShellContent({ initialTab }: { initialTab?: string }) {
     setActiveSection,
     activeIncidentCount,
     settings,
+    sessionId,
+    jumpToMinute,
+    applyChaosPreset,
   } = usePulseOps();
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [copilotOpen, setCopilotOpen] = useState(false);
+  const [pitchOpen, setPitchOpen] = useState(false);
+  const [multiCityOpen, setMultiCityOpen] = useState(false);
+  const [activeCity, setActiveCity] =
+    useState<CityConfigItem>(DEFAULT_CITY_PRESET);
+  const mainRef = useRef<HTMLElement>(null);
+  const prefersReducedMotion = useReducedMotion();
+  const shouldReduceMotion = Boolean(
+    prefersReducedMotion || settings.reducedMotion,
+  );
 
   // Sync optional initial query param (?tab=simulation-lab etc.) on mount
   useEffect(() => {
@@ -48,11 +66,23 @@ function OpsShellContent({ initialTab }: { initialTab?: string }) {
     }
   }, [initialTab, setActiveSection]);
 
+  // Smoothly reset main scroll position whenever active tab switches
+  useEffect(() => {
+    const el = mainRef.current;
+    if (!el) return;
+    if (el.scrollTop > 0) {
+      el.scrollTo({
+        top: 0,
+        behavior: shouldReduceMotion ? "auto" : "smooth",
+      });
+    }
+  }, [activeSection, shouldReduceMotion]);
+
   const badgeCount = settings.enableIncidentAlerts ? activeIncidentCount : 0;
 
   return (
     <div
-      className={`flex h-screen max-h-dvh w-full overflow-hidden bg-graphite text-surface lg:pl-[var(--sidebar-width)] lg:transition-[padding-left] lg:duration-200 lg:ease-out ${
+      className={`flex h-screen max-h-dvh w-full overflow-hidden bg-graphite text-surface lg:pl-[var(--sidebar-width)] lg:transition-[padding-left] lg:duration-300 lg:ease-[cubic-bezier(0.22,1,0.36,1)] ${
         sidebarCollapsed ? "[--sidebar-width:68px]" : "[--sidebar-width:116px]"
       }`}
     >
@@ -70,25 +100,69 @@ function OpsShellContent({ initialTab }: { initialTab?: string }) {
         <OpsHeader
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           onOpenCopilot={() => setCopilotOpen(true)}
+          activeCityLabel={activeCity.display_name}
+          activeCityMeta={`${activeCity.stores.length} stores · ${activeCity.circuity_factor.toFixed(2)}x detour`}
+          onOpenMultiCity={() => setMultiCityOpen(true)}
+          pitchOpen={pitchOpen}
+          onTogglePitch={() => setPitchOpen((p) => !p)}
         />
 
-        <main className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-4 py-5 sm:px-6 lg:px-7">
-          {activeSection === "overview" && (
-            <OverviewView onOpenCopilot={() => setCopilotOpen(true)} />
-          )}
-          {activeSection === "live-operations" && <LiveMapView />}
-          {activeSection === "orders" && <OrdersModule />}
-          {activeSection === "riders" && <RidersModule />}
-          {activeSection === "dark-stores" && <DarkStoresModule />}
-          {activeSection === "alerts" && <AlertsRecoveryModule />}
-          {activeSection === "simulation-lab" && <SimulationLabModule />}
-          {activeSection === "settings" && <OpsSettingsPanel />}
+        {pitchOpen && (
+          <PitchStorybar
+            open={pitchOpen}
+            onClose={() => setPitchOpen(false)}
+            sessionId={sessionId}
+            onJumpToMinute={jumpToMinute}
+            onApplyChaosPreset={(presetName) => applyChaosPreset(presetName)}
+            onSelectSection={setActiveSection}
+            onOpenCopilot={() => setCopilotOpen(true)}
+            onOpenCfoCard={() => setActiveSection("simulation-lab")}
+          />
+        )}
+
+        <main
+          ref={mainRef}
+          className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-4 pt-5 pb-12 sm:px-6 lg:px-7"
+        >
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={activeSection}
+              initial={
+                shouldReduceMotion ? { opacity: 1 } : { opacity: 0, y: 8 }
+              }
+              animate={{ opacity: 1, y: 0 }}
+              exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
+              transition={{
+                duration: shouldReduceMotion ? 0 : 0.22,
+                ease: [0.22, 1, 0.36, 1],
+              }}
+              className="min-h-full"
+            >
+              {activeSection === "overview" && (
+                <OverviewView onOpenCopilot={() => setCopilotOpen(true)} />
+              )}
+              {activeSection === "live-operations" && <LiveMapView />}
+              {activeSection === "orders" && <OrdersModule />}
+              {activeSection === "riders" && <RidersModule />}
+              {activeSection === "dark-stores" && <DarkStoresModule />}
+              {activeSection === "alerts" && <AlertsRecoveryModule />}
+              {activeSection === "simulation-lab" && <SimulationLabModule />}
+              {activeSection === "settings" && <OpsSettingsPanel />}
+            </motion.div>
+          </AnimatePresence>
         </main>
       </div>
 
       <OperationsCopilotDrawer
         open={copilotOpen}
         onClose={() => setCopilotOpen(false)}
+      />
+
+      <MultiCityModal
+        open={multiCityOpen}
+        onClose={() => setMultiCityOpen(false)}
+        activeCity={activeCity}
+        onSelectCity={(city) => setActiveCity(city)}
       />
     </div>
   );

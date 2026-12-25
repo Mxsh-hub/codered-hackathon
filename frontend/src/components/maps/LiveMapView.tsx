@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   ChevronRight,
   Layers,
@@ -65,6 +66,10 @@ export function LiveMapView() {
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const prefersReducedMotion = useReducedMotion();
+  const shouldReduceMotion = Boolean(
+    prefersReducedMotion || settings.reducedMotion,
+  );
 
   useEffect(() => {
     const onFsChange = () => {
@@ -159,6 +164,10 @@ export function LiveMapView() {
     [snapshot],
   );
 
+  const entityKey = selectedMapEntity
+    ? `${selectedMapEntity.type}-${selectedMapEntity.id}`
+    : "empty";
+
   return (
     <div
       ref={wrapperRef}
@@ -167,9 +176,9 @@ export function LiveMapView() {
         isFullscreen && "h-screen bg-graphite p-4",
       )}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-[14px] border border-rule-dark bg-panel-dark px-4 py-3 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="rounded-full bg-mint px-2.5 py-0.5 text-[12px] font-medium text-surface">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-[14px] border border-rule-dark bg-panel-dark px-3.5 py-2.5 shadow-[0_1px_2px_rgba(25,44,38,0.04)] xl:flex-nowrap">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5 xl:flex-nowrap">
+          <span className="shrink-0 whitespace-nowrap rounded-full bg-mint px-2.5 py-0.5 text-[11px] font-medium text-surface">
             Simulated operations map
           </span>
 
@@ -177,7 +186,7 @@ export function LiveMapView() {
             aria-label="Filter map locality"
             value={selectedLocality}
             onChange={(e) => setSelectedLocality(e.target.value)}
-            className="h-8 rounded-[9px] border border-rule-dark bg-track-dark px-2.5 text-[13px] text-surface focus:outline-none"
+            className="h-8 max-w-[190px] rounded-[9px] border border-rule-dark bg-track-dark px-2.5 text-[12.5px] text-surface transition-colors hover:border-forest/40 focus:outline-none"
           >
             {LOCALITY_FILTERS.map((loc) => (
               <option key={loc} value={loc}>
@@ -190,7 +199,7 @@ export function LiveMapView() {
             aria-label="Focus dark store camera"
             value={cameraPreset}
             onChange={(e) => focusPreset(e.target.value as CameraPresetId)}
-            className="h-8 rounded-[9px] border border-rule-dark bg-track-dark px-2.5 text-[13px] text-surface focus:outline-none"
+            className="h-8 max-w-[185px] rounded-[9px] border border-rule-dark bg-track-dark px-2.5 text-[12.5px] text-surface transition-colors hover:border-forest/40 focus:outline-none"
           >
             <option value="overview">City overview (3D)</option>
             <option value="topdown">2D top-down plan</option>
@@ -202,14 +211,14 @@ export function LiveMapView() {
             <option value="ds4">DS-5 · Bellandur</option>
           </select>
 
-          <div className="inline-flex h-8 items-center rounded-[9px] border border-rule-dark bg-track-dark p-0.5">
+          <div className="inline-flex h-8 shrink-0 items-center rounded-[9px] border border-rule-dark bg-track-dark p-0.5">
             {(["3D", "2D"] as const).map((m) => (
               <button
                 key={m}
                 type="button"
                 onClick={() => applyViewMode(m)}
                 className={cn(
-                  "h-full rounded-[7px] px-2.5 text-[12px] font-medium transition-colors",
+                  "h-full whitespace-nowrap rounded-[7px] px-2.5 text-[12px] font-medium transition-colors",
                   viewMode === m
                     ? "bg-forest text-sidebar-ink"
                     : "text-soft-dark hover:text-surface",
@@ -224,10 +233,10 @@ export function LiveMapView() {
             type="button"
             onClick={() => setFiltersOpen((f) => !f)}
             className={cn(
-              "inline-flex h-8 items-center gap-1.5 rounded-[9px] border px-3 text-[13px] font-medium transition-colors",
+              "inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[9px] border px-2.5 text-[12.5px] font-medium transition-colors",
               filtersOpen
                 ? "border-forest bg-forest text-sidebar-ink"
-                : "border-rule-dark bg-track-dark text-soft-dark hover:text-surface",
+                : "border-rule-dark bg-track-dark text-soft-dark hover:border-forest/40 hover:text-surface",
             )}
           >
             <Layers className="h-3.5 w-3.5" />
@@ -235,14 +244,14 @@ export function LiveMapView() {
           </button>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
           <button
             type="button"
             onClick={() =>
               setZoomStepTrigger((z) => ({ dir: "in", seq: (z?.seq ?? 0) + 1 }))
             }
             aria-label="Zoom in"
-            className="flex h-8 w-8 items-center justify-center rounded-[9px] border border-rule-dark bg-track-dark text-soft-dark hover:text-surface"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] border border-rule-dark bg-track-dark text-soft-dark transition-colors hover:border-forest/40 hover:text-surface"
           >
             <Plus className="h-3.5 w-3.5" />
           </button>
@@ -255,7 +264,7 @@ export function LiveMapView() {
               }))
             }
             aria-label="Zoom out"
-            className="flex h-8 w-8 items-center justify-center rounded-[9px] border border-rule-dark bg-track-dark text-soft-dark hover:text-surface"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] border border-rule-dark bg-track-dark text-soft-dark transition-colors hover:border-forest/40 hover:text-surface"
           >
             <Minus className="h-3.5 w-3.5" />
           </button>
@@ -266,7 +275,7 @@ export function LiveMapView() {
               focusPreset(viewMode === "2D" ? "topdown" : "overview");
             }}
             aria-label="Reset camera"
-            className="flex h-8 w-8 items-center justify-center rounded-[9px] border border-rule-dark bg-track-dark text-soft-dark hover:text-surface"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] border border-rule-dark bg-track-dark text-soft-dark transition-colors hover:border-forest/40 hover:text-surface"
           >
             <RotateCcw className="h-3.5 w-3.5" />
           </button>
@@ -274,7 +283,7 @@ export function LiveMapView() {
             type="button"
             onClick={toggleFullscreen}
             aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
-            className="flex h-8 w-8 items-center justify-center rounded-[9px] border border-rule-dark bg-track-dark text-soft-dark hover:text-surface"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] border border-rule-dark bg-track-dark text-soft-dark transition-colors hover:border-forest/40 hover:text-surface"
           >
             {isFullscreen ? (
               <Minimize2 className="h-3.5 w-3.5" />
@@ -288,7 +297,12 @@ export function LiveMapView() {
             aria-label={
               inspectorOpen ? "Collapse inspector" : "Expand inspector"
             }
-            className="inline-flex h-8 items-center gap-1.5 rounded-[9px] border border-rule-dark bg-track-dark px-3 text-[13px] font-medium text-surface hover:border-surface"
+            className={cn(
+              "inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[9px] border px-2.5 text-[12.5px] font-medium transition-colors",
+              inspectorOpen
+                ? "border-forest/40 bg-mint text-surface hover:border-forest"
+                : "border-rule-dark bg-track-dark text-surface hover:border-forest/40",
+            )}
           >
             {inspectorOpen ? (
               <PanelRightClose className="h-3.5 w-3.5" />
@@ -300,57 +314,78 @@ export function LiveMapView() {
         </div>
       </div>
 
-      {filtersOpen && (
-        <div className="flex flex-wrap items-center gap-2 rounded-[14px] border border-rule-dark bg-mint px-4 py-2.5 text-[13px]">
-          {[
-            { label: "Dark stores", state: showStores, set: setShowStores },
-            { label: "Riders", state: showRiders, set: setShowRiders },
-            {
-              label: "Destinations",
-              state: showDestinations,
-              set: setShowDestinations,
-            },
-            { label: "Routes", state: showRoutes, set: setShowRoutes },
-            {
-              label: "Batched only",
-              state: showBatchedOnly,
-              set: setShowBatchedOnly,
-            },
-            {
-              label: "Delayed only",
-              state: showDelayedOnly,
-              set: setShowDelayedOnly,
-            },
-            {
-              label: "Disruptions",
-              state: showDisruptions,
-              set: setShowDisruptions,
-            },
-            { label: "Labels", state: showLabels, set: setShowLabels },
-          ].map((item) => (
-            <button
-              key={item.label}
-              type="button"
-              onClick={() => item.set(!item.state)}
-              className={cn(
-                "rounded-[9px] border px-3 py-1 text-[12px] font-medium transition-colors",
-                item.state
-                  ? "border-forest bg-forest text-sidebar-ink"
-                  : "border-rule-dark bg-panel-dark text-soft-dark hover:text-surface",
-              )}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-      )}
+      <AnimatePresence initial={false}>
+        {filtersOpen && (
+          <motion.div
+            key="live-map-layers"
+            initial={
+              shouldReduceMotion ? { opacity: 1 } : { opacity: 0, y: -6 }
+            }
+            animate={{ opacity: 1, y: 0 }}
+            exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
+            transition={{
+              duration: shouldReduceMotion ? 0 : 0.18,
+              ease: [0.22, 1, 0.36, 1],
+            }}
+            className="flex flex-wrap items-center gap-2 rounded-[14px] border border-rule-dark bg-mint px-4 py-2.5 text-[13px]"
+          >
+            {[
+              { label: "Dark stores", state: showStores, set: setShowStores },
+              { label: "Riders", state: showRiders, set: setShowRiders },
+              {
+                label: "Destinations",
+                state: showDestinations,
+                set: setShowDestinations,
+              },
+              { label: "Routes", state: showRoutes, set: setShowRoutes },
+              {
+                label: "Batched only",
+                state: showBatchedOnly,
+                set: setShowBatchedOnly,
+              },
+              {
+                label: "Delayed only",
+                state: showDelayedOnly,
+                set: setShowDelayedOnly,
+              },
+              {
+                label: "Disruptions",
+                state: showDisruptions,
+                set: setShowDisruptions,
+              },
+              { label: "Labels", state: showLabels, set: setShowLabels },
+            ].map((item) => (
+              <button
+                key={item.label}
+                type="button"
+                onClick={() => item.set(!item.state)}
+                className={cn(
+                  "rounded-[9px] border px-3 py-1 text-[12px] font-medium transition-colors",
+                  item.state
+                    ? "border-forest bg-forest text-sidebar-ink"
+                    : "border-rule-dark bg-panel-dark text-soft-dark hover:text-surface",
+                )}
+              >
+                {item.label}
+              </button>
+            ))}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+      <div
+        className={cn(
+          "grid grid-cols-1 gap-4",
+          inspectorOpen &&
+            "min-[900px]:grid-cols-[minmax(0,1fr)_300px] xl:grid-cols-[minmax(0,1fr)_340px]",
+        )}
+      >
         <div
           className={cn(
-            "relative overflow-hidden rounded-[14px] border border-rule-dark bg-panel-dark shadow-[0_1px_2px_rgba(25,44,38,0.04)]",
-            inspectorOpen ? "lg:col-span-8" : "lg:col-span-12",
-            isFullscreen ? "h-[calc(100vh-145px)]" : "h-[520px] sm:h-[600px]",
+            "relative min-w-0 overflow-hidden rounded-[14px] border border-rule-dark bg-panel-dark shadow-[0_1px_2px_rgba(25,44,38,0.04)]",
+            isFullscreen
+              ? "h-[calc(100vh-140px)]"
+              : "h-[460px] sm:h-[520px] min-[900px]:h-[min(calc(100vh-228px),640px)] min-[900px]:min-h-[440px] xl:min-h-[500px]",
           )}
         >
           <BengaluruCity3D
@@ -377,371 +412,445 @@ export function LiveMapView() {
             interactive
           />
 
-          {/* Style Guide Map Legend */}
-          <div className="pointer-events-none absolute bottom-3 left-3 z-20 flex flex-wrap items-center gap-4 rounded-[6px] border border-rule-dark bg-[#ECF0EE]/95 px-3.5 py-2 text-[13px] text-[#12202B] backdrop-blur-sm">
-            <span className="inline-flex items-center gap-2">
-              <i className="h-2.5 w-2.5 rounded-full border border-[#F7F9F8] bg-pulse shadow-[0_0_0_1px_#B6C4C3]" />
+          {/* Rapid Flow Map Legend */}
+          <div className="pointer-events-none absolute bottom-3 left-3 z-20 flex flex-wrap items-center gap-3.5 rounded-[10px] border border-rule-dark bg-panel-dark/92 px-3.5 py-2 text-[12px] font-medium text-surface shadow-[0_4px_12px_rgba(25,44,38,0.08)] backdrop-blur-sm">
+            <span className="inline-flex items-center gap-1.5">
+              <i className="h-2.5 w-2.5 rounded-full border border-panel-dark bg-pulse shadow-[0_0_0_1px_#becbc3]" />
               Rapid Flow rider
             </span>
-            <span className="inline-flex items-center gap-2">
-              <i className="h-3 w-3 rounded-full border border-[#F7F9F8] bg-rain shadow-[0_0_0_1px_#B6C4C3]" />
+            <span className="inline-flex items-center gap-1.5">
+              <i className="h-2.5 w-2.5 rounded-full border border-panel-dark bg-rain shadow-[0_0_0_1px_#becbc3]" />
               Batched trip
             </span>
-            <span className="inline-flex items-center gap-2">
-              <i className="h-3.5 w-3.5 rounded-full border-2 border-[#F7F9F8] bg-[#12202B] shadow-[0_0_0_1px_#B6C4C3]" />
+            <span className="inline-flex items-center gap-1.5">
+              <i className="h-3 w-3 rounded-full border-2 border-panel-dark bg-forest shadow-[0_0_0_1px_#becbc3]" />
               Dark store
             </span>
-            <span className="inline-flex items-center gap-2">
-              <i className="h-3.5 w-3.5 rounded-full border-2 border-[#F7F9F8] bg-alarm shadow-[0_0_0_1px_#B6C4C3]" />
+            <span className="inline-flex items-center gap-1.5">
+              <i className="h-3 w-3 rounded-full border-2 border-panel-dark bg-alarm shadow-[0_0_0_1px_#becbc3]" />
               Store stock-out
             </span>
           </div>
         </div>
 
-        {inspectorOpen && (
-          <aside className="flex flex-col rounded-[14px] border border-rule-dark bg-panel-dark p-4 shadow-[0_1px_2px_rgba(25,44,38,0.04)] lg:col-span-4">
-            <div className="flex items-center justify-between border-b border-rule-dark pb-2.5">
-              <div>
-                <h2 className="font-display text-[15px] font-semibold text-surface">
-                  Entity inspector
-                </h2>
-                <p className="text-[13px] text-soft-dark">
-                  Contextual details for selected item
-                </p>
-              </div>
-              {selectedMapEntity && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedMapEntity(null)}
-                  className="text-[13px] font-medium text-soft-dark hover:text-surface"
-                >
-                  Clear
-                </button>
+        <AnimatePresence initial={false}>
+          {inspectorOpen && (
+            <motion.aside
+              key="entity-inspector"
+              initial={
+                shouldReduceMotion
+                  ? { opacity: 1 }
+                  : { opacity: 0, x: 14 }
+              }
+              animate={{ opacity: 1, x: 0 }}
+              exit={
+                shouldReduceMotion
+                  ? { opacity: 0 }
+                  : { opacity: 0, x: 14 }
+              }
+              transition={{
+                duration: shouldReduceMotion ? 0 : 0.22,
+                ease: [0.22, 1, 0.36, 1],
+              }}
+              className={cn(
+                "flex min-w-0 flex-col rounded-[14px] border border-rule-dark bg-panel-dark p-4 shadow-[0_1px_2px_rgba(25,44,38,0.04)]",
+                isFullscreen
+                  ? "h-[calc(100vh-140px)]"
+                  : "min-[900px]:h-[min(calc(100vh-228px),640px)] min-[900px]:min-h-[440px] xl:min-h-[500px]",
               )}
-            </div>
-
-            <div className="mt-3 flex-1 space-y-4 overflow-y-auto">
-              {inspectedStore && (
-                <div className="space-y-3">
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <span className="text-[12px] font-medium text-amber-text">
-                        Dark store
-                      </span>
-                      <h3 className="font-display text-[18px] font-semibold text-surface">
-                        {inspectedStore.st.code} · {inspectedStore.st.name}
-                      </h3>
-                      <p className="text-[13px] text-soft-dark">
-                        {inspectedStore.st.zone}
-                      </p>
-                    </div>
-                    <span
-                      className={cn(
-                        "rounded-full px-2.5 py-0.5 text-[12px] font-medium",
-                        inspectedStore.st.stockoutActive
-                          ? TELEMETRY_TONE_BADGE.critical
-                          : inspectedStore.st.queueCount >= 8
-                            ? TELEMETRY_TONE_BADGE.warning
-                            : TELEMETRY_TONE_BADGE.healthy,
-                      )}
-                    >
-                      {inspectedStore.st.stockoutActive
-                        ? "Stock-out"
-                        : inspectedStore.st.queueCount >= 8
-                          ? "High load"
-                          : "Normal"}
-                    </span>
-                  </div>
-
-                  <dl className="grid grid-cols-2 gap-3 rounded-[6px] border border-rule-dark bg-track-dark p-3 text-[13px]">
-                    <div>
-                      <dt className="text-[12px] text-soft-dark">Order volume</dt>
-                      <dd className="font-semibold tabular-nums text-surface">
-                        {inspectedStore.storeOrders.length} active
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-[12px] text-soft-dark">Dispatch queue</dt>
-                      <dd className="font-semibold tabular-nums text-surface">
-                        {inspectedStore.st.queueCount +
-                          inspectedStore.st.packedWaitCount}{" "}
-                        waiting
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-[12px] text-soft-dark">Picker use</dt>
-                      <dd className="font-semibold tabular-nums text-surface">
-                        {Math.round(inspectedStore.st.pickerUtilization * 100)}%
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-[12px] text-soft-dark">Inventory</dt>
-                      <dd className="font-semibold tabular-nums text-surface">
-                        {inspectedStore.lowStock} SKUs low
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-[12px] text-soft-dark">Nearby riders</dt>
-                      <dd className="font-semibold tabular-nums text-surface">
-                        {inspectedStore.storeRiders.length} riders
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-[12px] text-soft-dark">Incidents</dt>
-                      <dd className="font-semibold tabular-nums text-surface">
-                        {inspectedStore.relatedIncidents.length}
-                      </dd>
-                    </div>
-                  </dl>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedStoreId(inspectedStore.st.id);
-                      setActiveSection("dark-stores");
-                    }}
-                    className="flex h-10 w-full items-center justify-between rounded-[6px] bg-pulse px-4 text-[14px] font-medium text-ink transition-colors hover:bg-pulse-deep hover:text-[#F7F9F8]"
-                  >
-                    Open dark store workspace
-                    <ChevronRight className="h-4 w-4" />
-                  </button>
-                </div>
-              )}
-
-              {inspectedRider && (
-                <div className="space-y-3">
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <span className="text-[12px] font-medium text-teal-text">
-                        Rider unit
-                      </span>
-                      <h3 className="font-display text-[18px] font-semibold tabular-nums text-surface">
-                        {inspectedRider.rider.name}
-                      </h3>
-                      <p className="text-[13px] text-soft-dark">
-                        {inspectedRider.locality} · DS-
-                        {(inspectedRider.rider.assignedStoreId ??
-                          inspectedRider.rider.homeStoreId) + 1}
-                      </p>
-                    </div>
-                    <span
-                      className={cn(
-                        "rounded-full px-2.5 py-0.5 text-[12px] font-medium",
-                        inspectedRider.delay.isDelayed
-                          ? TELEMETRY_TONE_BADGE.critical
-                          : TELEMETRY_TONE_BADGE.healthy,
-                      )}
-                    >
-                      {inspectedRider.rider.status
-                        .replaceAll("_", " ")
-                        .toLowerCase()}
-                    </span>
-                  </div>
-
-                  <dl className="space-y-2 rounded-[6px] border border-rule-dark bg-track-dark p-3 text-[13px]">
-                    <div className="flex justify-between">
-                      <dt className="text-soft-dark">Assigned orders</dt>
-                      <dd className="font-medium tabular-nums text-surface">
-                        {inspectedRider.assignedOrders.length > 0
-                          ? inspectedRider.assignedOrders
-                              .map((o) => `#${o.id}`)
-                              .join(", ")
-                          : "Idle"}
-                      </dd>
-                    </div>
-                    <div className="flex justify-between">
-                      <dt className="text-soft-dark">Delay status</dt>
-                      <dd
-                        className={cn(
-                          "font-medium",
-                          inspectedRider.delay.isDelayed
-                            ? "text-alarm-text"
-                            : "text-ok-text",
-                        )}
-                      >
-                        {inspectedRider.delay.isDelayed
-                          ? `+${inspectedRider.delay.delayMinutes} min`
-                          : "On schedule"}
-                      </dd>
-                    </div>
-                    {inspectedRider.delay.isDelayed && (
-                      <>
-                        <div>
-                          <dt className="text-soft-dark">Delay reason</dt>
-                          <dd className="mt-0.5 font-medium text-surface">
-                            {inspectedRider.delay.reason} —{" "}
-                            {inspectedRider.delay.explanation}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt className="text-soft-dark">Recovery action</dt>
-                          <dd className="mt-0.5 text-teal-text">
-                            {inspectedRider.delay.recoveryAction}
-                          </dd>
-                        </div>
-                      </>
-                    )}
-                  </dl>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedRiderId(inspectedRider.rider.id);
-                      setActiveSection("riders");
-                    }}
-                    className="flex h-10 w-full items-center justify-between rounded-[6px] border border-rule-dark bg-track-dark px-4 text-[14px] font-medium text-surface hover:border-surface"
-                  >
-                    Open in riders module
-                    <ChevronRight className="h-4 w-4" />
-                  </button>
-                </div>
-              )}
-
-              {inspectedOrder && (
-                <div className="space-y-3">
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <span className="text-[12px] font-medium text-amber-text">
-                        Order tracking
-                      </span>
-                      <h3 className="font-display text-[18px] font-semibold tabular-nums text-surface">
-                        Order #{inspectedOrder.ord.id}
-                      </h3>
-                      <p className="text-[13px] text-soft-dark">
-                        {inspectedOrder.locality} · DS-
-                        {inspectedOrder.ord.assignedStoreId + 1}
-                      </p>
-                    </div>
-                    <span
-                      className={cn(
-                        "rounded-full px-2.5 py-0.5 text-[12px] font-medium",
-                        inspectedOrder.delay.isDelayed
-                          ? TELEMETRY_TONE_BADGE.critical
-                          : TELEMETRY_TONE_BADGE.neutral,
-                      )}
-                    >
-                      {inspectedOrder.ord.status
-                        .replaceAll("_", " ")
-                        .toLowerCase()}
-                    </span>
-                  </div>
-
-                  <dl className="space-y-2 rounded-[6px] border border-rule-dark bg-track-dark p-3 text-[13px]">
-                    <div className="flex justify-between">
-                      <dt className="text-soft-dark">Assigned rider</dt>
-                      <dd className="font-medium tabular-nums text-surface">
-                        {inspectedOrder.assignedRider?.name ?? "Unassigned"}
-                      </dd>
-                    </div>
-                    <div className="flex justify-between">
-                      <dt className="text-soft-dark">Promised window</dt>
-                      <dd className="font-medium tabular-nums text-surface">
-                        {Math.round(inspectedOrder.ord.promisedSlaMin)} min SLA
-                      </dd>
-                    </div>
-                    <div className="flex justify-between">
-                      <dt className="text-soft-dark">Delay</dt>
-                      <dd
-                        className={cn(
-                          "font-medium",
-                          inspectedOrder.delay.isDelayed
-                            ? "text-alarm-text"
-                            : "text-ok-text",
-                        )}
-                      >
-                        {inspectedOrder.delay.isDelayed
-                          ? `${inspectedOrder.delay.reason} (+${inspectedOrder.delay.delayMinutes}m)`
-                          : "On time"}
-                      </dd>
-                    </div>
-                    {inspectedOrder.delay.isDelayed && (
-                      <div>
-                        <dt className="text-soft-dark">Recovery</dt>
-                        <dd className="mt-0.5 text-teal-text">
-                          {inspectedOrder.delay.recoveryAction}
-                        </dd>
-                      </div>
-                    )}
-                  </dl>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedOrderId(inspectedOrder.ord.id);
-                      setActiveSection("orders");
-                    }}
-                    className="flex h-10 w-full items-center justify-between rounded-[6px] bg-pulse px-4 text-[14px] font-medium text-ink transition-colors hover:bg-pulse-deep hover:text-[#F7F9F8]"
-                  >
-                    Open order detail
-                    <ChevronRight className="h-4 w-4" />
-                  </button>
-                </div>
-              )}
-
-              {!selectedMapEntity && (
-                <div className="space-y-4">
-                  <p className="rounded-[6px] border border-rule-dark bg-track-dark p-3 text-[13px] leading-relaxed text-soft-dark">
-                    Click a dark store warehouse, delivery scooter, or route on
-                    the map to isolate its trip and inspect timing details.
+            >
+              <div className="flex items-center justify-between border-b border-rule-dark pb-2.5">
+                <div>
+                  <h2 className="font-display text-[15px] font-semibold text-surface">
+                    Entity inspector
+                  </h2>
+                  <p className="text-[12px] text-soft-dark">
+                    Contextual details for selected item
                   </p>
+                </div>
+                {selectedMapEntity && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMapEntity(null)}
+                    className="rounded-[8px] px-2 py-1 text-[12px] font-medium text-soft-dark transition-colors hover:bg-track-dark hover:text-surface"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
 
-                  <div>
-                    <p className="mb-2 text-[13px] font-medium text-soft-dark">
-                      Quick store focus
-                    </p>
-                    <div className="space-y-1.5">
-                      {snapshot.stores.map((st, idx) => (
+              <div className="mt-3 min-h-0 flex-1 overflow-y-auto pr-0.5">
+                <AnimatePresence mode="wait" initial={false}>
+                  <motion.div
+                    key={entityKey}
+                    initial={
+                      shouldReduceMotion
+                        ? { opacity: 1 }
+                        : { opacity: 0, y: 8 }
+                    }
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={
+                      shouldReduceMotion
+                        ? { opacity: 0 }
+                        : { opacity: 0, y: -4 }
+                    }
+                    transition={{
+                      duration: shouldReduceMotion ? 0 : 0.18,
+                      ease: [0.22, 1, 0.36, 1],
+                    }}
+                    className="space-y-4"
+                  >
+                    {inspectedStore && (
+                      <div className="space-y-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <span className="text-[12px] font-medium text-amber-text">
+                              Dark store
+                            </span>
+                            <h3 className="truncate font-display text-[18px] font-semibold text-surface">
+                              {inspectedStore.st.code} ·{" "}
+                              {inspectedStore.st.name}
+                            </h3>
+                            <p className="text-[13px] text-soft-dark">
+                              {inspectedStore.st.zone}
+                            </p>
+                          </div>
+                          <span
+                            className={cn(
+                              "shrink-0 rounded-full px-2.5 py-0.5 text-[12px] font-medium",
+                              inspectedStore.st.stockoutActive
+                                ? TELEMETRY_TONE_BADGE.critical
+                                : inspectedStore.st.queueCount >= 8
+                                  ? TELEMETRY_TONE_BADGE.warning
+                                  : TELEMETRY_TONE_BADGE.healthy,
+                            )}
+                          >
+                            {inspectedStore.st.stockoutActive
+                              ? "Stock-out"
+                              : inspectedStore.st.queueCount >= 8
+                                ? "High load"
+                                : "Normal"}
+                          </span>
+                        </div>
+
+                        <dl className="grid grid-cols-2 gap-3 rounded-[10px] border border-rule-dark bg-track-dark p-3 text-[13px]">
+                          <div>
+                            <dt className="text-[12px] text-soft-dark">
+                              Order volume
+                            </dt>
+                            <dd className="font-semibold tabular-nums text-surface">
+                              {inspectedStore.storeOrders.length} active
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-[12px] text-soft-dark">
+                              Dispatch queue
+                            </dt>
+                            <dd className="font-semibold tabular-nums text-surface">
+                              {inspectedStore.st.queueCount +
+                                inspectedStore.st.packedWaitCount}{" "}
+                              waiting
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-[12px] text-soft-dark">
+                              Picker use
+                            </dt>
+                            <dd className="font-semibold tabular-nums text-surface">
+                              {Math.round(
+                                inspectedStore.st.pickerUtilization * 100,
+                              )}
+                              %
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-[12px] text-soft-dark">
+                              Inventory
+                            </dt>
+                            <dd className="font-semibold tabular-nums text-surface">
+                              {inspectedStore.lowStock} SKUs low
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-[12px] text-soft-dark">
+                              Nearby riders
+                            </dt>
+                            <dd className="font-semibold tabular-nums text-surface">
+                              {inspectedStore.storeRiders.length} riders
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-[12px] text-soft-dark">
+                              Incidents
+                            </dt>
+                            <dd className="font-semibold tabular-nums text-surface">
+                              {inspectedStore.relatedIncidents.length}
+                            </dd>
+                          </div>
+                        </dl>
+
                         <button
-                          key={st.id}
                           type="button"
                           onClick={() => {
-                            setSelectedMapEntity({ type: "store", id: st.id });
-                            focusPreset(`ds${idx}` as CameraPresetId);
+                            setSelectedStoreId(inspectedStore.st.id);
+                            setActiveSection("dark-stores");
                           }}
-                          className="flex w-full items-center justify-between rounded-[6px] border border-rule-dark bg-track-dark px-3 py-2 text-left text-[13px] hover:border-surface"
+                          className="flex h-10 w-full items-center justify-between rounded-[10px] bg-pulse px-4 text-[13px] font-semibold text-ink transition-all hover:-translate-y-[1px] hover:bg-pulse-deep hover:text-[#F4F5F0]"
                         >
-                          <span className="font-medium text-surface">
-                            {st.code} · {st.name}
-                          </span>
-                          <span className="text-[12px] tabular-nums text-soft-dark">
-                            {st.queueCount} queued
-                          </span>
+                          Open dark store workspace
+                          <ChevronRight className="h-4 w-4" />
                         </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {delayedOrdersList.length > 0 && (
-                    <div>
-                      <p className="mb-2 text-[13px] font-medium text-alarm-text">
-                        Delayed orders on map ({delayedOrdersList.length})
-                      </p>
-                      <div className="space-y-1.5">
-                        {delayedOrdersList.map(({ o, d }) => (
-                          <button
-                            key={o.id}
-                            type="button"
-                            onClick={() =>
-                              setSelectedMapEntity({ type: "order", id: o.id })
-                            }
-                            className="flex w-full items-center justify-between rounded-[6px] border border-rule-dark bg-alarm-wash px-3 py-2 text-left text-[13px]"
-                          >
-                            <span className="font-semibold tabular-nums text-surface">
-                              #{o.id}
-                            </span>
-                            <span className="truncate pl-2 text-[12px] text-alarm-text">
-                              {d.reason} (+{d.delayMinutes}m)
-                            </span>
-                          </button>
-                        ))}
                       </div>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          </aside>
-        )}
+                    )}
+
+                    {inspectedRider && (
+                      <div className="space-y-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <span className="text-[12px] font-medium text-teal-text">
+                              Rider unit
+                            </span>
+                            <h3 className="truncate font-display text-[18px] font-semibold tabular-nums text-surface">
+                              {inspectedRider.rider.name}
+                            </h3>
+                            <p className="text-[13px] text-soft-dark">
+                              {inspectedRider.locality} · DS-
+                              {(inspectedRider.rider.assignedStoreId ??
+                                inspectedRider.rider.homeStoreId) + 1}
+                            </p>
+                          </div>
+                          <span
+                            className={cn(
+                              "shrink-0 rounded-full px-2.5 py-0.5 text-[12px] font-medium",
+                              inspectedRider.delay.isDelayed
+                                ? TELEMETRY_TONE_BADGE.critical
+                                : TELEMETRY_TONE_BADGE.healthy,
+                            )}
+                          >
+                            {inspectedRider.rider.status
+                              .replaceAll("_", " ")
+                              .toLowerCase()}
+                          </span>
+                        </div>
+
+                        <dl className="space-y-2 rounded-[10px] border border-rule-dark bg-track-dark p-3 text-[13px]">
+                          <div className="flex justify-between gap-2">
+                            <dt className="text-soft-dark">Assigned orders</dt>
+                            <dd className="text-right font-medium tabular-nums text-surface">
+                              {inspectedRider.assignedOrders.length > 0
+                                ? inspectedRider.assignedOrders
+                                    .map((o) => `#${o.id}`)
+                                    .join(", ")
+                                : "Idle"}
+                            </dd>
+                          </div>
+                          <div className="flex justify-between gap-2">
+                            <dt className="text-soft-dark">Delay status</dt>
+                            <dd
+                              className={cn(
+                                "font-medium",
+                                inspectedRider.delay.isDelayed
+                                  ? "text-alarm-text"
+                                  : "text-ok-text",
+                              )}
+                            >
+                              {inspectedRider.delay.isDelayed
+                                ? `+${inspectedRider.delay.delayMinutes} min`
+                                : "On schedule"}
+                            </dd>
+                          </div>
+                          {inspectedRider.delay.isDelayed && (
+                            <>
+                              <div>
+                                <dt className="text-soft-dark">Delay reason</dt>
+                                <dd className="mt-0.5 font-medium text-surface">
+                                  {inspectedRider.delay.reason} —{" "}
+                                  {inspectedRider.delay.explanation}
+                                </dd>
+                              </div>
+                              <div>
+                                <dt className="text-soft-dark">
+                                  Recovery action
+                                </dt>
+                                <dd className="mt-0.5 text-teal-text">
+                                  {inspectedRider.delay.recoveryAction}
+                                </dd>
+                              </div>
+                            </>
+                          )}
+                        </dl>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedRiderId(inspectedRider.rider.id);
+                            setActiveSection("riders");
+                          }}
+                          className="flex h-10 w-full items-center justify-between rounded-[10px] border border-rule-dark bg-track-dark px-4 text-[13px] font-medium text-surface transition-all hover:-translate-y-[1px] hover:border-forest/50"
+                        >
+                          Open in riders module
+                          <ChevronRight className="h-4 w-4" />
+                        </button>
+                      </div>
+                    )}
+
+                    {inspectedOrder && (
+                      <div className="space-y-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <span className="text-[12px] font-medium text-amber-text">
+                              Order tracking
+                            </span>
+                            <h3 className="font-display text-[18px] font-semibold tabular-nums text-surface">
+                              Order #{inspectedOrder.ord.id}
+                            </h3>
+                            <p className="text-[13px] text-soft-dark">
+                              {inspectedOrder.locality} · DS-
+                              {inspectedOrder.ord.assignedStoreId + 1}
+                            </p>
+                          </div>
+                          <span
+                            className={cn(
+                              "shrink-0 rounded-full px-2.5 py-0.5 text-[12px] font-medium",
+                              inspectedOrder.delay.isDelayed
+                                ? TELEMETRY_TONE_BADGE.critical
+                                : TELEMETRY_TONE_BADGE.neutral,
+                            )}
+                          >
+                            {inspectedOrder.ord.status
+                              .replaceAll("_", " ")
+                              .toLowerCase()}
+                          </span>
+                        </div>
+
+                        <dl className="space-y-2 rounded-[10px] border border-rule-dark bg-track-dark p-3 text-[13px]">
+                          <div className="flex justify-between gap-2">
+                            <dt className="text-soft-dark">Assigned rider</dt>
+                            <dd className="font-medium tabular-nums text-surface">
+                              {inspectedOrder.assignedRider?.name ??
+                                "Unassigned"}
+                            </dd>
+                          </div>
+                          <div className="flex justify-between gap-2">
+                            <dt className="text-soft-dark">Promised window</dt>
+                            <dd className="font-medium tabular-nums text-surface">
+                              {Math.round(inspectedOrder.ord.promisedSlaMin)}{" "}
+                              min SLA
+                            </dd>
+                          </div>
+                          <div className="flex justify-between gap-2">
+                            <dt className="text-soft-dark">Delay</dt>
+                            <dd
+                              className={cn(
+                                "text-right font-medium",
+                                inspectedOrder.delay.isDelayed
+                                  ? "text-alarm-text"
+                                  : "text-ok-text",
+                              )}
+                            >
+                              {inspectedOrder.delay.isDelayed
+                                ? `${inspectedOrder.delay.reason} (+${inspectedOrder.delay.delayMinutes}m)`
+                                : "On time"}
+                            </dd>
+                          </div>
+                          {inspectedOrder.delay.isDelayed && (
+                            <div>
+                              <dt className="text-soft-dark">Recovery</dt>
+                              <dd className="mt-0.5 text-teal-text">
+                                {inspectedOrder.delay.recoveryAction}
+                              </dd>
+                            </div>
+                          )}
+                        </dl>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedOrderId(inspectedOrder.ord.id);
+                            setActiveSection("orders");
+                          }}
+                          className="flex h-10 w-full items-center justify-between rounded-[10px] bg-pulse px-4 text-[13px] font-semibold text-ink transition-all hover:-translate-y-[1px] hover:bg-pulse-deep hover:text-[#F4F5F0]"
+                        >
+                          Open order detail
+                          <ChevronRight className="h-4 w-4" />
+                        </button>
+                      </div>
+                    )}
+
+                    {!selectedMapEntity && (
+                      <div className="space-y-4">
+                        <p className="rounded-[10px] border border-rule-dark bg-track-dark p-3 text-[12.5px] leading-relaxed text-soft-dark">
+                          Click a dark store warehouse, delivery scooter, or
+                          route on the map to isolate its trip and inspect
+                          timing details.
+                        </p>
+
+                        <div>
+                          <p className="mb-2 text-[12px] font-medium text-soft-dark">
+                            Quick store focus
+                          </p>
+                          <div className="space-y-1.5">
+                            {snapshot.stores.map((st, idx) => (
+                              <button
+                                key={st.id}
+                                type="button"
+                                onClick={() => {
+                                  setSelectedMapEntity({
+                                    type: "store",
+                                    id: st.id,
+                                  });
+                                  focusPreset(`ds${idx}` as CameraPresetId);
+                                }}
+                                className="flex w-full items-center justify-between rounded-[10px] border border-rule-dark bg-track-dark px-3 py-2 text-left text-[13px] transition-[transform,border-color,background-color] duration-150 hover:-translate-y-[1px] hover:border-forest/45 hover:bg-panel-dark"
+                              >
+                                <span className="truncate font-medium text-surface">
+                                  {st.code} · {st.name}
+                                </span>
+                                <span className="shrink-0 pl-2 text-[12px] tabular-nums text-soft-dark">
+                                  {st.queueCount} queued
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        {delayedOrdersList.length > 0 && (
+                          <div>
+                            <p className="mb-2 text-[12px] font-medium text-alarm-text">
+                              Delayed orders on map ({delayedOrdersList.length})
+                            </p>
+                            <div className="space-y-1.5">
+                              {delayedOrdersList.map(({ o, d }) => (
+                                <button
+                                  key={o.id}
+                                  type="button"
+                                  onClick={() =>
+                                    setSelectedMapEntity({
+                                      type: "order",
+                                      id: o.id,
+                                    })
+                                  }
+                                  className="flex w-full items-center justify-between rounded-[10px] border border-rule-dark bg-alarm-wash px-3 py-2 text-left text-[13px] transition-[transform,border-color] duration-150 hover:-translate-y-[1px] hover:border-alarm/50"
+                                >
+                                  <span className="font-semibold tabular-nums text-surface">
+                                    #{o.id}
+                                  </span>
+                                  <span className="truncate pl-2 text-[12px] text-alarm-text">
+                                    {d.reason} (+{d.delayMinutes}m)
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </motion.div>
+                </AnimatePresence>
+              </div>
+            </motion.aside>
+          )}
+        </AnimatePresence>
       </div>
     </div>
   );

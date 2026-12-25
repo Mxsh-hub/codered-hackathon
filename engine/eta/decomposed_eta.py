@@ -127,9 +127,13 @@ class DecomposedETAEstimator:
         detour_factor: float = ROAD_DETOUR_FACTOR,
         model_path: str = settings.ONNX_ETA_MODEL_PATH,
         calibrator_path: str = DEFAULT_CALIBRATOR_PATH,
+        start_hour: Optional[float] = None,
     ) -> None:
         """Initialize decomposed ETA estimator with optional pre-loaded OnnxETAModel."""
         self.detour_factor = float(detour_factor)
+        self.start_hour = (
+            DEFAULT_SCENARIO_START_HOUR if start_hour is None else float(start_hour)
+        )
         self.onnx_model = (
             onnx_model
             if onnx_model is not None
@@ -180,49 +184,141 @@ class DecomposedETAEstimator:
         store: DarkStoreState,
         snapshot: WorldSnapshot,
         active_obs: Sequence[ActiveObstacle],
+        transit_speed_kmh: float = OPERATING_SPEED_DRY_KMH,
+        is_raining: bool = False,
+        pick_pack_min: float = 1.8,
+        detour_factor: float = ROAD_DETOUR_FACTOR,
     ) -> Tuple[float, int, bool]:
-        """Estimate rider sync wait via Little's Law and return ``(wait_min, near_riders, fleet_drop)``."""
+        """Estimate approach-dwell + backlog-aware rider sync wait and return ``(wait_min, near_riders, fleet_drop)``."""
+        has_fleet_shortage = snapshot.fleet_drop_active or any(
+            o.obstacle_type == ObstacleType.FLEET_SHORTAGE for o in active_obs
+        )
+        enroute_horizon = 4.0 if (is_raining or has_fleet_shortage) else 3.2
+        speed = max(4.0, float(transit_speed_kmh))
+        stores = snapshot.stores or [store]
+
         near_riders = 0
+        assigned_near_riders = 0
+        active_fleet_count = 0
+        rider_etas_to_store: List[float] = []
+
         for rider in snapshot.riders:
-            if rider.dropped_for_rain or rider.consec_work_min >= TRIP_SAFETY_LOOKAHEAD_CAP_MIN:
+            if (
+                rider.dropped_for_rain
+                or rider.status
+                in (RiderStatus.OFF_SHIFT, RiderStatus.ON_BREAK, RiderStatus.BROKEN_DOWN)
+                or rider.consec_work_min >= TRIP_SAFETY_LOOKAHEAD_CAP_MIN
+            ):
                 continue
+            active_fleet_count += 1
             if rider.status in (RiderStatus.IDLE, RiderStatus.REPOSITIONING):
-                if euclidean_km(rider.x_km, rider.z_km, store.x_km, store.z_km) <= 2.6:
+                dist_euc = euclidean_km(rider.x_km, rider.z_km, store.x_km, store.z_km)
+                if dist_euc <= 2.6:
                     near_riders += 1
+                    nearest_s = min(
+                        stores,
+                        key=lambda s: euclidean_km(rider.x_km, rider.z_km, s.x_km, s.z_km),
+                    )
+                    if nearest_s.store_id == store.store_id:
+                        assigned_near_riders += 1
+                    app_km = road_distance_km(
+                        rider.x_km, rider.z_km, store.x_km, store.z_km, detour_factor
+                    )
+                    rider_etas_to_store.append((app_km / speed) * 60.0 + 0.45)
             elif rider.status in (
                 RiderStatus.DELIVERING_SINGLE,
                 RiderStatus.DELIVERING_BATCH,
             ):
                 rem = rider.busy_until_min - snapshot.sim_min
-                if 0.0 <= rem <= 3.2:
-                    dist = euclidean_km(
+                if 0.0 <= rem <= enroute_horizon:
+                    dist_euc = euclidean_km(
                         rider.next_free_x_km, rider.next_free_z_km, store.x_km, store.z_km
                     )
-                    if dist <= 2.6:
+                    if dist_euc <= 2.6:
                         near_riders += 1
+                        nearest_s = min(
+                            stores,
+                            key=lambda s: euclidean_km(
+                                rider.next_free_x_km, rider.next_free_z_km, s.x_km, s.z_km
+                            ),
+                        )
+                        if nearest_s.store_id == store.store_id:
+                            assigned_near_riders += 1
+                        app_km = road_distance_km(
+                            rider.next_free_x_km,
+                            rider.next_free_z_km,
+                            store.x_km,
+                            store.z_km,
+                            detour_factor,
+                        )
+                        rider_etas_to_store.append(rem + (app_km / speed) * 60.0 + 0.45)
+
+        # Estimate expected rider arrival + dwell past order packing time (zero target leak).
+        # JIT lookahead overlaps ~1.0-1.25m of pick_pack_min while rider approaches store.
+        pack_overlap = min(max(0.0, float(pick_pack_min)) * 0.65, 1.25)
+        if rider_etas_to_store:
+            rider_etas_to_store.sort()
+            k_idx = min(len(rider_etas_to_store) - 1, max(0, store.packed_wait_count // 3))
+            est_approach_dwell = max(0.35, rider_etas_to_store[k_idx] - pack_overlap)
+        elif not snapshot.riders:
+            # No fleet telemetry supplied (e.g. minimal quote snapshots): assume nominal dwell.
+            est_approach_dwell = 0.45
+        else:
+            est_approach_dwell = max(0.45, (1.6 / speed) * 60.0 + 0.45 - pack_overlap)
 
         pending_dispatch = store.packed_wait_count + 0.35 * (
             store.queue_count + store.picking_count
         )
-        effective_pool = max(1.0, float(near_riders) + 0.5 * max(1, store.active_pickers))
-        throughput_per_min = max(0.35, 0.14 * effective_pool)
-
-        unmatched = max(0.0, pending_dispatch - near_riders)
-        littles_wait = unmatched / throughput_per_min if unmatched > 0.0 else 0.45
-
-        has_fleet_shortage = snapshot.fleet_drop_active or any(
-            o.obstacle_type == ObstacleType.FLEET_SHORTAGE for o in active_obs
+        # Demand-weighted fleet share avoids collapsing capacity to 0.5x when riders are en-route
+        # while still honoring local scarcity in sparse unit-test snapshots.
+        num_stores = max(1, len(stores))
+        total_pending = sum(
+            s.packed_wait_count + 0.35 * (s.queue_count + s.picking_count)
+            for s in stores
         )
+        if total_pending > 0.0:
+            store_share = (0.5 / num_stores) + 0.5 * (pending_dispatch / total_pending)
+        else:
+            store_share = 1.0 / float(num_stores)
+        fleet_share = active_fleet_count * store_share
+        effective_rider_pool = max(1.0, float(assigned_near_riders), fleet_share)
+
+        # Speed- and saturation-aware batch cycle throughput (pure queueing physics)
+        congestion = min(1.0, pending_dispatch / max(1.0, 2.0 * effective_rider_pool))
+        if is_raining:
+            eff_batch = 1.15 + 0.75 * congestion  # capped at 2 in rain
+        else:
+            eff_batch = 1.10 + 1.00 * congestion  # up to 3 in dry surge
+        trip_km = 2.0 + 0.55 * (eff_batch - 1.0)
+        cycle_min = 0.45 + 0.95 * eff_batch + (trip_km / speed) * 60.0
+        throughput_per_min = max(0.25, (effective_rider_pool * eff_batch) / cycle_min)
+
+        local_supply = max(float(assigned_near_riders), 0.5 * float(near_riders))
+        unmatched = max(0.0, pending_dispatch - local_supply)
+        queue_wait = unmatched / throughput_per_min if unmatched > 0.0 else 0.0
+        littles_wait = est_approach_dwell + queue_wait
+
         if has_fleet_shortage:
-            littles_wait *= 1.25
+            # active_fleet_count already excludes dropped_for_rain riders; apply only a
+            # mild residual volatility factor to avoid double-counting the fleet drop.
+            littles_wait *= 1.08
 
         ewma_wait = max(0.0, float(store.ewma_dispatch_wait_min))
-        blended = (
-            0.65 * littles_wait + 0.35 * ewma_wait
-            if ewma_wait > 0.0
-            else littles_wait
-        )
-        return round(min(25.0, max(0.35, blended)), 3), near_riders, has_fleet_shortage
+        if ewma_wait <= 0.0:
+            blended = littles_wait
+        elif unmatched >= 4.0:
+            # During backlog surge, blend instantaneous Little's Law queue depth with
+            # EWMA dispatch wait so transient peak queue spikes do not wildly overshoot.
+            if littles_wait > ewma_wait + 4.0:
+                blended = 0.60 * littles_wait + 0.40 * ewma_wait
+            else:
+                blended = 0.78 * littles_wait + 0.22 * ewma_wait
+        elif unmatched <= 0.5 and ewma_wait > littles_wait + 2.0:
+            # Post-surge clearing: let ETA decay rapidly once the queue drains
+            blended = 0.80 * littles_wait + 0.20 * ewma_wait
+        else:
+            blended = 0.65 * littles_wait + 0.35 * ewma_wait
+        return round(min(35.0, max(0.35, blended)), 3), near_riders, has_fleet_shortage
 
     @staticmethod
     def build_feature_vector(
@@ -240,9 +336,13 @@ class DecomposedETAEstimator:
         gridlock_extra_min: float,
         analytical_base_min: float,
         sim_min: float,
+        start_hour: Optional[float] = None,
     ) -> np.ndarray:
         """Assemble exact 16-element float32 feature vector matching ``ETA_FEATURE_NAMES``."""
-        hour_of_day = (DEFAULT_SCENARIO_START_HOUR + float(sim_min) / 60.0) % 24.0
+        effective_start_hour = (
+            DEFAULT_SCENARIO_START_HOUR if start_hour is None else float(start_hour)
+        )
+        hour_of_day = (effective_start_hour + float(sim_min) / 60.0) % 24.0
         return np.array(
             [
                 float(road_dist_km),
@@ -287,12 +387,7 @@ class DecomposedETAEstimator:
         # 2. Pick & pack stage
         pick_pack_min = round(max(0.5, float(order.base_pick_min)), 3)
 
-        # 3. Rider sync stage (Little's Law + EWMA dispatch wait)
-        rider_sync_min, near_riders, has_fleet_shortage = (
-            self._compute_rider_sync_and_context(store, snapshot, active_obs)
-        )
-
-        # 4. Road transit stage (observed H3 speeds + safety/weather/waterlog caps)
+        # 3. Road transit speed (computed ahead of rider sync so approach time uses live H3 speed)
         dist_km = (
             float(road_distance_km_override)
             if road_distance_km_override is not None
@@ -303,9 +398,24 @@ class DecomposedETAEstimator:
         transit_speed, h3_mult = self._effective_transit_speed_and_mult(
             store, order_h3, snapshot, active_obs, is_raining, rain_cap
         )
+
+        # 4. Rider sync stage (approach/dwell + non-overlapping Little's Law + EWMA dispatch wait)
+        rider_sync_min, near_riders, has_fleet_shortage = (
+            self._compute_rider_sync_and_context(
+                store,
+                snapshot,
+                active_obs,
+                transit_speed_kmh=transit_speed,
+                is_raining=is_raining,
+                pick_pack_min=pick_pack_min,
+                detour_factor=self.detour_factor,
+            )
+        )
+
+        # 5. Road transit stage
         transit_min = round((dist_km / transit_speed) * 60.0, 3)
 
-        # 5. Handover stage (base dwell + per-H3 GATE_GRIDLOCK residual)
+        # 6. Handover stage (base dwell + per-H3 GATE_GRIDLOCK residual)
         gridlock_extra = _gridlock_residual_for_cell(order_h3, snapshot, active_obs)
         handover_min = round(max(0.4, float(order.handover_min) + gridlock_extra), 3)
 
@@ -334,12 +444,19 @@ class DecomposedETAEstimator:
                 gridlock_extra_min=gridlock_extra,
                 analytical_base_min=analytical_base_min,
                 sim_min=snapshot.sim_min,
+                start_hour=self.start_hour,
             )
             ml_residual = self.onnx_model.predict_residual(features)
 
         ewma_drift = float(store.ewma_residual_min)
+        # Mildly damp stale positive post-storm EWMA drift once the store queue has cleared
+        if store.packed_wait_count == 0 and store.queue_count <= 2 and ewma_drift > 2.5:
+            ewma_drift = 0.65 * ewma_drift
+        elif rider_sync_min >= 10.0 and ewma_drift > 1.5:
+            # Avoid stacking lagged storm-ramp EWMA drift on top of an already elevated Little's Law queue wait
+            ewma_drift = min(1.5, 0.20 * ewma_drift)
         residual_adjust_min = round(
-            max(-4.0, min(12.0, ml_residual + ewma_drift)), 3
+            max(-4.0, min(10.0, ml_residual + ewma_drift)), 3
         )
         total_min = round(max(1.5, analytical_base_min + residual_adjust_min), 2)
 

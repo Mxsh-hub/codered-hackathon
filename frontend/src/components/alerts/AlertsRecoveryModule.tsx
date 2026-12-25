@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   CheckCircle2,
   Clock,
@@ -20,6 +21,8 @@ import { TELEMETRY_TONE_BADGE } from "@/constants";
 import { cn } from "@/lib";
 import { usePulseOps } from "@/stores/PulseOpsContext";
 import type { ObstacleType } from "@/types";
+
+const RF_EASE = [0.22, 1, 0.36, 1] as const;
 
 const CHAOS_PRESET_BUTTONS: Array<{
   id: string;
@@ -142,7 +145,10 @@ export function AlertsRecoveryModule() {
   return (
     <div className="space-y-4">
       {/* Live Disruption, Override & Chaos Studio Controls */}
-      <section
+      <motion.section
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.24, ease: RF_EASE }}
         aria-label="Live disruption, override, and chaos controls"
         className="space-y-4 rounded-[14px] border border-rule-dark bg-panel-dark p-4 shadow-[0_1px_2px_rgba(25,44,38,0.04)]"
       >
@@ -503,7 +509,7 @@ export function AlertsRecoveryModule() {
             ))}
           </div>
         )}
-      </section>
+      </motion.section>
 
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-rule-dark bg-panel-dark p-3.5 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
         <div className="flex flex-wrap items-center gap-1.5 text-[13px]">
@@ -516,21 +522,32 @@ export function AlertsRecoveryModule() {
               ["Warning", "Warning"],
               ["Recovered", "Recovered"],
             ] as const
-          ).map(([tab, label]) => (
-            <button
-              key={tab}
-              type="button"
-              onClick={() => setFilter(tab)}
-              className={cn(
-                "rounded-[9px] border px-3 py-1.5 text-[12px] font-medium transition-colors",
-                filter === tab
-                  ? "border-forest bg-forest text-sidebar-ink"
-                  : "border-rule-dark bg-track-dark text-soft-dark hover:text-surface",
-              )}
-            >
-              {label}
-            </button>
-          ))}
+          ).map(([tab, label]) => {
+            const active = filter === tab;
+            return (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => setFilter(tab)}
+                className={cn(
+                  "relative rounded-[9px] border px-3 py-1.5 text-[12px] font-medium transition-colors",
+                  active
+                    ? "border-forest text-sidebar-ink"
+                    : "border-rule-dark bg-track-dark text-soft-dark hover:text-surface",
+                )}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="alerts-filter-pill"
+                    transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                    className="absolute inset-0 rounded-[8px] bg-forest shadow-[0_2px_8px_rgba(32,45,41,0.18)]"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="relative z-10">{label}</span>
+              </button>
+            );
+          })}
         </div>
 
         <p className="text-[13px] text-soft-dark">
@@ -546,7 +563,7 @@ export function AlertsRecoveryModule() {
               No incidents match this filter.
             </div>
           ) : (
-            filteredIncidents.map((inc) => {
+            filteredIncidents.map((inc, idx) => {
               const isSelected = activeIncident?.id === inc.id;
               const dotTone =
                 inc.severity === "Critical"
@@ -555,14 +572,19 @@ export function AlertsRecoveryModule() {
                     ? "bg-pulse"
                     : "bg-base";
               return (
-                <div
+                <motion.div
                   key={inc.id}
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.22, delay: Math.min(idx, 6) * 0.035, ease: RF_EASE }}
+                  whileHover={{ y: -2 }}
+                  whileTap={{ scale: 0.99 }}
                   onClick={() => setSelectedId(inc.id)}
                   className={cn(
-                    "cursor-pointer rounded-[14px] border p-4 shadow-[0_1px_2px_rgba(25,44,38,0.04)] transition-colors",
+                    "cursor-pointer rounded-[14px] border p-4 shadow-[0_1px_2px_rgba(25,44,38,0.04)] transition-all duration-200",
                     isSelected
-                      ? "border-forest bg-mint/65 ring-1 ring-forest"
-                      : "border-rule-dark bg-panel-dark hover:border-soft-dark",
+                      ? "border-pulse bg-mint/65 shadow-[0_6px_16px_rgba(229,173,72,0.16)] ring-1 ring-pulse/60"
+                      : "border-rule-dark bg-panel-dark hover:border-forest/55 hover:shadow-[0_4px_12px_rgba(25,44,38,0.05)]",
                   )}
                 >
                   <div className="flex gap-3">
@@ -601,19 +623,34 @@ export function AlertsRecoveryModule() {
                       </p>
                     </div>
                   </div>
-                </div>
+                </motion.div>
               );
             })
           )}
         </div>
 
         <div className="lg:col-span-7">
+          <AnimatePresence mode="wait">
           {!activeIncident ? (
-            <div className="rounded-[6px] border border-rule-dark bg-panel-dark p-10 text-center text-[13px] text-soft-dark">
+            <motion.div
+              key="incident-empty"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              className="rounded-[14px] border border-rule-dark bg-panel-dark p-10 text-center text-[13px] text-soft-dark shadow-[0_1px_2px_rgba(25,44,38,0.04)]"
+            >
               Select an incident on the left to inspect why it happened, policy choice, and recovery timeline.
-            </div>
+            </motion.div>
           ) : (
-            <div className="space-y-4 rounded-[14px] border border-rule-dark bg-panel-dark p-5 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
+            <motion.div
+              key={`incident-detail-${activeIncident.id}`}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.22, ease: RF_EASE }}
+              className="space-y-4 rounded-[14px] border border-rule-dark bg-panel-dark p-5 shadow-[0_1px_2px_rgba(25,44,38,0.04)]"
+            >
               <div className="flex flex-wrap items-start justify-between gap-3 border-b border-rule-dark pb-4">
                 <div>
                   <div className="flex items-center gap-2">
@@ -694,7 +731,7 @@ export function AlertsRecoveryModule() {
               </div>
 
               <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="rounded-[6px] border border-rule-dark bg-track-dark p-3.5">
+                <div className="rounded-[10px] border border-rule-dark bg-track-dark p-3.5 transition-colors hover:border-forest/35">
                   <dt className="text-[12px] font-medium text-soft-dark">
                     1. What happened
                   </dt>
@@ -703,7 +740,7 @@ export function AlertsRecoveryModule() {
                   </dd>
                 </div>
 
-                <div className="rounded-[6px] border border-rule-dark bg-track-dark p-3.5">
+                <div className="rounded-[10px] border border-rule-dark bg-track-dark p-3.5 transition-colors hover:border-forest/35">
                   <dt className="text-[12px] font-medium text-soft-dark">
                     2. Why it happened
                   </dt>
@@ -712,7 +749,7 @@ export function AlertsRecoveryModule() {
                   </dd>
                 </div>
 
-                <div className="rounded-[6px] border border-rule-dark bg-track-dark p-3.5">
+                <div className="rounded-[10px] border border-rule-dark bg-track-dark p-3.5 transition-colors hover:border-forest/35">
                   <dt className="text-[12px] font-medium text-soft-dark">
                     3. Affected scope
                   </dt>
@@ -724,7 +761,7 @@ export function AlertsRecoveryModule() {
                   </dd>
                 </div>
 
-                <div className="rounded-[6px] border border-rule-dark bg-track-dark p-3.5">
+                <div className="rounded-[10px] border border-rule-dark bg-track-dark p-3.5 transition-colors hover:border-forest/35">
                   <dt className="text-[12px] font-medium text-soft-dark">
                     4. Recovery action
                   </dt>
@@ -733,7 +770,7 @@ export function AlertsRecoveryModule() {
                   </dd>
                 </div>
 
-                <div className="rounded-[6px] border border-rule-dark bg-track-dark p-3.5">
+                <div className="rounded-[10px] border border-rule-dark bg-track-dark p-3.5 transition-colors hover:border-forest/35">
                   <dt className="text-[12px] font-medium text-soft-dark">
                     5. Selection rationale
                   </dt>
@@ -742,7 +779,7 @@ export function AlertsRecoveryModule() {
                   </dd>
                 </div>
 
-                <div className="rounded-[6px] border border-rule-dark bg-track-dark p-3.5">
+                <div className="rounded-[10px] border border-rule-dark bg-track-dark p-3.5 transition-colors hover:border-forest/35">
                   <dt className="text-[12px] font-medium text-soft-dark">
                     6. Recovery status &amp; 7. Twin impact
                   </dt>
@@ -760,7 +797,13 @@ export function AlertsRecoveryModule() {
                 </div>
                 <ol className="space-y-3 border-l border-rule-dark pl-4">
                   {activeIncident.timeline.map((step, i) => (
-                    <li key={`${step.time}-${i}`} className="relative">
+                    <motion.li
+                      key={`${step.time}-${i}`}
+                      initial={{ opacity: 0, x: -6 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      transition={{ duration: 0.2, delay: i * 0.04, ease: RF_EASE }}
+                      className="relative"
+                    >
                       <span
                         className="absolute top-1.5 -left-[21px] h-2.5 w-2.5 rounded-full border border-panel-dark bg-teal-text"
                         aria-hidden="true"
@@ -776,12 +819,13 @@ export function AlertsRecoveryModule() {
                       <p className="mt-0.5 text-[13px] text-soft-dark">
                         {step.detail}
                       </p>
-                    </li>
+                    </motion.li>
                   ))}
                 </ol>
               </div>
-            </div>
+            </motion.div>
           )}
+          </AnimatePresence>
         </div>
       </div>
     </div>

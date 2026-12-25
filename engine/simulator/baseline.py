@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from engine.core.sku_graph import SKUGraph
 from engine.core.store_router import StoreSelectionResult
 from engine.shared.config import (
     MAX_SPEED_DRY_KMH,
@@ -96,11 +97,14 @@ class BaselinePolicy:
         detour_factor: float = ROAD_DETOUR_FACTOR,
         static_eta_speed_kmh: float = BASELINE_STATIC_ETA_SPEED_KMH,
         safety_lookahead_cap_min: float = TRIP_SAFETY_LOOKAHEAD_CAP_MIN,
+        allow_swaps: bool = False,
     ) -> None:
-        """Initialize BaselinePolicy with urban circuity and static ETA constants."""
+        """Initialize BaselinePolicy with urban circuity, static ETA, and optional SKU swap flag."""
         self.detour_factor = float(detour_factor)
         self.static_eta_speed_kmh = max(5.0, float(static_eta_speed_kmh))
         self.safety_lookahead_cap_min = float(safety_lookahead_cap_min)
+        self.allow_swaps = bool(allow_swaps)
+        self._sku_graph: Optional[SKUGraph] = SKUGraph() if self.allow_swaps else None
         self.current_regime: str = OperationalRegime.NORMAL.value
 
     def _resolve_nearest_store(
@@ -218,15 +222,81 @@ class BaselinePolicy:
             return OperationalRegime.PEAK_SURGE
         return OperationalRegime.NORMAL
 
+    def _try_same_store_swaps(
+        self,
+        order: OrderEvent,
+        store: DarkStoreState,
+        snapshot: WorldSnapshot,
+        sku_stocks: Optional[Dict[int, Dict[str, int]]],
+    ) -> Tuple[bool, Dict[str, str]]:
+        """Attempt O(1) same-store SKU substitutions when allow_swaps is enabled."""
+        if not self.allow_swaps or not order.accepts_substitution:
+            return False, {}
+        if self._sku_graph is None:
+            self._sku_graph = SKUGraph()
+
+        stock_map = sku_stocks.get(store.store_id) if sku_stocks is not None else None
+        missing: List[str] = []
+        if stock_map is not None:
+            for sku_id in order.sku_ids:
+                if stock_map.get(sku_id, 0) <= 0:
+                    missing.append(sku_id)
+
+        if not missing:
+            low_set = set(store.low_stock_skus)
+            obs_skus: set[str] = set()
+            for obs in snapshot.active_obstacles:
+                if obs.obstacle_type != ObstacleType.SKU_STOCKOUT:
+                    continue
+                if not _is_obstacle_active(obs, snapshot.sim_min):
+                    continue
+                if not _obstacle_targets_store(obs, store.store_id):
+                    continue
+                obs_skus.update((obs.params or {}).get("sku_ids") or [])
+            missing = [
+                sid for sid in order.sku_ids if sid in low_set or sid in obs_skus
+            ]
+
+        if not missing and order.is_stockout_sku and order.sku_ids:
+            missing = [order.sku_ids[0]]
+
+        if not missing:
+            return False, {}
+
+        subs: Dict[str, str] = {}
+        for sku_id in missing:
+            if stock_map is not None:
+                cand = self._sku_graph.find_best_substitute(sku_id, stock_map)
+            else:
+                cands = self._sku_graph.get_substitutes(sku_id)
+                cand = cands[0] if cands else None
+            if cand is None:
+                return False, {}
+            subs[sku_id] = cand.sku_id
+        return True, subs
+
     def route_order(
         self,
         order: OrderEvent,
         snapshot: WorldSnapshot,
         sku_stocks: Optional[Dict[int, Dict[str, int]]] = None,
     ) -> StoreSelectionResult:
-        """Route to nearest store; cancel stock-out orders without swap or failover."""
+        """Route to nearest store; cancel stock-out orders unless allow_swaps succeeds."""
         nearest_store = self._resolve_nearest_store(order, snapshot.stores)
         if self._has_store_stockout(order, nearest_store, snapshot, sku_stocks):
+            swap_ok, subs = self._try_same_store_swaps(
+                order, nearest_store, snapshot, sku_stocks
+            )
+            if swap_ok:
+                return StoreSelectionResult(
+                    store_id=nearest_store.store_id,
+                    was_failover=False,
+                    stockout_detected=True,
+                    substitutions_applied=subs,
+                    bulky_throttled=False,
+                    scarcity_penalty=0.0,
+                    reason="baseline_same_store_swap",
+                )
             return StoreSelectionResult(
                 store_id=-1,
                 was_failover=False,

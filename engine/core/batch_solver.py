@@ -509,8 +509,15 @@ class MicroBatchMILPSolver:
             eta_i = pickup_min + batch.drop_travel_mins[idx]
             tot_deliv += max(0.0, eta_i - order.placed_min)
             deadline_i = order.placed_min + order.promised_sla_min
+            # Marginal lateness avoids the sunk-cost inversion where deeply late or
+            # failover orders incur sla_pen > defer_penalty and starve in PACKED_WAIT.
+            sunk_late = max(0.0, sim_min - deadline_i)
             late = max(0.0, eta_i - deadline_i)
-            sla_pen += (late * late) * 2.5 + late * 3.0
+            marginal_late = max(0.0, late - sunk_late)
+            capped_m = min(marginal_late, 10.0)
+            sla_pen += (capped_m * capped_m) * 1.0 + marginal_late * 3.0
+            if sunk_late > 0.0:
+                sla_pen += min(sunk_late, 10.0) * 0.5
             priority_credit += order.priority_boost * 1.5
 
         active_hrs = max(0.5, (max(0.0, sim_min - rider.shift_start_min) + 15.0) / 60.0)
@@ -546,12 +553,13 @@ class MicroBatchMILPSolver:
         deadline = order.placed_min + order.promised_sla_min
         slack = deadline - sim_min
         proj_late = max(0.0, (sim_min + 3.0) - deadline)
+        capped_proj = min(proj_late, 20.0)
         return (
-            65.0
-            + 12.0 * age
-            + 8.0 * max(0.0, 10.0 - slack)
-            + 4.0 * order.priority_boost
-            + 3.0 * (proj_late * proj_late + proj_late)
+            85.0
+            + 18.0 * age
+            + 10.0 * max(0.0, 10.0 - slack)
+            + 6.0 * order.priority_boost
+            + 3.0 * (capped_proj * capped_proj + proj_late)
         )
 
     def _solve_scipy_fallback(

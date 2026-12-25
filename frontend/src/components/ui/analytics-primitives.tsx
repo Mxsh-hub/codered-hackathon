@@ -1,12 +1,14 @@
 "use client";
 
 /**
- * Reusable analytical SVG chart & treemap primitives styled to PULSE's Mixed-Tone palette.
+ * Reusable analytical SVG chart & treemap primitives styled to Rapid Flow's Mixed-Tone palette.
  * Squarified treemap layout and Catmull-Rom smooth SVG curve geometry adapted from
- * analytics-bento (vasnev.art), stripped of unrelated bright hues and decorative loops.
+ * analytics-bento (vasnev.art), tuned for editorial clarity with Framer Motion choreography.
  */
 
 import * as React from "react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { RF_EASE, RF_SPRING_SNAPPY } from "./motion-primitives";
 
 export interface TrendPoint {
   label: string;
@@ -21,18 +23,6 @@ export interface TreemapItem {
   subtitle?: string;
   color: string;
   ink: "dark" | "light";
-}
-
-function useReducedMotionPref(): boolean {
-  const [reduced, setReduced] = React.useState(false);
-  React.useEffect(() => {
-    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
-    setReduced(mq.matches);
-    const onChange = () => setReduced(mq.matches);
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
-  }, []);
-  return reduced;
 }
 
 function useContainerSize() {
@@ -72,6 +62,14 @@ function smoothPath(points: [number, number][]): string {
   return d;
 }
 
+function formatTickValue(v: number): string {
+  if (!Number.isFinite(v)) return "--";
+  const abs = Math.abs(v);
+  if (abs >= 100) return v.toFixed(0);
+  if (abs >= 10) return v.toFixed(1);
+  return v.toFixed(abs < 1 && abs > 0 ? 2 : 1);
+}
+
 /* ---------------- Segmented Pill Switcher ---------------- */
 
 export function PulseSegmented({
@@ -79,53 +77,49 @@ export function PulseSegmented({
   value,
   onChange,
   label,
+  layoutId,
 }: {
   items: string[];
   value: number;
   onChange: (index: number) => void;
   label: string;
+  layoutId?: string;
 }) {
-  const btnRefs = React.useRef<(HTMLButtonElement | null)[]>([]);
-  const [thumb, setThumb] = React.useState({ x: 0, w: 0 });
-
-  React.useLayoutEffect(() => {
-    const btn = btnRefs.current[value];
-    if (btn) setThumb({ x: btn.offsetLeft, w: btn.offsetWidth });
-  }, [value, items]);
+  const autoId = React.useId();
+  const reduce = Boolean(useReducedMotion());
+  const resolvedLayoutId = layoutId ?? `rf-seg-${autoId.replace(/:/g, "")}`;
 
   return (
     <div
       role="tablist"
       aria-label={label}
-      className="relative inline-grid h-8 auto-cols-fr grid-flow-col rounded-[10px] border border-rule-dark bg-graphite p-[2px]"
+      className="relative inline-grid h-8 auto-cols-fr grid-flow-col items-stretch rounded-[10px] border border-rule-dark bg-graphite p-[2px]"
     >
-      <div
-        className="absolute top-[2px] bottom-[2px] rounded-[8px] bg-panel-dark shadow-[0_1px_2px_rgba(25,44,38,0.06)] transition-[transform,width] duration-300"
-        style={{
-          width: thumb.w,
-          transform: `translateX(${thumb.x - 2}px)`,
-          left: 2,
-        }}
-      />
-      {items.map((item, idx) => (
-        <button
-          key={item}
-          ref={(el) => {
-            btnRefs.current[idx] = el;
-          }}
-          role="tab"
-          type="button"
-          aria-selected={idx === value}
-          onClick={() => onChange(idx)}
-          className={`relative z-10 rounded-[8px] px-3 text-[12px] font-medium transition-colors ${
-            idx === value
-              ? "text-surface"
-              : "text-soft-dark hover:text-surface"
-          }`}
-        >
-          {item}
-        </button>
-      ))}
+      {items.map((item, idx) => {
+        const active = idx === value;
+        return (
+          <button
+            key={item}
+            role="tab"
+            type="button"
+            aria-selected={active}
+            onClick={() => onChange(idx)}
+            className={`relative z-10 inline-flex items-center justify-center rounded-[8px] px-3 text-[12px] font-medium transition-colors duration-200 ${
+              active ? "text-surface" : "text-soft-dark hover:text-surface"
+            }`}
+          >
+            {active && (
+              <motion.span
+                layoutId={resolvedLayoutId}
+                aria-hidden="true"
+                transition={reduce ? { duration: 0 } : RF_SPRING_SNAPPY}
+                className="absolute inset-0 -z-10 rounded-[8px] bg-panel-dark shadow-[0_1px_2px_rgba(25,44,38,0.08),0_0_0_1px_rgba(25,44,38,0.04)]"
+              />
+            )}
+            <span className="relative z-10 whitespace-nowrap">{item}</span>
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -146,62 +140,282 @@ export function PulseTrendLineChart({
   ariaLabel: string;
 }) {
   const [ref, { w: W, h: H }] = useContainerSize();
-  const reduce = useReducedMotionPref();
+  const reduce = Boolean(useReducedMotion());
   const [hoverIdx, setHoverIdx] = React.useState<number | null>(null);
-  const [drawn, setDrawn] = React.useState(false);
   const gradId = React.useId().replace(/:/g, "");
 
-  React.useEffect(() => {
-    if (!W) return;
-    const f = requestAnimationFrame(() =>
-      requestAnimationFrame(() => setDrawn(true)),
-    );
-    return () => cancelAnimationFrame(f);
-  }, [W, series]);
-
-  if (series.length < 2) {
-    return (
-      <div className="flex h-40 items-center justify-center rounded-[10px] border border-rule-dark bg-track-dark text-[13px] text-soft-dark">
-        Insufficient trend points for visualization.
-      </div>
-    );
-  }
-
-  const values = series.map((s) => s.value);
-  const minVal = Math.min(...values);
-  const maxVal = Math.max(...values);
-  const span = maxVal - minVal || 1;
-  const padMin = Math.max(0, minVal - span * 0.25);
-  const padMax = maxVal + span * 0.12;
   const topPad = 18;
   const botPad = 24;
   const leftPad = 14;
   const rightPad = 48;
 
+  /* Elegant live-axis state when collecting initial telemetry (< 2 points) */
+  if (series.length < 2) {
+    const single = series.length === 1 ? series[0] : null;
+    const axisLeft = leftPad;
+    const axisRight = Math.max(axisLeft + 20, W - rightPad);
+    const axisTop = topPad;
+    const axisBottom = Math.max(axisTop + 24, H - botPad);
+    const midY = (axisTop + axisBottom) / 2;
+    const plotW = axisRight - axisLeft;
+    const plotH = axisBottom - axisTop;
+
+    const baselinePts: [number, number][] =
+      W > 0 && H > 0
+        ? [
+            [axisLeft, midY + plotH * 0.08],
+            [axisLeft + plotW * 0.24, midY - plotH * 0.14],
+            [axisLeft + plotW * 0.48, midY + plotH * 0.16],
+            [axisLeft + plotW * 0.72, midY - plotH * 0.08],
+            [axisRight, midY],
+          ]
+        : [];
+    const baselinePath = baselinePts.length >= 2 ? smoothPath(baselinePts) : "";
+    const baselineAreaPath =
+      baselinePath
+        ? `${baselinePath} L${axisRight.toFixed(2)},${axisBottom.toFixed(2)} L${axisLeft.toFixed(2)},${axisBottom.toFixed(2)} Z`
+        : "";
+
+    const singleX = axisLeft + plotW * 0.28;
+    const singleY = midY;
+    const liveDotX = single ? singleX : axisLeft + plotW * 0.56;
+    const liveDotY = single ? singleY : midY;
+
+    const placeholderTicks = single
+      ? [
+          { y: axisTop + plotH * 0.18, v: single.value + Math.max(1, Math.abs(single.value) * 0.12) },
+          { y: midY, v: single.value },
+          { y: axisBottom - plotH * 0.14, v: Math.max(0, single.value - Math.max(1, Math.abs(single.value) * 0.12)) },
+        ]
+      : [
+          { y: axisTop + plotH * 0.2, v: null },
+          { y: midY, v: null },
+          { y: axisBottom - plotH * 0.15, v: null },
+        ];
+
+    return (
+      <div
+        ref={ref}
+        className={`relative w-full overflow-hidden rounded-[10px] border border-rule-dark bg-track-dark ${heightClass}`}
+      >
+        {W > 0 && H > 0 && (
+          <svg
+            key="rf-trend-idle-svg"
+            width={W}
+            height={H}
+            className="block select-none"
+            role="img"
+            aria-label={ariaLabel}
+          >
+            <defs>
+              <linearGradient id={`${gradId}-idle`} x1="0" x2="0" y1="0" y2="1">
+                <stop offset="0" stopColor={strokeColor} stopOpacity={0.14} />
+                <stop offset="1" stopColor={strokeColor} stopOpacity={0.01} />
+              </linearGradient>
+              <linearGradient id={`${gradId}-sweep`} x1="0" x2="1" y1="0" y2="0">
+                <stop offset="0" stopColor={strokeColor} stopOpacity={0.08} />
+                <stop offset="0.55" stopColor={strokeColor} stopOpacity={0.55} />
+                <stop offset="1" stopColor={strokeColor} stopOpacity={0.14} />
+              </linearGradient>
+            </defs>
+
+            {placeholderTicks.map((tick, idx) => (
+              <g key={idx}>
+                <motion.line
+                  x1={axisLeft}
+                  x2={axisRight}
+                  y1={tick.y}
+                  y2={tick.y}
+                  stroke="#BECBC3"
+                  strokeDasharray="3 4"
+                  strokeWidth={1}
+                  animate={
+                    reduce
+                      ? { opacity: 0.7 }
+                      : { opacity: [0.45, 0.9, 0.45] }
+                  }
+                  transition={
+                    reduce
+                      ? { duration: 0 }
+                      : {
+                          duration: 3.2,
+                          delay: idx * 0.45,
+                          repeat: Infinity,
+                          ease: "easeInOut",
+                        }
+                  }
+                />
+                {tick.v !== null ? (
+                  <text
+                    x={W - 6}
+                    y={tick.y + 3}
+                    textAnchor="end"
+                    fontSize={10}
+                    fill="#65756B"
+                  >
+                    {formatTickValue(tick.v)}
+                    {unit}
+                  </text>
+                ) : (
+                  <rect
+                    x={W - 38}
+                    y={tick.y - 3}
+                    width={28}
+                    height={5}
+                    rx={2.5}
+                    fill="#BECBC3"
+                    opacity={0.45}
+                  />
+                )}
+              </g>
+            ))}
+
+            {/* Gentle baseline wave wash */}
+            {baselineAreaPath && (
+              <path
+                d={baselineAreaPath}
+                fill={`url(#${gradId}-idle)`}
+              />
+            )}
+            {baselinePath && (
+              <motion.path
+                d={baselinePath}
+                fill="none"
+                stroke={`url(#${gradId}-sweep)`}
+                strokeWidth={1.75}
+                strokeDasharray="5 5"
+                strokeLinecap="round"
+                animate={
+                  reduce ? undefined : { strokeDashoffset: [20, 0] }
+                }
+                transition={
+                  reduce
+                    ? { duration: 0 }
+                    : { duration: 2.6, repeat: Infinity, ease: "linear" }
+                }
+              />
+            )}
+
+            {single && (
+              <g>
+                <line
+                  x1={singleX}
+                  x2={singleX}
+                  y1={axisTop}
+                  y2={axisBottom}
+                  stroke={strokeColor}
+                  strokeOpacity={0.22}
+                  strokeDasharray="2 3"
+                  strokeWidth={1}
+                />
+                <text
+                  x={singleX}
+                  y={H - 7}
+                  textAnchor="middle"
+                  fontSize={10}
+                  fill="#65756B"
+                >
+                  {single.label}
+                </text>
+              </g>
+            )}
+
+            {/* Live pulsing radar beacon */}
+            {!reduce && (
+              <motion.circle
+                cx={liveDotX}
+                cy={liveDotY}
+                fill={strokeColor}
+                initial={{ r: 5, opacity: 0.45 }}
+                animate={{ r: 15, opacity: 0 }}
+                transition={{
+                  duration: 2.1,
+                  repeat: Infinity,
+                  ease: RF_EASE,
+                }}
+              />
+            )}
+            <circle
+              cx={liveDotX}
+              cy={liveDotY}
+              r={4.5}
+              fill={strokeColor}
+              stroke="#F4F5F0"
+              strokeWidth={2}
+            />
+          </svg>
+        )}
+
+        {/* Micro-status pill anchored cleanly over the live axis */}
+        <div className="pointer-events-none absolute top-2.5 left-3 flex items-center gap-2 rounded-full border border-rule-dark/80 bg-panel-dark/90 px-2.5 py-1 text-[11px] font-medium text-soft-dark shadow-[0_2px_10px_-4px_rgba(25,44,38,0.14)] backdrop-blur-sm">
+          <span
+            className="h-1.5 w-1.5 rounded-full"
+            style={{ backgroundColor: strokeColor }}
+          />
+          {single ? (
+            <span className="flex items-center gap-1.5">
+              <span className="font-semibold text-surface tabular-nums">
+                {formatTickValue(single.value)}
+                {unit}
+              </span>
+              <span className="text-rule-dark">·</span>
+              <span>Live tick captured · collecting curve</span>
+            </span>
+          ) : (
+            <span>Awaiting live ticks · streaming axis</span>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const values = series.map((s) => (Number.isFinite(s.value) ? s.value : 0));
+  const minVal = Math.min(...values);
+  const maxVal = Math.max(...values);
+  const span = maxVal - minVal || Math.max(1, Math.abs(maxVal) * 0.1);
+  const padMin = minVal >= 0 ? Math.max(0, minVal - span * 0.25) : minVal - span * 0.2;
+  const padMax = maxVal + span * 0.14;
+
+  const plotW = Math.max(10, W - leftPad - rightPad);
   const toX = (i: number) =>
-    leftPad + (i / (series.length - 1)) * Math.max(10, W - leftPad - rightPad);
+    leftPad + (i / (series.length - 1)) * plotW;
   const toY = (v: number) =>
     topPad +
     (1 - (v - padMin) / Math.max(0.001, padMax - padMin)) *
       Math.max(20, H - topPad - botPad);
 
   const pts = values.map((v, i) => [toX(i), toY(v)] as [number, number]);
-  const pathD = W > 0 && H > 0 ? smoothPath(pts) : "";
+  const allFinite = pts.every(
+    ([x, y]) => Number.isFinite(x) && Number.isFinite(y),
+  );
+  const pathD = W > 0 && H > 0 && allFinite ? smoothPath(pts) : "";
   const last = pts[pts.length - 1];
+  const areaD =
+    pathD && last && pts[0]
+      ? `${pathD} L${last[0].toFixed(2)},${(H - botPad).toFixed(2)} L${pts[0][0].toFixed(2)},${(H - botPad).toFixed(2)} Z`
+      : "";
 
-  const yTicks = [padMin + (padMax - padMin) * 0.2, (padMin + padMax) / 2, padMax - (padMax - padMin) * 0.1];
+  const yTicks = [
+    padMin + (padMax - padMin) * 0.18,
+    (padMin + padMax) / 2,
+    padMax - (padMax - padMin) * 0.1,
+  ];
 
   const handleMove = (e: React.PointerEvent<SVGRectElement>) => {
     if (!W) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const relX = e.clientX - rect.left - leftPad;
-    const frac = relX / Math.max(1, W - leftPad - rightPad);
+    const frac = relX / Math.max(1, plotW);
     const idx = Math.max(
       0,
       Math.min(series.length - 1, Math.round(frac * (series.length - 1))),
     );
     setHoverIdx(idx);
   };
+
+  const activePoint = hoverIdx !== null ? series[hoverIdx] : null;
+  const activeCoord = hoverIdx !== null ? pts[hoverIdx] : null;
+  const tooltipOnLeft = activeCoord ? activeCoord[0] > W * 0.62 : false;
 
   return (
     <div
@@ -210,6 +424,7 @@ export function PulseTrendLineChart({
     >
       {W > 0 && H > 0 && (
         <svg
+          key="rf-trend-live-svg"
           width={W}
           height={H}
           className="block select-none"
@@ -218,7 +433,8 @@ export function PulseTrendLineChart({
         >
           <defs>
             <linearGradient id={`${gradId}-fill`} x1="0" x2="0" y1="0" y2="1">
-              <stop offset="0" stopColor={strokeColor} stopOpacity={0.2} />
+              <stop offset="0" stopColor={strokeColor} stopOpacity={0.22} />
+              <stop offset="0.6" stopColor={strokeColor} stopOpacity={0.07} />
               <stop offset="1" stopColor={strokeColor} stopOpacity={0.01} />
             </linearGradient>
           </defs>
@@ -241,13 +457,13 @@ export function PulseTrendLineChart({
                 fontSize={10}
                 fill="#65756B"
               >
-                {tv.toFixed(tv >= 100 ? 0 : 1)}
+                {formatTickValue(tv)}
                 {unit}
               </text>
             </g>
           ))}
 
-          {/* X-axis sparse labels */}
+          {/* Sparse X-axis labels */}
           {series.map((pt, idx) => {
             if (
               idx !== 0 &&
@@ -261,7 +477,13 @@ export function PulseTrendLineChart({
                 key={`${pt.label}-${idx}`}
                 x={toX(idx)}
                 y={H - 7}
-                textAnchor="middle"
+                textAnchor={
+                  idx === 0
+                    ? "start"
+                    : idx === series.length - 1
+                      ? "end"
+                      : "middle"
+                }
                 fontSize={10}
                 fill="#65756B"
               >
@@ -270,55 +492,108 @@ export function PulseTrendLineChart({
             );
           })}
 
-          <path
-            d={`${pathD}L${last[0]},${H - botPad}L${pts[0][0]},${H - botPad}Z`}
-            fill={`url(#${gradId}-fill)`}
-          />
+          {/* Subtle gradient area reveal */}
+          {areaD && (
+            <motion.path
+              key="curve-area"
+              d={areaD}
+              fill={`url(#${gradId}-fill)`}
+              initial={reduce ? false : { opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ duration: reduce ? 0 : 0.75, delay: 0.12, ease: RF_EASE }}
+            />
+          )}
 
-          <path
-            d={pathD}
-            pathLength={1}
-            fill="none"
-            stroke={strokeColor}
-            strokeWidth={2.5}
-            strokeLinecap="round"
-            style={{
-              strokeDasharray: 1,
-              strokeDashoffset: drawn || reduce ? 0 : 1,
-              transition: reduce
-                ? "none"
-                : "stroke-dashoffset 0.9s cubic-bezier(0.25,0.8,0.25,1)",
-            }}
-          />
+          {/* Silky stroke-draw curve */}
+          {pathD && (
+            <motion.path
+              key="curve-line"
+              d={pathD}
+              fill="none"
+              stroke={strokeColor}
+              strokeWidth={2.5}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              initial={reduce ? false : { pathLength: 0, opacity: 0.6 }}
+              animate={{ pathLength: 1, opacity: 1 }}
+              transition={{ duration: reduce ? 0 : 0.85, ease: RF_EASE }}
+            />
+          )}
 
-          <circle
-            cx={last[0]}
-            cy={last[1]}
-            r={4}
-            fill={strokeColor}
-            stroke="#F4F5F0"
-            strokeWidth={2}
-          />
+          {/* Pulsing live beacon on the latest point */}
+          {last && (
+            <g>
+              {!reduce && (
+                <motion.circle
+                  cx={last[0]}
+                  cy={last[1]}
+                  fill={strokeColor}
+                  initial={{ r: 4.5, opacity: 0.5 }}
+                  animate={{ r: 13.5, opacity: 0 }}
+                  transition={{
+                    duration: 2,
+                    repeat: Infinity,
+                    ease: RF_EASE,
+                  }}
+                />
+              )}
+              <circle
+                cx={last[0]}
+                cy={last[1]}
+                r={7}
+                fill={strokeColor}
+                opacity={0.14}
+              />
+              <circle
+                cx={last[0]}
+                cy={last[1]}
+                r={4}
+                fill={strokeColor}
+                stroke="#F4F5F0"
+                strokeWidth={2}
+              />
+            </g>
+          )}
 
-          {hoverIdx !== null && (
-            <>
+          {/* Hover crosshair & active point marker */}
+          {activeCoord && (
+            <g>
               <line
-                x1={pts[hoverIdx][0]}
-                x2={pts[hoverIdx][0]}
+                x1={activeCoord[0]}
+                x2={activeCoord[0]}
                 y1={topPad - 4}
                 y2={H - botPad}
                 stroke="#65756B"
+                strokeDasharray="3 3"
                 strokeWidth={1}
+                strokeOpacity={0.75}
+              />
+              <line
+                x1={leftPad}
+                x2={W - rightPad}
+                y1={activeCoord[1]}
+                y2={activeCoord[1]}
+                stroke="#65756B"
+                strokeDasharray="2 4"
+                strokeWidth={1}
+                strokeOpacity={0.3}
               />
               <circle
-                cx={pts[hoverIdx][0]}
-                cy={pts[hoverIdx][1]}
-                r={5}
+                cx={activeCoord[0]}
+                cy={activeCoord[1]}
+                r={8.5}
+                fill="#E5AD48"
+                opacity={0.24}
+              />
+              <circle
+                cx={activeCoord[0]}
+                cy={activeCoord[1]}
+                r={4.75}
                 fill="#E5AD48"
                 stroke="#192C26"
                 strokeWidth={2}
               />
-            </>
+            </g>
           )}
 
           <rect
@@ -331,23 +606,43 @@ export function PulseTrendLineChart({
         </svg>
       )}
 
-      {hoverIdx !== null && series[hoverIdx] && (
-        <div className="pointer-events-none absolute top-2.5 left-3 rounded-[8px] border border-rule-dark bg-panel-dark/95 px-2.5 py-1 text-[12px] text-surface shadow-sm">
-          <span className="font-medium">{series[hoverIdx].label}</span>
-          <span className="mx-1.5 text-soft-dark">·</span>
-          <span className="font-semibold tabular-nums">
-            {series[hoverIdx].value.toFixed(
-              series[hoverIdx].value >= 50 ? 0 : 1,
-            )}
-            {unit}
-          </span>
-          {series[hoverIdx].secondaryLabel && (
-            <span className="ml-2 text-soft-dark">
-              ({series[hoverIdx].secondaryLabel})
+      {/* Smooth floating crosshair tooltip */}
+      <AnimatePresence>
+        {activePoint && activeCoord && (
+          <motion.div
+            key="rf-trend-tooltip"
+            initial={reduce ? { opacity: 0 } : { opacity: 0, y: 4, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={reduce ? { opacity: 0 } : { opacity: 0, y: 2, scale: 0.97 }}
+            transition={{ duration: reduce ? 0 : 0.16, ease: RF_EASE }}
+            style={{
+              left: tooltipOnLeft ? undefined : Math.min(Math.max(10, activeCoord[0] + 12), Math.max(10, W - 180)),
+              right: tooltipOnLeft ? Math.max(rightPad + 8, W - activeCoord[0] + 12) : undefined,
+              top: Math.max(8, Math.min(activeCoord[1] - 36, H - 56)),
+            }}
+            className="rf-glass-light pointer-events-none absolute z-20 flex items-center gap-2 rounded-[9px] px-2.5 py-1.5 text-[12px] text-surface"
+          >
+            <span
+              className="h-2 w-2 shrink-0 rounded-full ring-2 ring-panel-dark"
+              style={{ backgroundColor: "#E5AD48" }}
+            />
+            <span className="font-medium text-soft-dark">
+              {activePoint.label}
             </span>
-          )}
-        </div>
-      )}
+            <span className="font-semibold text-surface tabular-nums">
+              {activePoint.value.toFixed(
+                Math.abs(activePoint.value) >= 50 ? 0 : 1,
+              )}
+              {unit}
+            </span>
+            {activePoint.secondaryLabel && (
+              <span className="text-[11px] text-soft-dark">
+                ({activePoint.secondaryLabel})
+              </span>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -434,6 +729,7 @@ export function PulseWorkloadTreemap({
   ariaLabel: string;
 }) {
   const [ref, { w: W, h: H }] = useContainerSize();
+  const reduce = Boolean(useReducedMotion());
   const [hovered, setHovered] = React.useState<TreemapRect | null>(null);
   const gap = 6;
 
@@ -455,11 +751,13 @@ export function PulseWorkloadTreemap({
       role="img"
       aria-label={ariaLabel}
     >
-      {rects.map((r) => {
+      {rects.map((r, idx) => {
         const w = Math.max(12, r.w - gap);
         const h = Math.max(12, r.h - gap);
         const sharePct = ((r.value / total) * 100).toFixed(1);
         const isCompact = w < 90 || h < 64;
+        const isHovered = hovered?.id === r.id;
+        const isDimmed = hovered !== null && !isHovered;
         const textCls =
           r.ink === "light" ? "text-[#F4F5F0]" : "text-[#192C26]";
         const pillCls =
@@ -468,20 +766,40 @@ export function PulseWorkloadTreemap({
             : "bg-[#192C26]/12 text-[#192C26]";
 
         return (
-          <button
+          <motion.button
             key={r.id}
             type="button"
             onClick={() => onSelectItem?.(r.id)}
             onMouseEnter={() => setHovered(r)}
             onMouseLeave={() => setHovered(null)}
+            onFocus={() => setHovered(r)}
+            onBlur={() => setHovered(null)}
+            initial={reduce ? false : { opacity: 0, scale: 0.94 }}
+            animate={{
+              opacity: isDimmed ? 0.85 : 1,
+              scale: isHovered && !reduce ? 1.012 : 1,
+            }}
+            transition={
+              reduce
+                ? { duration: 0 }
+                : {
+                    opacity: { duration: 0.35, delay: Math.min(idx * 0.045, 0.35), ease: RF_EASE },
+                    scale: RF_SPRING_SNAPPY,
+                  }
+            }
             style={{
               left: r.x,
               top: r.y,
               width: w,
               height: h,
               background: r.color,
+              zIndex: isHovered ? 12 : 1,
             }}
-            className={`absolute flex flex-col justify-between overflow-hidden rounded-[10px] p-3 text-left transition-[left,top,width,height,filter] duration-500 hover:brightness-105 ${textCls}`}
+            className={`absolute flex flex-col justify-between overflow-hidden rounded-[10px] p-3 text-left transition-[left,top,width,height,filter,box-shadow] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              isHovered
+                ? "brightness-[1.06] ring-2 ring-inset ring-white/40 shadow-[0_10px_24px_-10px_rgba(25,44,38,0.36)]"
+                : "hover:brightness-105"
+            } ${textCls}`}
           >
             <div className="min-w-0">
               <p className="truncate text-[12px] font-semibold leading-tight">
@@ -504,20 +822,33 @@ export function PulseWorkloadTreemap({
                 </span>
               </div>
             )}
-          </button>
+          </motion.button>
         );
       })}
 
-      {hovered && (
-        <div className="pointer-events-none absolute right-2 bottom-2 z-20 rounded-[8px] border border-rule-dark bg-panel-dark/95 px-3 py-1.5 text-[12px] text-surface shadow-sm">
-          <span className="font-semibold">{hovered.name}</span>
-          <span className="mx-1.5 text-soft-dark">·</span>
-          <span className="tabular-nums">
-            {hovered.value.toLocaleString("en-IN")} {unitLabel} (
-            {((hovered.value / total) * 100).toFixed(1)}%)
-          </span>
-        </div>
-      )}
+      <AnimatePresence>
+        {hovered && (
+          <motion.div
+            key="rf-treemap-tooltip"
+            initial={reduce ? { opacity: 0 } : { opacity: 0, y: 6, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={reduce ? { opacity: 0 } : { opacity: 0, y: 4, scale: 0.97 }}
+            transition={{ duration: reduce ? 0 : 0.16, ease: RF_EASE }}
+            className="rf-glass-light pointer-events-none absolute right-2.5 bottom-2.5 z-20 flex items-center gap-2 rounded-[9px] px-3 py-1.5 text-[12px] text-surface"
+          >
+            <span
+              className="h-2.5 w-2.5 shrink-0 rounded-[3px] ring-1 ring-inset ring-black/10"
+              style={{ backgroundColor: hovered.color }}
+            />
+            <span className="font-semibold">{hovered.name}</span>
+            <span className="text-rule-dark">·</span>
+            <span className="tabular-nums">
+              {hovered.value.toLocaleString("en-IN")} {unitLabel} (
+              {((hovered.value / total) * 100).toFixed(1)}%)
+            </span>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

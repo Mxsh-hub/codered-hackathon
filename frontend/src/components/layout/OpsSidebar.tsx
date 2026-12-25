@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   BellRing,
   Bike,
@@ -48,6 +49,8 @@ export function OpsSidebar({
   mobileOpen,
   onCloseMobile,
 }: OpsSidebarProps) {
+  const prefersReducedMotion = useReducedMotion();
+
   const handleSelect = (id: OpsNavSection) => {
     onSelectSection(id);
     onCloseMobile();
@@ -55,27 +58,34 @@ export function OpsSidebar({
 
   return (
     <>
-      {mobileOpen && (
-        <div
-          className="fixed inset-0 z-40 bg-[#192C26]/45 backdrop-blur-xs lg:hidden"
-          onClick={onCloseMobile}
-          aria-hidden="true"
-        />
-      )}
+      <AnimatePresence>
+        {mobileOpen && (
+          <motion.div
+            key="ops-sidebar-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: prefersReducedMotion ? 0 : 0.18 }}
+            className="fixed inset-0 z-40 bg-[#192C26]/45 backdrop-blur-xs lg:hidden"
+            onClick={onCloseMobile}
+            aria-hidden="true"
+          />
+        )}
+      </AnimatePresence>
 
       <aside
         className={cn(
-          "fixed top-0 left-0 z-50 flex h-screen max-h-dvh flex-col bg-forest text-sidebar-ink transition-[width,translate,transform] duration-200 ease-out lg:w-[var(--sidebar-width)] lg:translate-x-0",
+          "fixed top-0 left-0 z-50 flex h-screen max-h-dvh flex-col bg-forest text-sidebar-ink transition-[width,translate,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] lg:w-[var(--sidebar-width)] lg:translate-x-0",
           mobileOpen ? "w-56 translate-x-0" : "-translate-x-full",
         )}
         aria-label="Operations navigation"
       >
-        {/* Top PULSE wordmark & collapse control */}
+        {/* Top Rapid Flow wordmark & collapse control */}
         <div className="flex items-center justify-between px-3 pt-4 pb-3">
           <Link
             href="/"
             className={cn(
-              "font-display text-[17px] font-bold tracking-tight text-sidebar-ink hover:opacity-90",
+              "font-display text-[17px] font-bold tracking-tight text-sidebar-ink transition-opacity hover:opacity-90",
               collapsed && "lg:hidden",
             )}
           >
@@ -83,33 +93,37 @@ export function OpsSidebar({
           </Link>
 
           {collapsed && (
-            <button
+            <motion.button
               type="button"
               onClick={onToggleCollapse}
+              whileHover={prefersReducedMotion ? undefined : { scale: 1.06 }}
+              whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
               title="Expand sidebar"
               aria-label="Expand sidebar"
               className="mx-auto hidden h-8 w-8 items-center justify-center rounded-[10px] bg-white/10 text-sidebar-ink transition-colors hover:bg-white/15 lg:flex"
             >
               <ChevronRight className="h-4 w-4" />
-            </button>
+            </motion.button>
           )}
 
           {!collapsed && (
-            <button
+            <motion.button
               type="button"
               onClick={onToggleCollapse}
+              whileHover={prefersReducedMotion ? undefined : { scale: 1.08 }}
+              whileTap={prefersReducedMotion ? undefined : { scale: 0.92 }}
               title="Collapse sidebar"
               aria-label="Collapse sidebar"
               className="hidden h-6 w-6 items-center justify-center rounded-[8px] text-sidebar-ink/70 transition-colors hover:bg-white/10 hover:text-sidebar-ink lg:flex"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
-            </button>
+            </motion.button>
           )}
 
           <button
             type="button"
             onClick={onCloseMobile}
-            className="rounded-[8px] p-1.5 text-sidebar-ink/80 hover:bg-white/10 hover:text-sidebar-ink lg:hidden"
+            className="rounded-[8px] p-1.5 text-sidebar-ink/80 transition-colors hover:bg-white/10 hover:text-sidebar-ink lg:hidden"
             aria-label="Close navigation menu"
           >
             <X className="h-4 w-4" />
@@ -127,10 +141,11 @@ export function OpsSidebar({
                 : undefined;
 
             return (
-              <button
+              <motion.button
                 key={item.id}
                 type="button"
                 onClick={() => handleSelect(item.id)}
+                whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
                 title={`${item.label} — ${item.description}`}
                 aria-current={isActive ? "page" : undefined}
                 className={cn(
@@ -139,43 +154,77 @@ export function OpsSidebar({
                     ? "flex-col items-center justify-center px-1.5 py-2.5"
                     : "flex-row items-center gap-3 px-3 py-2.5 lg:flex-col lg:justify-center lg:gap-1.5 lg:px-2 lg:py-2.5",
                   isActive
-                    ? "bg-pulse text-ink shadow-[0_1px_2px_rgba(25,44,38,0.12)]"
+                    ? "text-ink"
                     : "text-sidebar-ink/90 hover:bg-white/10 hover:text-sidebar-ink",
                 )}
               >
-                <span className="relative inline-flex items-center justify-center">
+                {isActive && (
+                  <motion.span
+                    layoutId="ops-sidebar-active-pill"
+                    transition={
+                      prefersReducedMotion
+                        ? { duration: 0 }
+                        : { type: "spring", stiffness: 420, damping: 32 }
+                    }
+                    className="pointer-events-none absolute inset-0 rounded-[12px] bg-pulse shadow-[0_2px_10px_rgba(229,173,72,0.28)]"
+                    aria-hidden="true"
+                  />
+                )}
+
+                <span className="relative z-10 inline-flex items-center justify-center">
                   <Icon
                     className={cn(
-                      "h-[18px] w-[18px] shrink-0 transition-transform",
+                      "h-[18px] w-[18px] shrink-0 transition-transform duration-200 ease-out group-hover:scale-110",
                       isActive ? "text-ink" : "text-sidebar-ink",
                     )}
                     strokeWidth={1.85}
                   />
-                  {badge && (
-                    <span
-                      className={cn(
-                        "absolute -top-1.5 -right-2.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-semibold tabular-nums",
-                        isActive
-                          ? "bg-forest text-sidebar-ink"
-                          : "bg-alarm text-[#F4F5F0]",
-                      )}
-                    >
-                      {badge}
-                    </span>
-                  )}
+                  <AnimatePresence mode="popLayout">
+                    {badge && (
+                      <motion.span
+                        key={badge}
+                        initial={
+                          prefersReducedMotion
+                            ? { opacity: 1, scale: 1 }
+                            : { opacity: 0, scale: 0.5 }
+                        }
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={
+                          prefersReducedMotion
+                            ? { opacity: 0 }
+                            : { opacity: 0, scale: 0.5 }
+                        }
+                        transition={
+                          prefersReducedMotion
+                            ? { duration: 0 }
+                            : { type: "spring", stiffness: 520, damping: 24 }
+                        }
+                        className={cn(
+                          "absolute -top-1.5 -right-2.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-semibold tabular-nums shadow-sm",
+                          isActive
+                            ? "bg-forest text-sidebar-ink"
+                            : "bg-alarm text-[#F4F5F0]",
+                        )}
+                      >
+                        {badge}
+                      </motion.span>
+                    )}
+                  </AnimatePresence>
                 </span>
 
                 {!collapsed && (
                   <span
                     className={cn(
-                      "text-center text-[12px] font-medium leading-[1.15]",
-                      isActive ? "font-semibold text-ink" : "text-sidebar-ink",
+                      "relative z-10 text-center text-[12px] leading-[1.15] transition-colors",
+                      isActive
+                        ? "font-semibold text-ink"
+                        : "font-medium text-sidebar-ink",
                     )}
                   >
                     {item.label}
                   </span>
                 )}
-              </button>
+              </motion.button>
             );
           })}
         </nav>
@@ -185,7 +234,7 @@ export function OpsSidebar({
           <Link
             href="/"
             title="Back to product overview"
-            className="flex items-center justify-center rounded-[10px] px-2 py-1.5 text-[11px] font-medium text-sidebar-ink/75 transition-colors hover:bg-white/10 hover:text-sidebar-ink"
+            className="flex items-center justify-center rounded-[10px] px-2 py-1.5 text-[11px] font-medium text-sidebar-ink/75 transition-all hover:bg-white/10 hover:text-sidebar-ink"
           >
             {collapsed ? "←" : "← Network"}
           </Link>

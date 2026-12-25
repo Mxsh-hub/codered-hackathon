@@ -98,7 +98,10 @@ PACKAGE_IMPORT_MAP: Dict[str, str] = {
     "pyyaml": "yaml",
     "pytest": "pytest",
     "pytest-asyncio": "pytest_asyncio",
-    "google-genai": "google.genai",
+    "google-genai>=3.2.0; python_version>=\"3.11\"": "google.genai",
+    "google-genai>=2.33.0; python_version<\"3.11\"": "google.genai",
+    "mcp>=2.3.0": "mcp",
+    "python-multipart>=0.0.9": "python_multipart",
     "asyncpg>=0.30.0": "asyncpg",
     "psycopg[binary]>=3.2.0": "psycopg",
 }

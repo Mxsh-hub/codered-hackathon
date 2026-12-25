@@ -1,4 +1,9 @@
-export { ApiError, requestJson, requestText } from "./client";
+export {
+  ApiError,
+  requestJson,
+  requestMultipartJson,
+  requestText,
+} from "./client";
 export { pulseApi } from "./endpoints";
 export {
   latlonToLocalKm,

@@ -437,6 +437,10 @@ class SKUGraph:
         self._by_category: Dict[str, List[str]] = {}
         self._bulky_ids: set[str] = set()
         self._build_catalog()
+        self._sku_id_order: List[str] = list(self._skus.keys())
+        self._sku_code_to_index: Dict[str, int] = {
+            sid: idx + 1 for idx, sid in enumerate(self._sku_id_order)
+        }
 
     def _register_sku(self, info: SKUInfo) -> None:
         self._skus[info.sku_id] = info
@@ -593,6 +597,23 @@ class SKUGraph:
     def get_sku(self, sku_id: str) -> Optional[SKUInfo]:
         """O(1) lookup for a SKU by ID."""
         return self._skus.get(sku_id)
+
+    def resolve_sku_code(self, sku_id_or_code: Union[int, str]) -> Optional[str]:
+        """Map an engine sku_code or 1-based catalog integer sku_id to canonical sku_code."""
+        if isinstance(sku_id_or_code, bool):
+            return None
+        if isinstance(sku_id_or_code, int):
+            if 1 <= sku_id_or_code <= len(self._sku_id_order):
+                return self._sku_id_order[sku_id_or_code - 1]
+            return None
+        code = str(sku_id_or_code).strip()
+        if code in self._skus:
+            return code
+        return None
+
+    def sku_index_for_code(self, sku_code: str) -> Optional[int]:
+        """Return deterministic 1-based integer index for a canonical sku_code."""
+        return self._sku_code_to_index.get(sku_code)
 
     def get_substitutes(self, sku_id: str) -> List[SKUInfo]:
         """O(1) lookup returning ordered substitute SKUInfo entries."""

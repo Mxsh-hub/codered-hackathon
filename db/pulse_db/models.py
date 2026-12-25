@@ -7,7 +7,9 @@ from decimal import Decimal
 from typing import Any, Literal, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+
+BULKY_WEIGHT_THRESHOLD_KG: float = 8.0
 
 OrderStatus = Literal[
     "QUEUED_PICK",
@@ -54,6 +56,8 @@ class DarkStoreRow(BaseModel):
     gated_society_share: Optional[float] = None
     sim_x_km: Optional[float] = None
     sim_z_km: Optional[float] = None
+    tenant_id: Optional[str] = None
+    city_id: Optional[str] = None
 
 
 class SkuRow(BaseModel):
@@ -67,6 +71,14 @@ class SkuRow(BaseModel):
     sku_code: Optional[str] = None
     weight_label: Optional[str] = None
     is_high_velocity: bool = False
+    is_bulky: Optional[bool] = None
+    tenant_id: Optional[str] = None
+
+    @model_validator(mode="after")
+    def _populate_is_bulky(self) -> "SkuRow":
+        if self.is_bulky is None:
+            self.is_bulky = float(self.weight_kg) > BULKY_WEIGHT_THRESHOLD_KG
+        return self
 
 
 class SkuSubstituteRow(BaseModel):
@@ -75,6 +87,7 @@ class SkuSubstituteRow(BaseModel):
     similarity: float = Field(ge=0.0, le=1.0)
     sub_name: Optional[str] = None
     sub_price_inr: Optional[Decimal] = None
+    tenant_id: Optional[str] = None
 
 
 class RiderRow(BaseModel):
@@ -86,6 +99,8 @@ class RiderRow(BaseModel):
     home_store: Optional[int] = None
     vehicle: str = "2W"
     active: bool = True
+    tenant_id: Optional[str] = None
+    city_id: Optional[str] = None
 
 
 class EngineSessionCreate(BaseModel):
@@ -96,6 +111,8 @@ class EngineSessionCreate(BaseModel):
     fluctuation_config: dict[str, Any] = Field(default_factory=dict)
     run_id_baseline: Optional[UUID] = None
     run_id_pulse: Optional[UUID] = None
+    tenant_id: Optional[str] = None
+    city_id: Optional[str] = None
 
 
 class EngineSessionRow(EngineSessionCreate):
@@ -112,6 +129,8 @@ class SimulationRunCreate(BaseModel):
     policy_mode: str
     rng_seed: int = 2026
     config_sha256: str = Field(min_length=64, max_length=64)
+    tenant_id: Optional[str] = None
+    city_id: Optional[str] = None
 
 
 class SimulationRunRow(BaseModel):
@@ -127,10 +146,13 @@ class SimulationRunRow(BaseModel):
     safety_passed: bool = False
     manifest_sha256: Optional[str] = None
     parquet_uri: Optional[str] = None
+    tenant_id: Optional[str] = None
+    city_id: Optional[str] = None
 
 
 class BenchmarkJobCreate(BaseModel):
     request: dict[str, Any]
+    tenant_id: Optional[str] = None
 
 
 class BenchmarkJobRow(BaseModel):
@@ -142,6 +164,7 @@ class BenchmarkJobRow(BaseModel):
     error: Optional[str] = None
     created_at: datetime
     finished_at: Optional[datetime] = None
+    tenant_id: Optional[str] = None
 
 
 class OrderItemInput(BaseModel):
@@ -150,6 +173,7 @@ class OrderItemInput(BaseModel):
     qty: int = Field(gt=0)
     unit_price_inr: Decimal = Field(ge=0)
     original_sku_id: Optional[int] = None
+    tenant_id: Optional[str] = None
 
 
 class OrderCreate(BaseModel):
@@ -172,6 +196,8 @@ class OrderCreate(BaseModel):
     source: Literal["SIM", "LIVE"] = "SIM"
     rider_id: Optional[int] = None
     cancel_reason: Optional[str] = None
+    tenant_id: Optional[str] = None
+    city_id: Optional[str] = None
 
 
 class OrderStageEventRow(BaseModel):
@@ -182,6 +208,7 @@ class OrderStageEventRow(BaseModel):
     sim_min: float
     store_id: Optional[int] = None
     rider_id: Optional[int] = None
+    tenant_id: Optional[str] = None
 
 
 class OrderTrackResponse(BaseModel):
@@ -197,6 +224,8 @@ class OrderTrackResponse(BaseModel):
     substituted: bool = False
     lat: float
     lon: float
+    tenant_id: Optional[str] = None
+    city_id: Optional[str] = None
     stages: list[OrderStageEventRow] = Field(default_factory=list)
 
 
@@ -211,6 +240,7 @@ class TickTelemetryRecord(BaseModel):
     rolling_sla_pct: float
     rolling_eta_mae: float
     policy_mode: Optional[str] = None
+    tenant_id: Optional[str] = None
 
 
 class RiderTelemetryRecord(BaseModel):
@@ -223,6 +253,7 @@ class RiderTelemetryRecord(BaseModel):
     on_break: bool
     lat: float
     lon: float
+    tenant_id: Optional[str] = None
 
 
 class ObstacleCreate(BaseModel):
@@ -234,6 +265,7 @@ class ObstacleCreate(BaseModel):
     end_sim_min: Optional[float] = None
     preset_name: Optional[str] = None
     created_by: str = "operator"
+    tenant_id: Optional[str] = None
 
 
 class ObstacleRow(ObstacleCreate):
@@ -251,3 +283,4 @@ class RiderIncidentCreate(BaseModel):
     affected_orders: list[int] = Field(default_factory=list)
     recovery_action: Optional[str] = None
     recovery_ms: Optional[float] = None
+    tenant_id: Optional[str] = None

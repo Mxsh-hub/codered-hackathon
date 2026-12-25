@@ -1,6 +1,8 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertTriangle,
   ArrowRightLeft,
@@ -8,6 +10,7 @@ import {
   MapPin,
   Search,
   ShieldCheck,
+  Smartphone,
   Users,
   X,
 } from "lucide-react";
@@ -18,6 +21,8 @@ import {
   resolveLocalityForPos,
 } from "@/services/simulation/operationalAdapter";
 import { usePulseOps } from "@/stores/PulseOpsContext";
+
+const RF_EASE = [0.22, 1, 0.36, 1] as const;
 
 const RIDER_STATUS_LABEL: Record<string, string> = {
   IDLE: "Idle",
@@ -48,12 +53,14 @@ function WorkTimeGuardrailGauge({ consecMin }: { consecMin: number }) {
         aria-valuemax={120}
         aria-valuenow={Math.round(consecMin)}
       >
-        <div
+        <motion.div
+          initial={{ width: 0 }}
+          animate={{ width: `${pct}%` }}
+          transition={{ duration: 0.45, ease: RF_EASE }}
           className={cn(
-            "h-full rounded-full transition-[width] duration-500",
+            "h-full rounded-full",
             overBreakThreshold ? "bg-alarm" : "bg-surface",
           )}
-          style={{ width: `${pct}%` }}
         />
         <span
           className="absolute -top-1 h-4 w-px bg-soft-dark"
@@ -85,6 +92,7 @@ export function RidersModule() {
     setSelectedOrderId,
     setActiveSection,
     viewEntityOnMap,
+    sessionId,
   } = usePulseOps();
 
   const [query, setQuery] = useState("");
@@ -250,18 +258,32 @@ export function RidersModule() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span className="rounded-full bg-mint px-3 py-1 text-[12px] font-medium text-surface">
             {workforceIntel.totalOnShift} riders on shift
           </span>
           <span className="rounded-full bg-ok-wash px-3 py-1 text-[12px] font-medium text-ok-text">
             {workforceIntel.idle} idle standby
           </span>
+          <Link
+            href={
+              sessionId
+                ? `/rider?session_id=${encodeURIComponent(sessionId)}`
+                : "/rider"
+            }
+            className="inline-flex items-center gap-1.5 rounded-full border border-forest bg-forest px-3 py-1 text-[12px] font-medium text-sidebar-ink transition-opacity hover:opacity-90"
+          >
+            <Smartphone className="h-3.5 w-3.5 text-pulse" />
+            Mobile rider demo
+          </Link>
         </div>
       </div>
 
       {/* 2. Fleet Health + 3. Locality Balancing & Reassignment Split */}
-      <section
+      <motion.section
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.24, ease: RF_EASE }}
         aria-label="Workforce health and locality balance"
         className="grid grid-cols-1 gap-4 xl:grid-cols-12"
       >
@@ -408,21 +430,26 @@ export function RidersModule() {
           </div>
 
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-            {workforceIntel.zones.map((z) => {
+            {workforceIntel.zones.map((z, idx) => {
               const isZoneSelected = selectedLocality === z.store.zone;
               return (
-                <button
+                <motion.button
                   key={z.store.id}
                   type="button"
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.2, delay: idx * 0.03, ease: RF_EASE }}
+                  whileHover={{ y: -2 }}
+                  whileTap={{ scale: 0.985 }}
                   onClick={() =>
                     setSelectedLocality(
                       isZoneSelected ? "All locations" : z.store.zone,
                     )
                   }
                   className={cn(
-                    "rounded-[10px] border p-3 text-left transition-colors",
+                    "rounded-[10px] border p-3 text-left transition-all duration-200",
                     isZoneSelected
-                      ? "border-forest bg-mint/65 ring-1 ring-forest"
+                      ? "border-forest bg-mint/65 shadow-[0_6px_14px_rgba(32,45,41,0.08)] ring-1 ring-forest"
                       : "border-rule-dark bg-track-dark/65 hover:border-soft-dark hover:bg-track-dark",
                   )}
                 >
@@ -449,7 +476,7 @@ export function RidersModule() {
                     </span>
                     <span>{z.queuedOrders} queued</span>
                   </div>
-                </button>
+                </motion.button>
               );
             })}
 
@@ -474,10 +501,13 @@ export function RidersModule() {
             </div>
           </div>
         </div>
-      </section>
+      </motion.section>
 
       {/* 4. Attention-Needed Strip (Delayed Riders & Near-Break Alerts) */}
-      <section
+      <motion.section
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.24, delay: 0.08, ease: RF_EASE }}
         aria-label="Riders needing immediate attention"
         className="rounded-[14px] border border-rule-dark bg-panel-dark p-4 shadow-[0_1px_2px_rgba(25,44,38,0.04)]"
       >
@@ -509,11 +539,15 @@ export function RidersModule() {
           </p>
         ) : (
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-            {workforceIntel.attentionList.map(({ rider, delay }) => (
-              <div
+            {workforceIntel.attentionList.map(({ rider, delay }, idx) => (
+              <motion.div
                 key={rider.id}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.2, delay: idx * 0.035, ease: RF_EASE }}
+                whileHover={{ y: -2 }}
                 onClick={() => setSelectedRiderId(rider.id)}
-                className="cursor-pointer rounded-[10px] border border-rule-dark bg-alarm-wash/55 p-3 transition-colors hover:border-alarm"
+                className="cursor-pointer rounded-[10px] border border-rule-dark bg-alarm-wash/55 p-3 transition-colors hover:border-alarm hover:shadow-[0_4px_12px_rgba(191,104,82,0.12)]"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-display text-[14px] font-semibold tabular-nums text-surface">
@@ -535,14 +569,19 @@ export function RidersModule() {
                   )}{" "}
                   · {rider.assignedOrderIds.length} orders
                 </p>
-              </div>
+              </motion.div>
             ))}
           </div>
         )}
-      </section>
+      </motion.section>
 
       {/* 5. Rider Roster Table + 6. Rider Detail & Reassignment Drawer */}
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+      <motion.div
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.24, delay: 0.12, ease: RF_EASE }}
+        className="grid grid-cols-1 gap-4 xl:grid-cols-12"
+      >
         <div
           className={cn(
             "overflow-hidden rounded-[14px] border border-rule-dark bg-panel-dark shadow-[0_1px_2px_rgba(25,44,38,0.04)]",
@@ -630,8 +669,9 @@ export function RidersModule() {
                         key={rider.id}
                         onClick={() => setSelectedRiderId(rider.id)}
                         className={cn(
-                          "cursor-pointer transition-colors hover:bg-track-dark/70",
-                          selected && "bg-mint/45",
+                          "cursor-pointer transition-all duration-150 hover:bg-track-dark/80",
+                          selected &&
+                            "bg-mint/50 shadow-[inset_3px_0_0_#E5AD48]",
                         )}
                       >
                         <td className="px-4 py-3.5 font-semibold tabular-nums text-surface">
@@ -731,8 +771,16 @@ export function RidersModule() {
         </div>
 
         {/* 6. Rider Detail & Reassignment Drawer */}
-        {inspectedRider && (
-          <aside className="space-y-4 rounded-[14px] border border-rule-dark bg-panel-dark p-5 shadow-[0_1px_2px_rgba(25,44,38,0.04)] xl:col-span-4">
+        <AnimatePresence mode="wait">
+          {inspectedRider && (
+            <motion.aside
+              key={`rider-drawer-${inspectedRider.rider.id}`}
+              initial={{ opacity: 0, x: 14 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: 10 }}
+              transition={{ duration: 0.22, ease: RF_EASE }}
+              className="space-y-4 rounded-[14px] border border-rule-dark bg-panel-dark p-5 shadow-[0_8px_24px_rgba(25,44,38,0.06)] xl:col-span-4"
+            >
             <div className="flex items-start justify-between border-b border-rule-dark pb-3">
               <div>
                 <span className="text-[12px] font-medium text-teal-text">
@@ -877,14 +925,15 @@ export function RidersModule() {
                   id: inspectedRider.rider.id,
                 })
               }
-              className="flex h-10 w-full items-center justify-center gap-2 rounded-[10px] bg-pulse text-[14px] font-semibold text-ink transition-colors hover:bg-pulse-deep hover:text-[#F4F5F0]"
+              className="flex h-10 w-full items-center justify-center gap-2 rounded-[10px] bg-pulse text-[14px] font-semibold text-ink transition-colors hover:bg-pulse-deep hover:text-[#F4F5F0] active:scale-[0.99]"
             >
               <Compass className="h-4 w-4" />
               Locate rider on live map
             </button>
-          </aside>
-        )}
-      </div>
+          </motion.aside>
+          )}
+        </AnimatePresence>
+      </motion.div>
     </div>
   );
 }

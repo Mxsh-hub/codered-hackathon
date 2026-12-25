@@ -20,6 +20,10 @@ pyarrow
 pyyaml
 pytest
 pytest-asyncio
-google-genai
+# PyPI requires Python >=3.11 for google-genai>=2.34.0 / 3.x; Python 3.10 uses 2.33.0 + v1beta/decisions REST fallback.
+google-genai>=3.2.0; python_version>="3.11"
+google-genai>=2.33.0; python_version<"3.11"
+mcp>=2.3.0
+python-multipart>=0.0.9
 asyncpg>=0.30.0
 psycopg[binary]>=3.2.0
