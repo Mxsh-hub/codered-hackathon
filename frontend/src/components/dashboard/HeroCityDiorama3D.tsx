@@ -8,6 +8,11 @@ import styles from "./Landing.module.css";
 
 export type DioramaScenario = "normal" | "monsoon" | "stockout";
 
+export interface HeroCityDiorama3DProps {
+  /** Optional normalized hero scroll progress (0..1) to dolly and orbit the 3D camera smoothly. */
+  scrollProgress?: number;
+}
+
 interface StoreSpec {
   id: string;
   code: string;
@@ -57,6 +62,15 @@ const SCENARIO_META: Record<
   },
 };
 
+function safeNum(v: number, fallback = 0): number {
+  return Number.isFinite(v) ? v : fallback;
+}
+
+function easeOutQuint(t: number): number {
+  const c = THREE.MathUtils.clamp(t, 0, 1);
+  return 1 - Math.pow(1 - c, 5);
+}
+
 function createRoundedRectShape(width: number, height: number, radius: number): THREE.Shape {
   const s = new THREE.Shape();
   const hw = width / 2;
@@ -90,9 +104,9 @@ function createDropShadowTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext("2d");
   if (ctx) {
     const grad = ctx.createRadialGradient(256, 256, 40, 256, 256, 236);
-    grad.addColorStop(0, "rgba(25, 44, 38, 0.22)");
-    grad.addColorStop(0.55, "rgba(25, 44, 38, 0.11)");
-    grad.addColorStop(0.82, "rgba(25, 44, 38, 0.03)");
+    grad.addColorStop(0, "rgba(15, 26, 22, 0.26)");
+    grad.addColorStop(0.52, "rgba(25, 44, 38, 0.13)");
+    grad.addColorStop(0.82, "rgba(25, 44, 38, 0.04)");
     grad.addColorStop(1, "rgba(25, 44, 38, 0)");
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 512, 512);
@@ -110,7 +124,7 @@ function createGridTexture(): THREE.CanvasTexture {
   if (ctx) {
     ctx.fillStyle = "#f2f3ec";
     ctx.fillRect(0, 0, 512, 512);
-    ctx.strokeStyle = "rgba(190, 203, 195, 0.36)";
+    ctx.strokeStyle = "rgba(182, 198, 189, 0.42)";
     ctx.lineWidth = 1.5;
     for (let i = 0; i <= 512; i += 32) {
       ctx.beginPath();
@@ -122,6 +136,14 @@ function createGridTexture(): THREE.CanvasTexture {
       ctx.lineTo(512, i);
       ctx.stroke();
     }
+    ctx.strokeStyle = "rgba(229, 173, 72, 0.12)";
+    ctx.lineWidth = 1;
+    for (let i = 0; i <= 512; i += 128) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i, 512);
+      ctx.stroke();
+    }
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
@@ -131,45 +153,116 @@ function createGridTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/** Soft vertical light-pillar gradient texture fading gracefully upward. */
+function createBeaconGradientTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 64;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    const grad = ctx.createLinearGradient(0, 256, 0, 0);
+    grad.addColorStop(0.0, "rgba(255, 255, 255, 0.92)");
+    grad.addColorStop(0.18, "rgba(255, 255, 255, 0.56)");
+    grad.addColorStop(0.52, "rgba(255, 255, 255, 0.18)");
+    grad.addColorStop(0.84, "rgba(255, 255, 255, 0.04)");
+    grad.addColorStop(1.0, "rgba(255, 255, 255, 0.0)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 64, 256);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Soft circular glow sprite for rising data particles. */
+function createSoftDotTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    const grad = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+    grad.addColorStop(0, "rgba(255, 255, 255, 1)");
+    grad.addColorStop(0.35, "rgba(255, 255, 255, 0.72)");
+    grad.addColorStop(0.7, "rgba(255, 255, 255, 0.18)");
+    grad.addColorStop(1, "rgba(255, 255, 255, 0)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 64, 64);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createMistTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    const grad = ctx.createRadialGradient(128, 128, 16, 128, 128, 122);
+    grad.addColorStop(0, "rgba(250, 249, 244, 0.72)");
+    grad.addColorStop(0.45, "rgba(209, 219, 213, 0.34)");
+    grad.addColorStop(1, "rgba(209, 219, 213, 0)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 256, 256);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 function buildScooterPod(accentHex: number, trackGeo: THREE.BufferGeometry[], trackMat: THREE.Material[]) {
   const pod = new THREE.Group();
 
   const chassisGeo = new THREE.BoxGeometry(0.24, 0.09, 0.42);
-  const chassisMat = new THREE.MeshStandardMaterial({ color: 0x202d29, roughness: 0.42, metalness: 0.25 });
+  const chassisMat = new THREE.MeshStandardMaterial({ color: 0x202d29, roughness: 0.4, metalness: 0.28 });
   const chassis = new THREE.Mesh(chassisGeo, chassisMat);
   chassis.position.y = 0.08;
   chassis.castShadow = true;
   pod.add(chassis);
 
   const cargoGeo = new THREE.BoxGeometry(0.22, 0.19, 0.22);
-  const cargoMat = new THREE.MeshStandardMaterial({ color: 0xfaf9f4, roughness: 0.55 });
+  const cargoMat = new THREE.MeshStandardMaterial({ color: 0xfaf9f4, roughness: 0.52 });
   const cargo = new THREE.Mesh(cargoGeo, cargoMat);
   cargo.position.set(0, 0.21, -0.06);
   cargo.castShadow = true;
   pod.add(cargo);
 
-  const bandGeo = new THREE.BoxGeometry(0.235, 0.055, 0.235);
+  const bandGeo = new THREE.BoxGeometry(0.24, 0.058, 0.24);
   const bandMat = new THREE.MeshStandardMaterial({
     color: accentHex,
     emissive: accentHex,
-    emissiveIntensity: 0.35,
-    roughness: 0.35,
+    emissiveIntensity: 0.55,
+    roughness: 0.28,
   });
   const band = new THREE.Mesh(bandGeo, bandMat);
   band.position.set(0, 0.23, -0.06);
   pod.add(band);
 
-  const headGeo = new THREE.SphereGeometry(0.055, 10, 10);
+  const headGeo = new THREE.SphereGeometry(0.058, 10, 10);
   const headMat = new THREE.MeshBasicMaterial({ color: 0xfff5d6 });
   const headlamp = new THREE.Mesh(headGeo, headMat);
   headlamp.position.set(0, 0.14, 0.22);
   pod.add(headlamp);
 
-  const haloGeo = new THREE.RingGeometry(0.2, 0.32, 24);
+  const glowGeo = new THREE.SphereGeometry(0.32, 14, 14);
+  const glowMat = new THREE.MeshBasicMaterial({
+    color: accentHex,
+    transparent: true,
+    opacity: 0.24,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const glowSphere = new THREE.Mesh(glowGeo, glowMat);
+  glowSphere.position.set(0, 0.16, 0);
+  pod.add(glowSphere);
+
+  const haloGeo = new THREE.RingGeometry(0.21, 0.34, 28);
   const haloMat = new THREE.MeshBasicMaterial({
     color: accentHex,
     transparent: true,
-    opacity: 0.48,
+    opacity: 0.55,
     side: THREE.DoubleSide,
     depthWrite: false,
   });
@@ -178,10 +271,10 @@ function buildScooterPod(accentHex: number, trackGeo: THREE.BufferGeometry[], tr
   halo.position.y = -0.01;
   pod.add(halo);
 
-  trackGeo.push(chassisGeo, cargoGeo, bandGeo, headGeo, haloGeo);
-  trackMat.push(chassisMat, cargoMat, bandMat, headMat, haloMat);
+  trackGeo.push(chassisGeo, cargoGeo, bandGeo, headGeo, glowGeo, haloGeo);
+  trackMat.push(chassisMat, cargoMat, bandMat, headMat, glowMat, haloMat);
 
-  return { pod, bandMat, haloMat };
+  return { pod, bandMat, haloMat, glowMat };
 }
 
 function DioramaSvgFallback({
@@ -199,8 +292,8 @@ function DioramaSvgFallback({
   const activeStore = STORES.find((s) => s.id === selectedStoreId) ?? STORES[0];
 
   const toSvg = (x: number, z: number): [number, number] => [
-    300 + x * 48 + z * 18,
-    240 + z * 42 - x * 12,
+    safeNum(300 + x * 48 + z * 18, 300),
+    safeNum(240 + z * 42 - x * 12, 240),
   ];
 
   const [ds1x, ds1y] = toSvg(STORES[0].x, STORES[0].z);
@@ -216,22 +309,28 @@ function DioramaSvgFallback({
             <stop offset="0%" stopColor={isMonsoon ? "#dfecec" : "#f4f5ee"} />
             <stop offset="100%" stopColor={isMonsoon ? "#c7dbdd" : "#e1e8e2"} />
           </linearGradient>
+          <linearGradient id="pillarWarm" x1="0" y1="1" x2="0" y2="0">
+            <stop offset="0%" stopColor="#e5ad48" stopOpacity="0.45" />
+            <stop offset="100%" stopColor="#e5ad48" stopOpacity="0" />
+          </linearGradient>
+          <linearGradient id="pillarAlarm" x1="0" y1="1" x2="0" y2="0">
+            <stop offset="0%" stopColor="#bf6852" stopOpacity="0.58" />
+            <stop offset="100%" stopColor="#bf6852" stopOpacity="0" />
+          </linearGradient>
+          <linearGradient id="pillarTeal" x1="0" y1="1" x2="0" y2="0">
+            <stop offset="0%" stopColor="#439784" stopOpacity="0.42" />
+            <stop offset="100%" stopColor="#439784" stopOpacity="0" />
+          </linearGradient>
         </defs>
 
-        {/* Ground shadow */}
-        <ellipse cx="300" cy="304" rx="248" ry="122" fill="#192c26" fillOpacity="0.1" />
-
-        {/* Extruded isometric slab */}
+        <ellipse cx="300" cy="304" rx="248" ry="122" fill="#0f1a16" fillOpacity="0.12" />
         <polygon points="62,256 300,378 538,256 538,280 300,404 62,280" fill="#c7d3cb" />
         <polygon points="62,256 300,132 538,256 300,378" fill="url(#slabGrad)" stroke="#ffffff" strokeWidth="2" />
 
-        {/* Lake patch */}
         <ellipse cx="426" cy="222" rx="48" ry="24" fill={isMonsoon ? "#3a737d" : "#56959c"} fillOpacity="0.88" />
-        {/* Green parks */}
         <ellipse cx="192" cy="272" rx="34" ry="16" fill="#c3d9c3" />
         <ellipse cx="305" cy="196" rx="28" ry="13" fill="#c8dec8" />
 
-        {/* Standby mesh routes */}
         <path
           d={`M${ds1x} ${ds1y} Q${(ds1x + ds3x) / 2} ${(ds1y + ds3y) / 2 - 42} ${ds3x} ${ds3y}`}
           fill="none"
@@ -241,7 +340,6 @@ function DioramaSvgFallback({
           strokeDasharray="5 6"
         />
 
-        {/* Direct route */}
         <path
           d={`M${ds1x} ${ds1y} Q${(ds1x + custx) / 2} ${(ds1y + custy) / 2 - 78} ${custx} ${custy}`}
           fill="none"
@@ -252,18 +350,20 @@ function DioramaSvgFallback({
           strokeLinecap="round"
         />
 
-        {/* Failover route */}
         {isStockout ? (
-          <path
-            d={`M${ds1x} ${ds1y} Q${(ds1x + ds2x) / 2} ${(ds1y + ds2y) / 2 - 36} ${ds2x} ${ds2y} Q${(ds2x + custx) / 2 + 12} ${(ds2y + custy) / 2 - 76} ${custx} ${custy}`}
-            fill="none"
-            stroke="#439784"
-            strokeWidth="4.5"
-            strokeLinecap="round"
-          />
+          <>
+            <circle cx={ds1x} cy={ds1y} r="36" fill="none" stroke="#bf6852" strokeOpacity="0.45" strokeWidth="2" />
+            <circle cx={ds1x} cy={ds1y} r="56" fill="none" stroke="#bf6852" strokeOpacity="0.22" strokeWidth="1.5" />
+            <path
+              d={`M${ds1x} ${ds1y} Q${(ds1x + ds2x) / 2} ${(ds1y + ds2y) / 2 - 36} ${ds2x} ${ds2y} Q${(ds2x + custx) / 2 + 12} ${(ds2y + custy) / 2 - 76} ${custx} ${custy}`}
+              fill="none"
+              stroke="#439784"
+              strokeWidth="4.5"
+              strokeLinecap="round"
+            />
+          </>
         ) : null}
 
-        {/* Architectural blocks */}
         {[
           [220, 210, 22, 34],
           [258, 226, 20, 26],
@@ -277,24 +377,30 @@ function DioramaSvgFallback({
           </g>
         ))}
 
-        {/* Store pins */}
         {STORES.map((store) => {
           const [sx, sy] = toSvg(store.x, store.z);
           const selected = store.id === selectedStoreId;
-          const color =
-            store.id === "ds-1"
-              ? isStockout
-                ? "#bf6852"
-                : "#e5ad48"
-              : store.id === "ds-2" && isStockout
-                ? "#439784"
-                : "#202d29";
+          const isDs1 = store.id === "ds-1";
+          const isDs2 = store.id === "ds-2";
+          const color = isDs1
+            ? isStockout
+              ? "#bf6852"
+              : "#e5ad48"
+            : isDs2 && isStockout
+              ? "#439784"
+              : "#202d29";
+          const pillarFill = isDs1
+            ? isStockout
+              ? "url(#pillarAlarm)"
+              : "url(#pillarWarm)"
+            : "url(#pillarTeal)";
           return (
             <g
               key={store.id}
               onClick={() => onSelectStore(store.id)}
               style={{ cursor: "pointer" }}
             >
+              <rect x={sx - 9} y={sy - 68} width="18" height="68" rx="9" fill={pillarFill} />
               <circle cx={sx} cy={sy} r={selected ? 18 : 13} fill={color} fillOpacity="0.18" />
               <circle cx={sx} cy={sy} r={selected ? 10 : 8} fill={color} stroke="#ffffff" strokeWidth="2.5" />
               <text x={sx} y={sy + 23} fontSize="10" fontWeight="700" textAnchor="middle" fill="#192c26">
@@ -304,12 +410,10 @@ function DioramaSvgFallback({
           );
         })}
 
-        {/* Customer node */}
         <circle cx={custx} cy={custy} r="10" fill="#202d29" stroke="#ffffff" strokeWidth="2.5" />
         <circle cx={custx} cy={custy} r="3.5" fill="#e5ad48" />
       </svg>
 
-      {/* Static glassmorphic summary chips */}
       <div className={styles.dioramaPinFallbackTop}>
         <MapPin size={13} aria-hidden="true" />
         <span>
@@ -330,7 +434,7 @@ function DioramaSvgFallback({
   );
 }
 
-export function HeroCityDiorama3D() {
+export function HeroCityDiorama3D({ scrollProgress = 0 }: HeroCityDiorama3DProps = {}) {
   const reduced = Boolean(useReducedMotion());
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasHostRef = useRef<HTMLDivElement>(null);
@@ -343,6 +447,7 @@ export function HeroCityDiorama3D() {
   const scenarioRef = useRef<DioramaScenario>("normal");
   const selectedStoreRef = useRef<string>("ds-1");
   const hoveredStoreRef = useRef<string | null>(null);
+  const scrollProgressRef = useRef<number>(THREE.MathUtils.clamp(safeNum(scrollProgress, 0), 0, 1));
 
   const pinStoreRef = useRef<HTMLDivElement>(null);
   const pinRiderRef = useRef<HTMLDivElement>(null);
@@ -359,6 +464,10 @@ export function HeroCityDiorama3D() {
   useEffect(() => {
     hoveredStoreRef.current = hoveredStoreId;
   }, [hoveredStoreId]);
+
+  useEffect(() => {
+    scrollProgressRef.current = THREE.MathUtils.clamp(safeNum(scrollProgress, 0), 0, 1);
+  }, [scrollProgress]);
 
   const activeStore =
     STORES.find((s) => s.id === (hoveredStoreId ?? selectedStoreId)) ?? STORES[0];
@@ -409,7 +518,7 @@ export function HeroCityDiorama3D() {
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.07;
+    renderer.toneMappingExposure = 1.09;
 
     const canvas = renderer.domElement;
     canvas.style.width = "100%";
@@ -425,32 +534,32 @@ export function HeroCityDiorama3D() {
     canvas.addEventListener("webglcontextlost", onContextLost);
 
     const scene = new THREE.Scene();
+    const fogColor = new THREE.Color(0xd5e4e6);
+    scene.fog = new THREE.FogExp2(fogColor, 0.0001);
 
     const width = Math.max(host.clientWidth, 320);
     const height = Math.max(host.clientHeight, 300);
-    const camera = new THREE.PerspectiveCamera(30, width / height, 0.5, 100);
+    const camera = new THREE.PerspectiveCamera(30, width / height, 0.5, 110);
     const computeCameraDist = (aspect: number) => {
       const tanHalfV = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
       const tanHalfH = tanHalfV * Math.max(aspect, 0.72);
-      // Fit full rotated slab diagonal (radius ~7.08) with generous edge breathing room
-      const distW = 6.95 / Math.sin(Math.atan(tanHalfH * 0.9));
-      // Keep top arc peaks + beacons clear of status chip and scenario switcher
-      const distH = 5.35 / Math.sin(Math.atan(tanHalfV * 0.85));
-      return Math.max(distW, distH, 23.6);
+      const distW = 6.25 / Math.sin(Math.atan(tanHalfH * 0.92));
+      const distH = 4.95 / Math.sin(Math.atan(tanHalfV * 0.86));
+      return Math.max(distW, distH, 21.0);
     };
     let baseDist = computeCameraDist(width / height);
     const baseYaw = Math.PI * 0.21;
-    const basePitch = 0.62;
-    const lookTarget = new THREE.Vector3(0, 0.32, 0.05);
+    const basePitch = 0.61;
+    const lookTarget = new THREE.Vector3(0, -0.08, 0.05);
 
     renderer.setSize(width, height, false);
 
-    // Lights (Daylight architectural studio)
-    const hemiLight = new THREE.HemisphereLight(0xf6faf7, 0xbfd1c6, 0.95);
+    // Cinematic studio lighting (daylight editorial -> misty monsoon teal -> terracotta alert)
+    const hemiLight = new THREE.HemisphereLight(0xf8fbf7, 0xbdd1c6, 0.96);
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight(0xfff6e7, 1.52);
-    keyLight.position.set(-7.5, 13.5, 8.5);
+    const keyLight = new THREE.DirectionalLight(0xfff5e3, 1.56);
+    keyLight.position.set(-7.5, 13.8, 8.5);
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.width = 2048;
     keyLight.shadow.mapSize.height = 2048;
@@ -465,20 +574,28 @@ export function HeroCityDiorama3D() {
     keyLight.shadow.normalBias = 0.03;
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0x9bd0c2, 0.58);
+    const rimLight = new THREE.DirectionalLight(0x9bd0c2, 0.66);
     rimLight.position.set(9.5, 6.2, -9.0);
     scene.add(rimLight);
 
-    const ds1Point = new THREE.PointLight(0xe5ad48, 0.85, 8.5);
-    ds1Point.position.set(STORES[0].x, 1.45, STORES[0].z);
+    const warmBounce = new THREE.DirectionalLight(0xf5c869, 0.24);
+    warmBounce.position.set(-4.5, 3.0, -7.0);
+    scene.add(warmBounce);
+
+    const ds1Point = new THREE.PointLight(0xe5ad48, 0.95, 9.5);
+    ds1Point.position.set(STORES[0].x, 1.55, STORES[0].z);
     scene.add(ds1Point);
+
+    const ds2Point = new THREE.PointLight(0x439784, 0.35, 8.5);
+    ds2Point.position.set(STORES[1].x, 1.5, STORES[1].z);
+    scene.add(ds2Point);
 
     const world = new THREE.Group();
     scene.add(world);
 
     // Soft floating drop shadow plane underneath slab
     const shadowTex = trackT(createDropShadowTexture());
-    const shadowGeo = trackG(new THREE.PlaneGeometry(14.8, 12.6));
+    const shadowGeo = trackG(new THREE.PlaneGeometry(15.4, 13.0));
     const shadowMat = trackM(
       new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false })
     );
@@ -501,7 +618,7 @@ export function HeroCityDiorama3D() {
     slabGeo.rotateX(Math.PI / 2);
 
     const slabBaseMat = trackM(
-      new THREE.MeshStandardMaterial({ color: 0xd0dcd5, roughness: 0.82, metalness: 0.03 })
+      new THREE.MeshStandardMaterial({ color: 0xd0dcd5, roughness: 0.8, metalness: 0.04 })
     );
     const slab = new THREE.Mesh(slabGeo, slabBaseMat);
     slab.position.y = -0.08;
@@ -509,7 +626,7 @@ export function HeroCityDiorama3D() {
     slab.castShadow = true;
     world.add(slab);
 
-    // Forest rim skirt underneath
+    // Deep forest rim skirt underneath
     const skirtShape = createRoundedRectShape(10.55, 8.55, 0.96);
     const skirtGeo = trackG(
       new THREE.ExtrudeGeometry(skirtShape, {
@@ -521,10 +638,26 @@ export function HeroCityDiorama3D() {
       })
     );
     skirtGeo.rotateX(Math.PI / 2);
-    const skirtMat = trackM(new THREE.MeshStandardMaterial({ color: 0x202d29, roughness: 0.72 }));
+    const skirtMat = trackM(new THREE.MeshStandardMaterial({ color: 0x192c26, roughness: 0.68, metalness: 0.08 }));
     const skirt = new THREE.Mesh(skirtGeo, skirtMat);
     skirt.position.y = -0.62;
     world.add(skirt);
+
+    // Subtle glowing hairline trim tucked between plinth and skirt
+    const trimShape = createRoundedRectShape(10.68, 8.68, 0.98);
+    const trimGeo = trackG(new THREE.ShapeGeometry(trimShape, 24));
+    trimGeo.rotateX(-Math.PI / 2);
+    const trimMat = trackM(
+      new THREE.MeshBasicMaterial({
+        color: 0xe5ad48,
+        transparent: true,
+        opacity: 0.14,
+        depthWrite: false,
+      })
+    );
+    const trim = new THREE.Mesh(trimGeo, trimMat);
+    trim.position.y = -0.605;
+    world.add(trim);
 
     // Top deck plate with crisp architectural grid texture
     const gridTex = trackT(createGridTexture());
@@ -535,7 +668,7 @@ export function HeroCityDiorama3D() {
       new THREE.MeshStandardMaterial({
         map: gridTex,
         color: 0xf4f5ef,
-        roughness: 0.86,
+        roughness: 0.85,
         metalness: 0.02,
       })
     );
@@ -546,7 +679,7 @@ export function HeroCityDiorama3D() {
 
     // Arterial road ribbons
     const roadMat = trackM(
-      new THREE.MeshStandardMaterial({ color: 0xfdfcf8, roughness: 0.78 })
+      new THREE.MeshStandardMaterial({ color: 0xfdfcf8, roughness: 0.76 })
     );
     const roadEdgeMat = trackM(
       new THREE.MeshStandardMaterial({ color: 0xdce4de, roughness: 0.88 })
@@ -567,11 +700,11 @@ export function HeroCityDiorama3D() {
       world.add(m);
     };
 
-    addRoad(0.46, 8.3, -1.55, 0, 0.02); // Koramangala 80ft corridor
-    addRoad(0.42, 8.2, 0.55, 0, -0.04); // 100ft Indiranagar-HSR axis
-    addRoad(0.5, 10.2, 0, 0.65, Math.PI / 2 - 0.14); // Outer Ring Rd diagonal
-    addRoad(0.36, 9.8, 0, -1.75, Math.PI / 2 + 0.09); // North-East arterial
-    addRoad(0.32, 7.6, 2.75, 0.3, 0.36); // Sarjapur branch
+    addRoad(0.46, 8.3, -1.55, 0, 0.02);
+    addRoad(0.42, 8.2, 0.55, 0, -0.04);
+    addRoad(0.5, 10.2, 0, 0.65, Math.PI / 2 - 0.14);
+    addRoad(0.36, 9.8, 0, -1.75, Math.PI / 2 + 0.09);
+    addRoad(0.32, 7.6, 2.75, 0.3, 0.36);
 
     // Serene Ulsoor/Bellandur-inspired lake
     const lakeShape = createLakeShape();
@@ -580,8 +713,8 @@ export function HeroCityDiorama3D() {
     const lakeMat = trackM(
       new THREE.MeshStandardMaterial({
         color: 0x529299,
-        roughness: 0.18,
-        metalness: 0.22,
+        roughness: 0.16,
+        metalness: 0.26,
         transparent: true,
         opacity: 0.92,
       })
@@ -591,21 +724,31 @@ export function HeroCityDiorama3D() {
     lake.receiveShadow = true;
     world.add(lake);
 
-    // Animated water shimmer ripple rings
+    // Animated water shimmer ripple rings + monsoon raindrop splashes
     const rippleRings: THREE.Mesh[] = [];
-    const rippleGeo = trackG(new THREE.RingGeometry(0.16, 0.21, 28));
+    const rippleGeo = trackG(new THREE.RingGeometry(0.14, 0.19, 28));
     rippleGeo.rotateX(-Math.PI / 2);
-    for (let i = 0; i < 3; i++) {
+    const splashAnchors: Array<[number, number]> = [
+      [2.34, 0.33],
+      [2.9, 0.83],
+      [3.46, 0.33],
+      [2.65, 0.12],
+      [3.22, 0.66],
+      [-0.4, 0.68],
+      [-2.15, 0.42],
+      [1.1, -0.92],
+    ];
+    for (let i = 0; i < splashAnchors.length; i++) {
       const rMat = trackM(
         new THREE.MeshBasicMaterial({
-          color: 0xd9f1f0,
+          color: i < 5 ? 0xd9f1f0 : 0x7cb0b8,
           transparent: true,
-          opacity: 0.4,
+          opacity: 0.36,
           depthWrite: false,
         })
       );
       const mesh = new THREE.Mesh(rippleGeo, rMat);
-      mesh.position.set(2.9 + (i - 1) * 0.56, 0.028, 0.55 + (i % 2 === 0 ? -0.22 : 0.28));
+      mesh.position.set(splashAnchors[i][0], 0.029, splashAnchors[i][1]);
       world.add(mesh);
       rippleRings.push(mesh);
     }
@@ -669,7 +812,7 @@ export function HeroCityDiorama3D() {
     ];
     for (const [tx, tz, sc, dark] of trees) addTree(tx, tz, sc, dark);
 
-    // Procedural architectural city blocks (carefully avoiding roads, lake, parks, stores)
+    // Procedural architectural city blocks
     const blockMats = [
       trackM(new THREE.MeshStandardMaterial({ color: 0xfaf9f3, roughness: 0.82 })),
       trackM(new THREE.MeshStandardMaterial({ color: 0xe3e8e1, roughness: 0.84 })),
@@ -678,9 +821,8 @@ export function HeroCityDiorama3D() {
       trackM(new THREE.MeshStandardMaterial({ color: 0xc2d4ca, roughness: 0.8 })),
     ];
     const roofCapMat = trackM(new THREE.MeshStandardMaterial({ color: 0x3a5249, roughness: 0.76 }));
-    const warmTrimMat = trackM(new THREE.MeshStandardMaterial({ color: 0xe5ad48, roughness: 0.6 }));
+    const warmTrimMat = trackM(new THREE.MeshStandardMaterial({ color: 0xe5ad48, roughness: 0.55 }));
 
-    // Deterministic seeded PRNG so scene layout is stable on every render
     let seed = 202607;
     const rand = () => {
       seed = (seed * 1664525 + 1013904223) >>> 0;
@@ -689,20 +831,16 @@ export function HeroCityDiorama3D() {
 
     const isClearSpot = (x: number, z: number): boolean => {
       if (Math.abs(x) > 4.45 || Math.abs(z) > 3.55) return false;
-      // Avoid dark store hubs
       for (const s of STORES) {
         if (Math.hypot(x - s.x, z - s.z) < 0.88) return false;
       }
       if (Math.hypot(x - CUSTOMER_POS.x, z - CUSTOMER_POS.z) < 0.72) return false;
       if (Math.hypot(x - DROP_TWO_POS.x, z - DROP_TWO_POS.z) < 0.68) return false;
-      // Avoid main roads
       if (Math.abs(x + 1.55) < 0.48) return false;
       if (Math.abs(x - 0.55) < 0.46) return false;
       if (Math.abs(z - 0.65) < 0.52) return false;
       if (Math.abs(z + 1.75) < 0.44) return false;
-      // Avoid lake region
       if (x > 1.45 && x < 4.5 && z > -0.82 && z < 1.85) return false;
-      // Avoid park ovals
       for (const p of parkSpecs) {
         const dx = (x - p.x) / (p.rx + 0.25);
         const dz = (z - p.z) / (p.rz + 0.25);
@@ -726,7 +864,6 @@ export function HeroCityDiorama3D() {
       }
       placedBuildings.push({ x: bx, z: bz, r: rad });
 
-      // Taller sleek towers on east tech corridor / center, lower residential elsewhere
       const districtBoost = bx > 0.8 ? 1.25 : bz < -0.5 ? 1.05 : 0.78;
       const h = (0.24 + Math.pow(rand(), 1.65) * 1.15) * districtBoost;
       const mat = blockMats[Math.floor(rand() * blockMats.length)];
@@ -737,7 +874,6 @@ export function HeroCityDiorama3D() {
       mesh.receiveShadow = true;
       world.add(mesh);
 
-      // Subtle architectural roof cap / stepped penthouse on taller buildings
       if (h > 0.58) {
         const cap = new THREE.Mesh(unitBox, rand() > 0.86 ? warmTrimMat : roofCapMat);
         cap.scale.set(w * 0.82, 0.045, dp * 0.82);
@@ -753,11 +889,22 @@ export function HeroCityDiorama3D() {
       }
     }
 
-    // Store hub beacons (DS-1 .. DS-5)
+    // Store hub beacons (DS-1 .. DS-5) + Translucent Vertical Light Pillars + Orbiting Telemetry Rings
+    const beaconTex = trackT(createBeaconGradientTexture());
+    const dotTex = trackT(createSoftDotTexture());
+    const mistTex = trackT(createMistTexture());
+
     interface HubVisual {
       spec: StoreSpec;
       group: THREE.Group;
       orb: THREE.Mesh;
+      orbitGroup: THREE.Group;
+      orbitRingMat: THREE.MeshBasicMaterial;
+      orbitBeadMat: THREE.MeshBasicMaterial;
+      pillarOuter: THREE.Mesh;
+      pillarOuterMat: THREE.MeshBasicMaterial;
+      pillarCore: THREE.Mesh;
+      pillarCoreMat: THREE.MeshBasicMaterial;
       beaconMat: THREE.MeshStandardMaterial;
       stripMat: THREE.MeshStandardMaterial;
       ringA: THREE.Mesh;
@@ -772,18 +919,29 @@ export function HeroCityDiorama3D() {
     const hitMeshes: THREE.Mesh[] = [];
     const baseHubGeo = trackG(new THREE.CylinderGeometry(0.42, 0.48, 0.22, 8));
     const roofHubGeo = trackG(new THREE.CylinderGeometry(0.36, 0.42, 0.09, 8));
-    const stripGeo = trackG(new THREE.CylinderGeometry(0.44, 0.44, 0.04, 16));
+    const stripGeo = trackG(new THREE.CylinderGeometry(0.44, 0.44, 0.045, 16));
     const stemGeo = trackG(new THREE.CylinderGeometry(0.028, 0.028, 0.56, 8));
-    const orbGeo = trackG(new THREE.OctahedronGeometry(0.14, 1));
-    const pulseRingGeo = trackG(new THREE.RingGeometry(0.42, 0.5, 32));
+    const orbGeo = trackG(new THREE.OctahedronGeometry(0.145, 1));
+    const pulseRingGeo = trackG(new THREE.RingGeometry(0.42, 0.51, 36));
     pulseRingGeo.rotateX(-Math.PI / 2);
-    const hitGeo = trackG(new THREE.CylinderGeometry(0.62, 0.62, 1.35, 12));
+    const hitGeo = trackG(new THREE.CylinderGeometry(0.62, 0.62, 1.45, 12));
 
-    const hubBaseMat = trackM(new THREE.MeshStandardMaterial({ color: 0x202d29, roughness: 0.52, metalness: 0.14 }));
-    const hubRoofMat = trackM(new THREE.MeshStandardMaterial({ color: 0xfaf9f4, roughness: 0.6 }));
+    // Translucent tapered vertical light pillar geometries
+    const pillarOuterGeo = trackG(new THREE.CylinderGeometry(0.09, 0.36, 2.7, 24, 1, true));
+    pillarOuterGeo.translate(0, 1.35, 0);
+    const pillarCoreGeo = trackG(new THREE.CylinderGeometry(0.032, 0.11, 2.45, 14, 1, true));
+    pillarCoreGeo.translate(0, 1.225, 0);
+
+    // Orbiting telemetry ring & satellite bead
+    const orbitRingGeo = trackG(new THREE.TorusGeometry(0.58, 0.014, 8, 48));
+    const orbitBeadGeo = trackG(new THREE.SphereGeometry(0.048, 10, 10));
+
+    const hubBaseMat = trackM(new THREE.MeshStandardMaterial({ color: 0x202d29, roughness: 0.48, metalness: 0.18 }));
+    const hubRoofMat = trackM(new THREE.MeshStandardMaterial({ color: 0xfaf9f4, roughness: 0.56 }));
     const hitMat = trackM(new THREE.MeshBasicMaterial({ visible: false }));
 
-    for (const spec of STORES) {
+    for (let idx = 0; idx < STORES.length; idx++) {
+      const spec = STORES[idx];
       const group = new THREE.Group();
       group.position.set(spec.x, 0.02, spec.z);
 
@@ -803,8 +961,8 @@ export function HeroCityDiorama3D() {
         new THREE.MeshStandardMaterial({
           color: initHex,
           emissive: initHex,
-          emissiveIntensity: spec.isPrimary ? 0.65 : 0.38,
-          roughness: 0.3,
+          emissiveIntensity: spec.isPrimary ? 0.72 : 0.44,
+          roughness: 0.28,
         })
       );
       const strip = new THREE.Mesh(stripGeo, stripMat);
@@ -819,15 +977,81 @@ export function HeroCityDiorama3D() {
         new THREE.MeshStandardMaterial({
           color: initHex,
           emissive: initHex,
-          emissiveIntensity: spec.isPrimary ? 0.85 : 0.45,
-          roughness: 0.25,
-          metalness: 0.2,
+          emissiveIntensity: spec.isPrimary ? 0.92 : 0.52,
+          roughness: 0.22,
+          metalness: 0.22,
         })
       );
       const orb = new THREE.Mesh(orbGeo, beaconMat);
       orb.position.y = 0.9;
       orb.castShadow = true;
       group.add(orb);
+
+      // Outer vertical light pillar (normal-blended tint stays vivid over Warm Paper!)
+      const pillarOuterMat = trackM(
+        new THREE.MeshBasicMaterial({
+          color: initHex,
+          map: beaconTex,
+          transparent: true,
+          opacity: spec.isPrimary ? 0.34 : 0.18,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      const pillarOuter = new THREE.Mesh(pillarOuterGeo, pillarOuterMat);
+      pillarOuter.position.y = 0.28;
+      group.add(pillarOuter);
+
+      // Inner additive core filament for silky sunlit radiance
+      const pillarCoreMat = trackM(
+        new THREE.MeshBasicMaterial({
+          color: spec.isPrimary ? 0xf5c869 : 0xc9ddd2,
+          map: beaconTex,
+          transparent: true,
+          opacity: spec.isPrimary ? 0.62 : 0.36,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      const pillarCore = new THREE.Mesh(pillarCoreGeo, pillarCoreMat);
+      pillarCore.position.y = 0.3;
+      group.add(pillarCore);
+
+      // Orbiting live dispatch telemetry ring
+      const orbitGroup = new THREE.Group();
+      orbitGroup.position.y = 0.56;
+      orbitGroup.rotation.x = Math.PI * 0.48 + (idx % 2 === 0 ? 0.14 : -0.14);
+      orbitGroup.rotation.y = idx * 0.7;
+
+      const orbitRingMat = trackM(
+        new THREE.MeshBasicMaterial({
+          color: initHex,
+          transparent: true,
+          opacity: spec.isPrimary ? 0.58 : 0.28,
+          depthWrite: false,
+        })
+      );
+      const orbitRing = new THREE.Mesh(orbitRingGeo, orbitRingMat);
+      orbitGroup.add(orbitRing);
+
+      const orbitBeadMat = trackM(
+        new THREE.MeshBasicMaterial({
+          color: spec.isPrimary ? 0xf5c869 : 0x439784,
+          transparent: true,
+          opacity: spec.isPrimary ? 0.92 : 0.68,
+        })
+      );
+      const beadA = new THREE.Mesh(orbitBeadGeo, orbitBeadMat);
+      beadA.position.set(0.58, 0, 0);
+      orbitGroup.add(beadA);
+      if (spec.isPrimary || spec.id === "ds-2") {
+        const beadB = new THREE.Mesh(orbitBeadGeo, orbitBeadMat);
+        beadB.scale.setScalar(0.75);
+        beadB.position.set(-0.58, 0, 0);
+        orbitGroup.add(beadB);
+      }
+      group.add(orbitGroup);
 
       const ringAMat = trackM(
         new THREE.MeshBasicMaterial({
@@ -856,7 +1080,7 @@ export function HeroCityDiorama3D() {
       group.add(ringB);
 
       const hitMesh = new THREE.Mesh(hitGeo, hitMat);
-      hitMesh.position.y = 0.55;
+      hitMesh.position.y = 0.6;
       hitMesh.userData.storeId = spec.id;
       group.add(hitMesh);
       hitMeshes.push(hitMesh);
@@ -866,6 +1090,13 @@ export function HeroCityDiorama3D() {
         spec,
         group,
         orb,
+        orbitGroup,
+        orbitRingMat,
+        orbitBeadMat,
+        pillarOuter,
+        pillarOuterMat,
+        pillarCore,
+        pillarCoreMat,
         beaconMat,
         stripMat,
         ringA,
@@ -873,9 +1104,192 @@ export function HeroCityDiorama3D() {
         ringAMat,
         ringBMat,
         hitMesh,
-        anchor: new THREE.Vector3(spec.x, 1.38, spec.z),
+        anchor: new THREE.Vector3(spec.x, 1.44, spec.z),
       });
     }
+
+    // Dramatic DS-1 Stock-out alert artifacts: double ground shockwaves + hovering rotating alert octahedron
+    const shockGeo = trackG(new THREE.RingGeometry(0.45, 0.62, 48));
+    shockGeo.rotateX(-Math.PI / 2);
+    const shockAMat = trackM(
+      new THREE.MeshBasicMaterial({
+        color: 0xbf6852,
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    const shockA = new THREE.Mesh(shockGeo, shockAMat);
+    shockA.position.set(STORES[0].x, 0.036, STORES[0].z);
+    shockA.visible = false;
+    world.add(shockA);
+
+    const shockBMat = trackM(
+      new THREE.MeshBasicMaterial({
+        color: 0xbf6852,
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    const shockB = new THREE.Mesh(shockGeo, shockBMat);
+    shockB.position.set(STORES[0].x, 0.038, STORES[0].z);
+    shockB.visible = false;
+    world.add(shockB);
+
+    const alertGroup = new THREE.Group();
+    alertGroup.position.set(STORES[0].x, 1.72, STORES[0].z);
+    const alertCoreGeo = trackG(new THREE.OctahedronGeometry(0.24, 0));
+    const alertCoreMat = trackM(
+      new THREE.MeshStandardMaterial({
+        color: 0xbf6852,
+        emissive: 0xbf6852,
+        emissiveIntensity: 0.95,
+        roughness: 0.25,
+        metalness: 0.15,
+        transparent: true,
+        opacity: 0,
+      })
+    );
+    const alertCore = new THREE.Mesh(alertCoreGeo, alertCoreMat);
+    alertGroup.add(alertCore);
+
+    const alertWireGeo = trackG(new THREE.OctahedronGeometry(0.35, 0));
+    const alertWireMat = trackM(
+      new THREE.MeshBasicMaterial({
+        color: 0xf5c869,
+        wireframe: true,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      })
+    );
+    const alertWire = new THREE.Mesh(alertWireGeo, alertWireMat);
+    alertGroup.add(alertWire);
+    alertGroup.visible = false;
+    world.add(alertGroup);
+
+    // Rising luminous data particles hovering above the 5 dark store hubs
+    const moteCount = 65;
+    const motePositions = new Float32Array(moteCount * 3);
+    const moteColors = new Float32Array(moteCount * 3);
+    const moteSeeds: Array<{ hubIdx: number; angle: number; radius: number; y: number; speed: number }> = [];
+    const tmpColor = new THREE.Color();
+    for (let i = 0; i < moteCount; i++) {
+      const hubIdx = i < 20 ? 0 : i < 34 ? 1 : (i % STORES.length);
+      const st = STORES[hubIdx];
+      const angle = rand() * Math.PI * 2;
+      const radius = 0.16 + rand() * 0.44;
+      const y = 0.35 + rand() * 2.4;
+      const speed = 0.32 + rand() * 0.45;
+      moteSeeds.push({ hubIdx, angle, radius, y, speed });
+      motePositions[i * 3] = st.x + Math.cos(angle) * radius;
+      motePositions[i * 3 + 1] = y;
+      motePositions[i * 3 + 2] = st.z + Math.sin(angle) * radius;
+      tmpColor.setHex(hubIdx === 0 ? 0xe5ad48 : 0x439784);
+      moteColors[i * 3] = tmpColor.r;
+      moteColors[i * 3 + 1] = tmpColor.g;
+      moteColors[i * 3 + 2] = tmpColor.b;
+    }
+    const moteGeo = trackG(new THREE.BufferGeometry());
+    moteGeo.setAttribute("position", new THREE.BufferAttribute(motePositions, 3));
+    moteGeo.setAttribute("color", new THREE.BufferAttribute(moteColors, 3));
+    const moteMat = trackM(
+      new THREE.PointsMaterial({
+        size: 0.22,
+        map: dotTex,
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.72,
+        depthWrite: false,
+        sizeAttenuation: true,
+      })
+    );
+    const motes = new THREE.Points(moteGeo, moteMat);
+    world.add(motes);
+
+    // Ambient floating micro-clouds & translucent glass mist pads drifting lazily near edges
+    interface CloudDrift {
+      group: THREE.Group;
+      baseX: number;
+      baseY: number;
+      baseZ: number;
+      amp: number;
+      speed: number;
+      phase: number;
+      mats: THREE.MeshStandardMaterial[];
+    }
+    const clouds: CloudDrift[] = [];
+    const puffGeo = trackG(new THREE.IcosahedronGeometry(0.45, 2));
+    const cloudConfigs: Array<{ x: number; y: number; z: number; scale: number; amp: number; speed: number }> = [
+      { x: -4.85, y: 2.35, z: -2.4, scale: 1.0, amp: 0.42, speed: 0.26 },
+      { x: 4.95, y: 2.6, z: -2.1, scale: 0.92, amp: 0.36, speed: 0.22 },
+      { x: -4.55, y: 1.9, z: 3.15, scale: 0.85, amp: 0.32, speed: 0.29 },
+      { x: 4.65, y: 2.15, z: 2.8, scale: 0.78, amp: 0.38, speed: 0.24 },
+      { x: 0.3, y: 3.1, z: -4.15, scale: 1.1, amp: 0.48, speed: 0.19 },
+    ];
+    cloudConfigs.forEach((cfg, idx) => {
+      const g = new THREE.Group();
+      const mat = trackM(
+        new THREE.MeshStandardMaterial({
+          color: 0xfaf9f4,
+          roughness: 0.92,
+          metalness: 0.0,
+          transparent: true,
+          opacity: 0.56,
+        })
+      );
+      const puffs = [
+        [0, 0, 0, 1.05, 0.44, 0.72],
+        [-0.42, -0.05, 0.08, 0.72, 0.36, 0.58],
+        [0.44, -0.04, -0.06, 0.68, 0.32, 0.55],
+      ];
+      for (const [px, py, pz, sx, sy, sz] of puffs) {
+        const m = new THREE.Mesh(puffGeo, mat);
+        m.position.set(px * cfg.scale, py * cfg.scale, pz * cfg.scale);
+        m.scale.set(sx * cfg.scale, sy * cfg.scale, sz * cfg.scale);
+        g.add(m);
+      }
+      g.position.set(cfg.x, cfg.y, cfg.z);
+      world.add(g);
+      clouds.push({
+        group: g,
+        baseX: cfg.x,
+        baseY: cfg.y,
+        baseZ: cfg.z,
+        amp: cfg.amp,
+        speed: cfg.speed,
+        phase: idx * 1.4,
+        mats: [mat],
+      });
+    });
+
+    // Translucent frosted glass mist pads near plinth corners
+    const mistPadGeo = trackG(new THREE.PlaneGeometry(3.4, 2.5));
+    mistPadGeo.rotateX(-Math.PI / 2);
+    const mistPads: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; baseY: number; phase: number }> = [];
+    const mistSpecs: Array<[number, number, number, number]> = [
+      [-4.6, 0.55, -2.5, 0.25],
+      [4.4, 0.45, 2.3, 0.22],
+      [1.2, 0.38, -3.4, 0.18],
+    ];
+    mistSpecs.forEach(([mx, my, mz, op], i) => {
+      const mMat = trackM(
+        new THREE.MeshBasicMaterial({
+          map: mistTex,
+          color: 0xd1dbd5,
+          transparent: true,
+          opacity: op,
+          depthWrite: false,
+        })
+      );
+      const m = new THREE.Mesh(mistPadGeo, mMat);
+      m.position.set(mx, my, mz);
+      world.add(m);
+      mistPads.push({ mesh: m, mat: mMat, baseY: my, phase: i * 2.1 });
+    });
 
     // Customer Destination marker
     const custGroup = new THREE.Group();
@@ -891,13 +1305,13 @@ export function HeroCityDiorama3D() {
     custPinStem.position.y = 0.48;
     custGroup.add(custPinStem);
 
-    const custGemG = trackG(new THREE.SphereGeometry(0.145, 16, 16));
+    const custGemG = trackG(new THREE.SphereGeometry(0.15, 16, 16));
     const custGemM = trackM(
       new THREE.MeshStandardMaterial({
         color: 0x192c26,
         emissive: 0x439784,
-        emissiveIntensity: 0.32,
-        roughness: 0.28,
+        emissiveIntensity: 0.4,
+        roughness: 0.24,
       })
     );
     const custGem = new THREE.Mesh(custGemG, custGemM);
@@ -909,7 +1323,7 @@ export function HeroCityDiorama3D() {
       new THREE.MeshBasicMaterial({
         color: 0x202d29,
         transparent: true,
-        opacity: 0.36,
+        opacity: 0.38,
         side: THREE.DoubleSide,
         depthWrite: false,
       })
@@ -943,7 +1357,7 @@ export function HeroCityDiorama3D() {
     const ds5Pos = new THREE.Vector3(STORES[4].x, 0.42, STORES[4].z);
     const custTarget = new THREE.Vector3(CUSTOMER_POS.x, 0.42, CUSTOMER_POS.z);
 
-    // Subtle standby network mesh arcs (dashed lines)
+    // Standby network mesh arcs (dashed lines)
     const standbyMat = trackM(
       new THREE.LineDashedMaterial({
         color: 0x477d85,
@@ -970,22 +1384,22 @@ export function HeroCityDiorama3D() {
 
     // Primary hero arc: DS-1 -> Customer
     const primaryCurve = makeCurve(ds1Pos, custTarget, 2.05);
-    const primaryArcGeo = trackG(new THREE.TubeGeometry(primaryCurve, 56, 0.052, 10, false));
+    const primaryArcGeo = trackG(new THREE.TubeGeometry(primaryCurve, 60, 0.054, 10, false));
     const primaryArcMat = trackM(
       new THREE.MeshStandardMaterial({
         color: 0xe5ad48,
         emissive: 0xe5ad48,
-        emissiveIntensity: 0.45,
+        emissiveIntensity: 0.5,
         transparent: true,
         opacity: 0.94,
-        roughness: 0.3,
+        roughness: 0.28,
       })
     );
     const primaryArc = new THREE.Mesh(primaryArcGeo, primaryArcMat);
     world.add(primaryArc);
 
     // Blocked dashed indicator when DS-1 is in stock-out
-    const blockedLineGeo = trackG(new THREE.BufferGeometry().setFromPoints(primaryCurve.getPoints(44)));
+    const blockedLineGeo = trackG(new THREE.BufferGeometry().setFromPoints(primaryCurve.getPoints(48)));
     const blockedLineMat = trackM(
       new THREE.LineDashedMaterial({
         color: 0xbf6852,
@@ -1000,16 +1414,16 @@ export function HeroCityDiorama3D() {
     world.add(blockedLine);
 
     // Failover relay arc: DS-1 -> DS-2
-    const relayCurve = makeCurve(ds1Pos, ds2Pos, 1.28);
-    const relayArcGeo = trackG(new THREE.TubeGeometry(relayCurve, 44, 0.044, 10, false));
+    const relayCurve = makeCurve(ds1Pos, ds2Pos, 1.3);
+    const relayArcGeo = trackG(new THREE.TubeGeometry(relayCurve, 44, 0.048, 10, false));
     const relayArcMat = trackM(
       new THREE.MeshStandardMaterial({
         color: 0x439784,
         emissive: 0x439784,
-        emissiveIntensity: 0.6,
+        emissiveIntensity: 0.72,
         transparent: true,
         opacity: 0,
-        roughness: 0.28,
+        roughness: 0.25,
       })
     );
     const relayArc = new THREE.Mesh(relayArcGeo, relayArcMat);
@@ -1017,52 +1431,52 @@ export function HeroCityDiorama3D() {
 
     // Failover rescue arc: DS-2 -> Customer
     const rescueCurve = makeCurve(ds2Pos, custTarget, 2.35);
-    const rescueArcGeo = trackG(new THREE.TubeGeometry(rescueCurve, 56, 0.06, 10, false));
+    const rescueArcGeo = trackG(new THREE.TubeGeometry(rescueCurve, 60, 0.064, 10, false));
     const rescueArcMat = trackM(
       new THREE.MeshStandardMaterial({
         color: 0x439784,
         emissive: 0x439784,
-        emissiveIntensity: 0.68,
+        emissiveIntensity: 0.78,
         transparent: true,
         opacity: 0,
-        roughness: 0.22,
+        roughness: 0.2,
       })
     );
     const rescueArc = new THREE.Mesh(rescueArcGeo, rescueArcMat);
     world.add(rescueArc);
 
-    // Secondary ambient arc: DS-3 -> DS-4 via North drop
+    // Secondary ambient arc: DS-3 -> North drop
     const secCurve = makeCurve(ds3Pos, new THREE.Vector3(DROP_TWO_POS.x, 0.35, DROP_TWO_POS.z), 1.25);
     const secArcGeo = trackG(new THREE.TubeGeometry(secCurve, 38, 0.032, 8, false));
     const secArcMat = trackM(
       new THREE.MeshStandardMaterial({
         color: 0x477d85,
         emissive: 0x477d85,
-        emissiveIntensity: 0.28,
+        emissiveIntensity: 0.32,
         transparent: true,
-        opacity: 0.66,
-        roughness: 0.4,
+        opacity: 0.68,
+        roughness: 0.38,
       })
     );
     world.add(new THREE.Mesh(secArcGeo, secArcMat));
 
-    // EV delivery pods + trailing glow beads
+    // EV delivery pods + rich staggered glowing trail beads
     const heroPodParts = buildScooterPod(0xe5ad48, geometries, materials);
     world.add(heroPodParts.pod);
 
-    const trailGeo = trackG(new THREE.SphereGeometry(0.065, 10, 10));
+    const trailGeo = trackG(new THREE.SphereGeometry(0.068, 10, 10));
     const heroTrails: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }> = [];
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 9; i++) {
       const mat = trackM(
         new THREE.MeshBasicMaterial({
-          color: 0xe5ad48,
+          color: 0xf5c869,
           transparent: true,
-          opacity: 0.65 - i * 0.14,
+          opacity: Math.max(0.12, 0.78 - i * 0.078),
           depthWrite: false,
         })
       );
       const mesh = new THREE.Mesh(trailGeo, mat);
-      mesh.scale.setScalar(1 - i * 0.17);
+      mesh.scale.setScalar(Math.max(0.28, 1.05 - i * 0.088));
       world.add(mesh);
       heroTrails.push({ mesh, mat });
     }
@@ -1071,23 +1485,57 @@ export function HeroCityDiorama3D() {
     secPodParts.pod.scale.setScalar(0.8);
     world.add(secPodParts.pod);
 
-    // Monsoon rain streaks (sleek slanted LineSegments)
-    const rainCount = 240;
+    const secTrails: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }> = [];
+    for (let i = 0; i < 4; i++) {
+      const mat = trackM(
+        new THREE.MeshBasicMaterial({
+          color: 0x477d85,
+          transparent: true,
+          opacity: 0.56 - i * 0.12,
+          depthWrite: false,
+        })
+      );
+      const mesh = new THREE.Mesh(trailGeo, mat);
+      mesh.scale.setScalar(0.68 - i * 0.12);
+      world.add(mesh);
+      secTrails.push({ mesh, mat });
+    }
+
+    // Energetic O(1) failover packet beads pulsing along DS-1 -> DS-2 relay during stock-out
+    const relayBeads: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }> = [];
+    for (let i = 0; i < 6; i++) {
+      const mat = trackM(
+        new THREE.MeshBasicMaterial({
+          color: i % 2 === 0 ? 0xf5c869 : 0x439784,
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+        })
+      );
+      const mesh = new THREE.Mesh(trailGeo, mat);
+      mesh.scale.setScalar(0.95);
+      world.add(mesh);
+      relayBeads.push({ mesh, mat });
+    }
+
+    // Expanded Atmospheric Monsoon rain streaks (2 layers: foreground bold + background fine mist)
+    const rainCount = 540;
     const rainPositions = new Float32Array(rainCount * 6);
-    const rainSeeds: Array<{ x: number; y: number; z: number; speed: number; len: number }> = [];
+    const rainSeeds: Array<{ x: number; y: number; z: number; speed: number; len: number; layer: number }> = [];
     for (let i = 0; i < rainCount; i++) {
-      const x = (rand() - 0.5) * 11.4;
-      const y = 0.5 + rand() * 5.8;
-      const z = (rand() - 0.5) * 9.6;
-      const speed = 4.6 + rand() * 2.8;
-      const len = 0.34 + rand() * 0.28;
-      rainSeeds.push({ x, y, z, speed, len });
+      const layer = i < 320 ? 0 : 1;
+      const x = (rand() - 0.5) * 12.6;
+      const y = 0.2 + rand() * 6.8;
+      const z = (rand() - 0.5) * 10.6;
+      const speed = layer === 0 ? 5.6 + rand() * 3.1 : 3.9 + rand() * 2.2;
+      const len = layer === 0 ? 0.42 + rand() * 0.34 : 0.24 + rand() * 0.2;
+      rainSeeds.push({ x, y, z, speed, len, layer });
     }
     const rainGeo = trackG(new THREE.BufferGeometry());
     rainGeo.setAttribute("position", new THREE.BufferAttribute(rainPositions, 3));
     const rainMat = trackM(
       new THREE.LineBasicMaterial({
-        color: 0x4b8792,
+        color: 0x5c96a0,
         transparent: true,
         opacity: 0,
         depthWrite: false,
@@ -1139,8 +1587,8 @@ export function HeroCityDiorama3D() {
         movedDist += Math.hypot(dx, dy);
         dragStartX = e.clientX;
         dragStartY = e.clientY;
-        targetYawOffset = THREE.MathUtils.clamp(targetYawOffset - dx * 0.0065, -0.55, 0.55);
-        targetPitchOffset = THREE.MathUtils.clamp(targetPitchOffset + dy * 0.0045, -0.18, 0.22);
+        targetYawOffset = THREE.MathUtils.clamp(targetYawOffset - dx * 0.0065, -0.6, 0.6);
+        targetPitchOffset = THREE.MathUtils.clamp(targetPitchOffset + dy * 0.0045, -0.18, 0.24);
       } else {
         raycaster.setFromCamera(pointerNdc, camera);
         const hits = raycaster.intersectObjects(hitMeshes, false);
@@ -1181,7 +1629,6 @@ export function HeroCityDiorama3D() {
     window.addEventListener("pointerup", onPointerUp);
     canvas.addEventListener("pointerleave", onPointerLeave);
 
-    // ResizeObserver for razor-sharp rendering at all breakpoints
     let viewW = width;
     let viewH = height;
     const ro = new ResizeObserver(() => {
@@ -1197,7 +1644,6 @@ export function HeroCityDiorama3D() {
     });
     ro.observe(host);
 
-    // Pause loop when hidden or scrolled off-screen
     let isVisible = true;
     let isTabActive = !document.hidden;
     const io = new IntersectionObserver(
@@ -1213,22 +1659,27 @@ export function HeroCityDiorama3D() {
     };
     document.addEventListener("visibilitychange", onVisChange);
 
-    // Reusable scratch vectors & colors (zero GC churn per frame!)
+    // Reusable scratch vectors & colors
     const tmpPos = new THREE.Vector3();
     const tmpTan = new THREE.Vector3();
     const tmpProj = new THREE.Vector3();
-    const colNormalSky = new THREE.Color(0xf6faf7);
-    const colMonsoonSky = new THREE.Color(0xcce4e6);
-    const colNormalGround = new THREE.Color(0xbfd1c6);
-    const colMonsoonGround = new THREE.Color(0x88a9ae);
-    const colNormalKey = new THREE.Color(0xfff6e7);
-    const colMonsoonKey = new THREE.Color(0xd2e6e8);
+    const tmpLook = new THREE.Vector3();
+    const colNormalSky = new THREE.Color(0xf8fbf7);
+    const colMonsoonSky = new THREE.Color(0xc2dfe3);
+    const colNormalGround = new THREE.Color(0xbdd1c6);
+    const colMonsoonGround = new THREE.Color(0x7ea2a8);
+    const colNormalKey = new THREE.Color(0xfff5e3);
+    const colMonsoonKey = new THREE.Color(0xcde4e8);
+    const colCloudDay = new THREE.Color(0xfaf9f4);
+    const colCloudRain = new THREE.Color(0xd2e1e2);
     const colAmber = new THREE.Color(0xe5ad48);
+    const colAmberBright = new THREE.Color(0xf5c869);
     const colTeal = new THREE.Color(0x439784);
+    const colSageMint = new THREE.Color(0xc9ddd2);
     const colAlarm = new THREE.Color(0xbf6852);
     const colForest = new THREE.Color(0x202d29);
     const colLakeDay = new THREE.Color(0x529299);
-    const colLakeRain = new THREE.Color(0x3a6f78);
+    const colLakeRain = new THREE.Color(0x32656f);
 
     interface PinBox {
       el: HTMLDivElement;
@@ -1236,7 +1687,7 @@ export function HeroCityDiorama3D() {
       y: number;
       w: number;
       h: number;
-      priority: number; // 0 = fixed landmark, 1 = moving rider
+      priority: number;
     }
     const pinSmooth: Record<string, { x: number; y: number; init: boolean }> = {
       store: { x: 0, y: 0, init: false },
@@ -1253,13 +1704,13 @@ export function HeroCityDiorama3D() {
       alignY: "above" | "below"
     ) => {
       tmpProj.copy(worldPt).project(camera);
-      const sx = (tmpProj.x * 0.5 + 0.5) * viewW;
-      const sy = (-tmpProj.y * 0.5 + 0.5) * viewH;
+      const sx = safeNum((tmpProj.x * 0.5 + 0.5) * viewW, viewW * 0.5);
+      const sy = safeNum((-tmpProj.y * 0.5 + 0.5) * viewH, viewH * 0.5);
       const top = alignY === "above" ? sy + offsetY - h : sy + offsetY;
       return {
         x: sx + offsetX - w * 0.5,
         y: top,
-        visible: tmpProj.z < 1,
+        visible: tmpProj.z < 1 && Number.isFinite(tmpProj.x) && Number.isFinite(tmpProj.y),
       };
     };
 
@@ -1295,7 +1746,6 @@ export function HeroCityDiorama3D() {
               const pushX = bCenterX >= aCenterX ? 1 : -1;
               const pushY = bCenterY >= aCenterY ? 1 : -1;
 
-              // Prefer moving lower-priority pin (moving rider) out of fixed landmarks' way
               const weightA = a.priority === b.priority ? 0.5 : a.priority > b.priority ? 0.9 : 0.1;
               const weightB = 1 - weightA;
 
@@ -1307,7 +1757,6 @@ export function HeroCityDiorama3D() {
               );
 
               if (canSeparateY && overlapY <= overlapX * 1.35) {
-                // Separate vertically cleanly (push rider down below landmark when room exists)
                 const dir = b.priority > a.priority ? 1 : a.priority > b.priority ? -1 : pushY;
                 a.y -= dir * overlapY * weightA;
                 b.y += dir * overlapY * weightB;
@@ -1331,6 +1780,7 @@ export function HeroCityDiorama3D() {
     let secT = 0.55;
     let rainBlend = 0;
     let stockoutBlend = 0;
+    let currentScroll = scrollProgressRef.current;
 
     const tick = (now: number) => {
       rafId = requestAnimationFrame(tick);
@@ -1346,51 +1796,126 @@ export function HeroCityDiorama3D() {
       const isMonsoon = mode === "monsoon";
       const isStockout = mode === "stockout";
 
-      rainBlend = THREE.MathUtils.lerp(rainBlend, isMonsoon ? 1 : 0, dt * 3.8);
+      rainBlend = THREE.MathUtils.lerp(rainBlend, isMonsoon ? 1 : 0, dt * 3.6);
       stockoutBlend = THREE.MathUtils.lerp(stockoutBlend, isStockout ? 1 : 0, dt * 4.2);
+      currentScroll = THREE.MathUtils.lerp(currentScroll, scrollProgressRef.current, Math.min(1, dt * 6.5));
 
-      // Gentle idle sway + mouse parallax + clamped orbit
-      const idleYaw = Math.sin(elapsed * 0.36) * 0.045;
-      const idlePitch = Math.sin(elapsed * 0.27) * 0.018;
+      // Cinematic camera fly-in on mount (~1.45s silky easeOutQuint)
+      const introProgress = THREE.MathUtils.clamp(elapsed / 1.45, 0, 1);
+      const introEase = easeOutQuint(introProgress);
+      const introInv = 1 - introEase;
+
+      // Subtle living maquette float
+      world.position.y = -0.34 * introInv + Math.sin(elapsed * 0.65) * 0.036;
+
+      // Scroll-driven camera parallax + idle sway + mouse parallax + clamped orbit
+      const idleYaw = Math.sin(elapsed * 0.34) * 0.048;
+      const idlePitch = Math.sin(elapsed * 0.26) * 0.02;
       currentYawOffset = THREE.MathUtils.lerp(currentYawOffset, targetYawOffset, dt * 5.2);
       currentPitchOffset = THREE.MathUtils.lerp(currentPitchOffset, targetPitchOffset, dt * 5.2);
 
-      const yaw = baseYaw + currentYawOffset + idleYaw + parallaxX * 0.055;
+      const scrollYaw = currentScroll * 0.42;
+      const scrollPitch = -currentScroll * 0.14;
+      const scrollZoom = 1 - currentScroll * 0.13;
+
+      const yaw = baseYaw - 0.42 * introInv + currentYawOffset + idleYaw + parallaxX * 0.06 + scrollYaw;
       const pitch = THREE.MathUtils.clamp(
-        basePitch + currentPitchOffset + idlePitch + parallaxY * 0.032,
-        0.4,
-        0.92
+        basePitch + 0.32 * introInv + currentPitchOffset + idlePitch + parallaxY * 0.034 + scrollPitch,
+        0.38,
+        1.05
       );
+      const activeDist = baseDist * (1 + 0.3 * introInv) * scrollZoom;
+
       camera.position.set(
-        Math.sin(yaw) * Math.cos(pitch) * baseDist,
-        Math.sin(pitch) * baseDist,
-        Math.cos(yaw) * Math.cos(pitch) * baseDist
+        Math.sin(yaw) * Math.cos(pitch) * activeDist,
+        Math.sin(pitch) * activeDist,
+        Math.cos(yaw) * Math.cos(pitch) * activeDist
       );
-      camera.lookAt(lookTarget);
+      tmpLook.set(lookTarget.x, lookTarget.y + currentScroll * 0.22, lookTarget.z);
+      camera.lookAt(tmpLook);
+
+      // Gentle overcast sky illumination pulse in Monsoon mode (tasteful & realistic)
+      const cycle = elapsed % 6.8;
+      const softFlash =
+        cycle > 4.2 && cycle < 4.55
+          ? Math.sin(((cycle - 4.2) / 0.35) * Math.PI) * 0.42
+          : cycle > 4.65 && cycle < 4.88
+            ? Math.sin(((cycle - 4.65) / 0.23) * Math.PI) * 0.22
+            : 0;
+      const flashBoost = softFlash * rainBlend;
 
       // Dynamic lighting shifts for Monsoon / Stock-out
       hemiLight.color.lerpColors(colNormalSky, colMonsoonSky, rainBlend);
       hemiLight.groundColor.lerpColors(colNormalGround, colMonsoonGround, rainBlend);
+      hemiLight.intensity = THREE.MathUtils.lerp(0.96, 0.88, rainBlend) + flashBoost * 0.85;
       keyLight.color.lerpColors(colNormalKey, colMonsoonKey, rainBlend);
-      keyLight.intensity = THREE.MathUtils.lerp(1.52, 1.05, rainBlend);
+      keyLight.intensity = THREE.MathUtils.lerp(1.56, 0.98, rainBlend) + flashBoost * 0.95;
+      rimLight.intensity = THREE.MathUtils.lerp(0.66, 1.05, rainBlend) + flashBoost * 0.65;
       lakeMat.color.lerpColors(colLakeDay, colLakeRain, rainBlend);
 
-      const alarmPulse = 0.72 + Math.sin(elapsed * 5.2) * 0.35;
-      ds1Point.color.lerpColors(colAmber, colAlarm, stockoutBlend);
-      ds1Point.intensity = THREE.MathUtils.lerp(0.85, 2.2 * alarmPulse, stockoutBlend);
+      if (scene.fog instanceof THREE.FogExp2) {
+        scene.fog.density = 0.0001 + rainBlend * 0.024;
+      }
 
-      // Arc transitions
+      const alarmPulse = 0.78 + Math.sin(elapsed * 5.8) * 0.34;
+      ds1Point.color.lerpColors(colAmber, colAlarm, stockoutBlend);
+      ds1Point.intensity = THREE.MathUtils.lerp(0.95, 2.55 * alarmPulse, stockoutBlend);
+      ds2Point.intensity = THREE.MathUtils.lerp(0.32, 1.75, stockoutBlend);
+
+      trimMat.color.lerpColors(colAmber, stockoutBlend > 0.4 ? colTeal : colAmber, stockoutBlend);
+      trimMat.opacity = 0.14 + stockoutBlend * 0.18 + rainBlend * 0.06;
+
+      // Ambient clouds drift lazily around perimeter
+      clouds.forEach((c) => {
+        c.group.position.x = c.baseX + Math.sin(elapsed * c.speed + c.phase) * c.amp;
+        c.group.position.y = c.baseY + Math.cos(elapsed * c.speed * 0.7 + c.phase) * 0.1 - rainBlend * 0.28;
+        c.group.position.z = c.baseZ + Math.cos(elapsed * c.speed * 0.55 + c.phase) * (c.amp * 0.35);
+        c.mats[0].color.lerpColors(colCloudDay, colCloudRain, rainBlend);
+        c.mats[0].opacity = THREE.MathUtils.lerp(0.56, 0.44, rainBlend);
+      });
+
+      mistPads.forEach((mp) => {
+        mp.mesh.position.y = mp.baseY + Math.sin(elapsed * 0.42 + mp.phase) * 0.06;
+        mp.mat.opacity = 0.16 + rainBlend * 0.26;
+      });
+
+      // Dramatic DS-1 double expanding ground shockwave rings & alert octahedron
+      const showStockout = stockoutBlend > 0.02;
+      shockA.visible = showStockout;
+      shockB.visible = showStockout;
+      alertGroup.visible = showStockout;
+      if (showStockout) {
+        const sA = (elapsed * 0.95) % 1;
+        const sB = (elapsed * 0.95 + 0.5) % 1;
+        shockA.scale.setScalar(0.8 + sA * 3.8);
+        shockAMat.opacity = Math.pow(1 - sA, 1.4) * 0.85 * stockoutBlend;
+        shockB.scale.setScalar(0.8 + sB * 3.8);
+        shockBMat.opacity = Math.pow(1 - sB, 1.4) * 0.72 * stockoutBlend;
+
+        alertGroup.position.y = 1.78 + Math.sin(elapsed * 3.8) * 0.1;
+        alertGroup.scale.setScalar(THREE.MathUtils.lerp(0.01, 1.0, stockoutBlend));
+        alertCore.rotation.y += dt * 2.2;
+        alertCore.rotation.x += dt * 1.1;
+        alertWire.rotation.y -= dt * 1.6;
+        alertWire.rotation.z += dt * 0.9;
+        alertCoreMat.opacity = stockoutBlend * 0.95;
+        alertWireMat.opacity = stockoutBlend * 0.7;
+      }
+
+      // Arc transitions with vivid snapping emerald failover
       primaryArcMat.opacity = THREE.MathUtils.lerp(0.94, 0.08, stockoutBlend);
       primaryArc.visible = primaryArcMat.opacity > 0.03;
-      primaryArcMat.color.lerpColors(colAmber, colTeal, rainBlend * 0.65);
+      primaryArcMat.color.lerpColors(colAmber, colTeal, rainBlend * 0.62);
       primaryArcMat.emissive.copy(primaryArcMat.color);
 
-      blockedLineMat.opacity = stockoutBlend * 0.72;
-      relayArcMat.opacity = stockoutBlend * (0.78 + Math.sin(elapsed * 4) * 0.16);
-      rescueArcMat.opacity = stockoutBlend * 0.96;
+      blockedLineMat.opacity = stockoutBlend * (0.58 + Math.sin(elapsed * 5.2) * 0.18);
+      relayArcMat.opacity = stockoutBlend * (0.86 + Math.sin(elapsed * 4.5) * 0.12);
+      relayArcMat.emissiveIntensity = 0.75 + Math.sin(elapsed * 6.0) * 0.25;
+      rescueArcMat.opacity = stockoutBlend * 0.98;
+      rescueArcMat.emissiveIntensity = 0.82 + Math.sin(elapsed * 4.2) * 0.2;
 
-      // EV pods moving smoothly along curves
-      const heroSpeed = isStockout ? 0.32 : isMonsoon ? 0.19 : 0.25;
+      // EV pods moving smoothly along curves with lush comet trails
+      const heroSpeed = isStockout ? 0.34 : isMonsoon ? 0.19 : 0.26;
       heroT = (heroT + dt * heroSpeed) % 1;
       const activeHeroCurve = isStockout ? rescueCurve : primaryCurve;
       activeHeroCurve.getPointAt(heroT, tmpPos);
@@ -1402,21 +1927,58 @@ export function HeroCityDiorama3D() {
       heroPodParts.bandMat.color.lerp(podAccent, dt * 6);
       heroPodParts.bandMat.emissive.copy(heroPodParts.bandMat.color);
       heroPodParts.haloMat.color.copy(heroPodParts.bandMat.color);
+      heroPodParts.glowMat.color.copy(heroPodParts.bandMat.color);
 
       for (let i = 0; i < heroTrails.length; i++) {
-        const tt = (heroT - (i + 1) * 0.036 + 1) % 1;
+        const tt = (heroT - (i + 1) * 0.024 + 1) % 1;
         activeHeroCurve.getPointAt(tt, tmpPos);
         heroTrails[i].mesh.position.copy(tmpPos);
-        heroTrails[i].mat.color.copy(heroPodParts.bandMat.color);
+        heroTrails[i].mat.color.copy(isStockout ? colTeal : isMonsoon ? colTeal : colAmberBright);
       }
 
-      secT = (secT + dt * (isMonsoon ? 0.16 : 0.21)) % 1;
+      secT = (secT + dt * (isMonsoon ? 0.16 : 0.22)) % 1;
       secCurve.getPointAt(secT, tmpPos);
       secCurve.getTangentAt(secT, tmpTan);
       secPodParts.pod.position.copy(tmpPos);
       secPodParts.pod.lookAt(tmpPos.x + tmpTan.x, tmpPos.y + tmpTan.y, tmpPos.z + tmpTan.z);
+      for (let i = 0; i < secTrails.length; i++) {
+        const tt = (secT - (i + 1) * 0.036 + 1) % 1;
+        secCurve.getPointAt(tt, tmpPos);
+        secTrails[i].mesh.position.copy(tmpPos);
+      }
 
-      // Animate hub pulsing rings & selection lift
+      // Failover O(1) data beads rushing along DS-1 -> DS-2 relay
+      for (let i = 0; i < relayBeads.length; i++) {
+        const rt = (elapsed * 0.92 + i / relayBeads.length) % 1;
+        relayCurve.getPointAt(rt, tmpPos);
+        relayBeads[i].mesh.position.copy(tmpPos);
+        relayBeads[i].mesh.visible = showStockout;
+        relayBeads[i].mat.opacity = stockoutBlend * Math.sin(rt * Math.PI) * 0.92;
+      }
+
+      // Rising glowing data motes around hubs
+      const mPosArr = (moteGeo.attributes.position as THREE.BufferAttribute).array as Float32Array;
+      const mColArr = (moteGeo.attributes.color as THREE.BufferAttribute).array as Float32Array;
+      for (let i = 0; i < moteCount; i++) {
+        const ms = moteSeeds[i];
+        const st = STORES[ms.hubIdx];
+        ms.y += ms.speed * dt * (ms.hubIdx === 0 && isStockout ? 1.8 : 1.0);
+        if (ms.y > 2.85) ms.y = 0.32;
+        const swirl = ms.angle + elapsed * 0.65 + ms.y * 0.8;
+        mPosArr[i * 3] = st.x + Math.cos(swirl) * ms.radius;
+        mPosArr[i * 3 + 1] = ms.y;
+        mPosArr[i * 3 + 2] = st.z + Math.sin(swirl) * ms.radius;
+
+        const targetC =
+          ms.hubIdx === 0 ? (isStockout ? colAlarm : colAmberBright) : ms.hubIdx === 1 && isStockout ? colTeal : colSageMint;
+        mColArr[i * 3] = THREE.MathUtils.lerp(mColArr[i * 3], targetC.r, dt * 5);
+        mColArr[i * 3 + 1] = THREE.MathUtils.lerp(mColArr[i * 3 + 1], targetC.g, dt * 5);
+        mColArr[i * 3 + 2] = THREE.MathUtils.lerp(mColArr[i * 3 + 2], targetC.b, dt * 5);
+      }
+      moteGeo.attributes.position.needsUpdate = true;
+      moteGeo.attributes.color.needsUpdate = true;
+
+      // Animate hub pulsing rings, light pillars, orbiting dispatch rings & selection lift
       const focusId = hoveredStoreRef.current ?? selectedStoreRef.current;
       hubs.forEach((h, i) => {
         const isDs1 = h.spec.id === "ds-1";
@@ -1441,51 +2003,89 @@ export function HeroCityDiorama3D() {
         h.stripMat.emissive.copy(h.beaconMat.color);
         h.ringAMat.color.copy(h.beaconMat.color);
         h.ringBMat.color.copy(h.beaconMat.color);
+        h.pillarOuterMat.color.copy(h.beaconMat.color);
+        h.pillarCoreMat.color.lerpColors(colSageMint, isDs1 && isStockout ? colAlarm : colAmberBright, isDs1 || isFocused ? 0.72 : 0.15);
+        h.orbitRingMat.color.copy(h.beaconMat.color);
+        h.orbitBeadMat.color.copy(h.pillarCoreMat.color);
 
-        const speed = isDs1 && isStockout ? 1.35 : 0.65;
+        // Dynamic light pillar heights & breathing intensity
+        const basePillarScale = isDs1
+          ? isStockout
+            ? 1.28 + Math.sin(elapsed * 6.5) * 0.16
+            : 1.06 + Math.sin(elapsed * 2.1) * 0.06
+          : isDs2 && isStockout
+            ? 1.22 + Math.sin(elapsed * 3.0) * 0.08
+            : isFocused
+              ? 1.02
+              : 0.74 + Math.sin(elapsed * 1.8 + i) * 0.05;
+        h.pillarOuter.scale.y = THREE.MathUtils.lerp(h.pillarOuter.scale.y, basePillarScale, dt * 6);
+        h.pillarCore.scale.y = h.pillarOuter.scale.y * 0.96;
+
+        const targetOuterOp = isDs1
+          ? isStockout
+            ? 0.42 + Math.sin(elapsed * 7.2) * 0.16
+            : 0.34
+          : isDs2 && isStockout
+            ? 0.38
+            : isFocused
+              ? 0.3
+              : 0.17;
+        h.pillarOuterMat.opacity = THREE.MathUtils.lerp(h.pillarOuterMat.opacity, targetOuterOp, dt * 6);
+        h.pillarCoreMat.opacity = Math.min(0.85, h.pillarOuterMat.opacity * 1.9);
+
+        // Orbiting telemetry ring precession
+        h.orbitGroup.rotation.z += dt * (isDs1 || isDs2 ? 1.35 : 0.72);
+        h.orbitRingMat.opacity = isDs1 || (isDs2 && isStockout) || isFocused ? 0.62 : 0.28;
+
+        const speed = isDs1 && isStockout ? 1.4 : 0.68;
         const pA = (elapsed * speed + i * 0.21) % 1;
         const pB = (elapsed * speed + i * 0.21 + 0.5) % 1;
-        h.ringA.scale.setScalar(0.85 + pA * 1.45);
+        h.ringA.scale.setScalar(0.85 + pA * 1.5);
         h.ringAMat.opacity = (1 - pA) * (isDs1 && isStockout ? 0.72 : 0.42);
-        h.ringB.scale.setScalar(0.85 + pB * 1.45);
+        h.ringB.scale.setScalar(0.85 + pB * 1.5);
         h.ringBMat.opacity = (1 - pB) * (isDs1 && isStockout ? 0.62 : 0.34);
 
         h.orb.position.y = 0.9 + Math.sin(elapsed * 2.4 + i) * 0.06;
-        h.orb.rotation.y += dt * 1.1;
+        h.orb.rotation.y += dt * 1.15;
       });
 
       // Customer ring subtle pulse
-      const cp = (elapsed * 0.55) % 1;
-      custRing.scale.setScalar(0.65 + cp * 1.1);
-      custRingM.opacity = (1 - cp) * 0.32;
+      const cp = (elapsed * 0.58) % 1;
+      custRing.scale.setScalar(0.65 + cp * 1.18);
+      custRingM.opacity = (1 - cp) * (isStockout ? 0.46 : 0.32);
       custRingM.color.lerp(isStockout ? colTeal : colForest, dt * 4);
 
-      // Lake ripples
+      // Lake shimmer + monsoon raindrop splash ripples
       rippleRings.forEach((rm, i) => {
-        const rp = (elapsed * (isMonsoon ? 0.95 : 0.34) + i * 0.33) % 1;
-        rm.scale.setScalar(0.5 + rp * (isMonsoon ? 2.4 : 1.55));
-        (rm.material as THREE.MeshBasicMaterial).opacity =
-          (1 - rp) * (isMonsoon ? 0.55 : 0.22);
+        const isLake = i < 5;
+        const speed = isMonsoon ? 1.05 : 0.32;
+        const rp = (elapsed * speed + i * 0.29) % 1;
+        rm.scale.setScalar(0.45 + rp * (isMonsoon ? (isLake ? 2.4 : 1.7) : 1.5));
+        const mat = rm.material as THREE.MeshBasicMaterial;
+        mat.opacity = isLake
+          ? (1 - rp) * (isMonsoon ? 0.56 : 0.24)
+          : (1 - rp) * 0.46 * rainBlend;
+        rm.visible = isLake || rainBlend > 0.05;
       });
 
-      // Rain particles update
-      rainMat.opacity = rainBlend * 0.52;
+      // Expanded Monsoon slanted rain streaks
+      rainMat.opacity = rainBlend * 0.58;
       rainLines.visible = rainBlend > 0.02;
       if (rainLines.visible) {
         const arr = (rainGeo.attributes.position as THREE.BufferAttribute).array as Float32Array;
         for (let i = 0; i < rainCount; i++) {
           const rs = rainSeeds[i];
           rs.y -= rs.speed * dt;
-          rs.x += rs.speed * 0.22 * dt;
-          if (rs.y < 0.08) {
-            rs.y = 6.2;
-            rs.x = -5.7 + ((i * 73) % 100) * 0.114;
+          rs.x += rs.speed * 0.25 * dt;
+          if (rs.y < 0.06) {
+            rs.y = 6.9;
+            rs.x = -6.3 + ((i * 73) % 126) * 0.1;
           }
           const idx = i * 6;
           arr[idx] = rs.x;
           arr[idx + 1] = rs.y;
           arr[idx + 2] = rs.z;
-          arr[idx + 3] = rs.x - rs.len * 0.22;
+          arr[idx + 3] = rs.x - rs.len * 0.25;
           arr[idx + 4] = rs.y + rs.len;
           arr[idx + 5] = rs.z;
         }
@@ -1494,13 +2094,12 @@ export function HeroCityDiorama3D() {
 
       renderer.render(scene, camera);
 
-      // Project live 3D coordinates to DOM pins with safe-edge clamp + zero-overlap AABB solver
+      // Project live 3D coordinates to DOM pins with safe-edge clamp + 6-iter AABB collision solver
       const activeHub = hubs.find((h) => h.spec.id === focusId) ?? hubs[0];
       const storeEl = pinStoreRef.current;
       const riderEl = pinRiderRef.current;
       const custEl = pinCustomerRef.current;
       if (storeEl && riderEl && custEl) {
-        // Read all dimensions before writing transforms
         const sw = storeEl.offsetWidth || 152;
         const sh = storeEl.offsetHeight || 38;
         const rw = riderEl.offsetWidth || 156;
@@ -1510,14 +2109,13 @@ export function HeroCityDiorama3D() {
 
         const pStore = projectAnchor(activeHub.anchor, sw, sh, -18, -14, "above");
         const pCust = projectAnchor(
-          tmpPos.set(CUSTOMER_POS.x, 1.24, CUSTOMER_POS.z),
+          tmpPos.set(CUSTOMER_POS.x, 1.28, CUSTOMER_POS.z),
           cw,
           ch,
           0,
           -16,
           "above"
         );
-        // Rider pin floats cleanly beneath the elevated parabolic arc so it doesn't crowd Customer pin
         const pRider = projectAnchor(heroPodParts.pod.position, rw, rh, -6, 26, "below");
 
         const boxes: PinBox[] = [
@@ -1529,6 +2127,7 @@ export function HeroCityDiorama3D() {
 
         const keys = ["store", "customer", "rider"] as const;
         const vis = [pStore.visible, pCust.visible, pRider.visible];
+        const introPinAlpha = THREE.MathUtils.clamp((introProgress - 0.35) / 0.45, 0, 1);
         for (let i = 0; i < boxes.length; i++) {
           const b = boxes[i];
           const s = pinSmooth[keys[i]];
@@ -1541,11 +2140,10 @@ export function HeroCityDiorama3D() {
             s.x = THREE.MathUtils.lerp(s.x, b.x, blend);
             s.y = THREE.MathUtils.lerp(s.y, b.y, blend);
           }
-          // Guarantee final frame render stays inside safe bounds without waiting for lerp
-          const fx = THREE.MathUtils.clamp(s.x, 14, Math.max(14, viewW - 14 - b.w));
-          const fy = THREE.MathUtils.clamp(s.y, 52, Math.max(52, viewH - 68 - b.h));
+          const fx = THREE.MathUtils.clamp(safeNum(s.x, 14), 14, Math.max(14, viewW - 14 - b.w));
+          const fy = THREE.MathUtils.clamp(safeNum(s.y, 52), 52, Math.max(52, viewH - 68 - b.h));
           b.el.style.transform = `translate3d(${fx.toFixed(1)}px, ${fy.toFixed(1)}px, 0)`;
-          b.el.style.opacity = vis[i] ? "1" : "0";
+          b.el.style.opacity = vis[i] ? introPinAlpha.toFixed(3) : "0";
         }
       }
     };
@@ -1600,7 +2198,7 @@ export function HeroCityDiorama3D() {
 
       {!reduced && webglReady ? (
         <>
-          <div ref={canvasHostRef} className={styles.dioramaCanvasHost} />
+          <div ref={canvasHostRef} className={styles.dioramaCanvasHost} data-cursor="DRAG" />
 
           {/* Projected 2D glassmorphic telemetry callout pins */}
           <div className={styles.dioramaPinsLayer} aria-hidden="true">

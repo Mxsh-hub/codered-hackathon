@@ -6,12 +6,16 @@ import asyncio
 import base64
 import binascii
 import concurrent.futures
+import hashlib
 import json
 import logging
 import os
 import re
+import threading
 import time
-from typing import Any, Callable, Coroutine, Dict, Final, List, Literal, Optional, Tuple, TypeVar
+from collections import deque
+from datetime import datetime, timezone
+from typing import Any, Callable, Coroutine, Deque, Dict, Final, List, Literal, Optional, Tuple, TypeVar
 
 import httpx
 from google import genai
@@ -1352,6 +1356,155 @@ async def _call_openrouter_decisions_async(
     return body
 
 
+# Conservative rate-limit guard kept ~25% below Gemini Decision 2 limits
+# (200 RPM / 50K TPM / 10K RPD) so live demos never trip 429 exhaustion.
+DECISION_MAX_RPM: Final[int] = 150
+DECISION_MAX_TPM: Final[int] = 38_000
+DECISION_MAX_RPD: Final[int] = 7_500
+DECISION_CACHE_TTL_SEC: Final[float] = 45.0
+DECISION_CACHE_MAX_ENTRIES: Final[int] = 128
+
+_RATE_LOCK = threading.Lock()
+_REQ_WINDOW: Deque[Tuple[float, int]] = deque()  # (monotonic_ts, tokens_charged)
+_DAILY_DAY: str = ""
+_DAILY_COUNT: int = 0
+_RESPONSE_CACHE: Dict[str, Tuple[float, Any, str]] = {}  # hash -> (expires_mono, response, model)
+
+
+def _estimate_request_tokens(
+    input_blocks: List[Dict[str, Any]],
+    questions: Dict[str, Dict[str, Any]],
+) -> int:
+    """Conservatively estimate total tokens (input + rubric output headroom)."""
+    text_chars = len(json.dumps(questions, ensure_ascii=False))
+    image_tokens = 0
+    for block in input_blocks:
+        btype = str(block.get("type", ""))
+        if btype == "text":
+            text_chars += len(str(block.get("text", "")))
+        elif btype in ("image", "image_url"):
+            image_tokens += 300
+    # Conservative ~3 chars/token + 180 output token buffer for calibrated probs
+    return max(64, (text_chars // 3) + image_tokens + 180)
+
+
+def _decision_cache_key(
+    input_blocks: List[Dict[str, Any]],
+    questions: Dict[str, Dict[str, Any]],
+    model_name: str,
+) -> str:
+    """Build deterministic SHA-256 cache key for deduplicating identical calls."""
+    hasher = hashlib.sha256()
+    hasher.update(model_name.encode("utf-8"))
+    hasher.update(json.dumps(questions, sort_keys=True, ensure_ascii=False).encode("utf-8"))
+    for block in input_blocks:
+        btype = str(block.get("type", ""))
+        hasher.update(btype.encode("utf-8"))
+        if btype == "text":
+            hasher.update(str(block.get("text", "")).encode("utf-8"))
+        elif btype == "image":
+            hasher.update(str(block.get("mime_type", "")).encode("utf-8"))
+            hasher.update(hashlib.sha256(str(block.get("data", "")).encode("ascii")).digest())
+        elif btype == "image_url":
+            url = str((block.get("image_url") or {}).get("url", ""))
+            hasher.update(hashlib.sha256(url.encode("utf-8")).digest())
+    return hasher.hexdigest()
+
+
+def _prune_rate_window(now_mono: float) -> Tuple[int, int, str]:
+    """Prune expired 60s entries and reset UTC day bucket (caller holds _RATE_LOCK)."""
+    global _DAILY_DAY, _DAILY_COUNT
+    cutoff = now_mono - 60.0
+    while _REQ_WINDOW and _REQ_WINDOW[0][0] <= cutoff:
+        _REQ_WINDOW.popleft()
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    if _DAILY_DAY != today:
+        _DAILY_DAY = today
+        _DAILY_COUNT = 0
+    used_rpm = len(_REQ_WINDOW)
+    used_tpm = sum(tok for _, tok in _REQ_WINDOW)
+    return used_rpm, used_tpm, today
+
+
+def _try_acquire_decision_budget(est_tokens: int) -> Tuple[bool, Optional[str]]:
+    """Reserve budget if safely below RPM/TPM/RPD caps; otherwise return skip reason."""
+    global _DAILY_COUNT
+    now_mono = time.monotonic()
+    with _RATE_LOCK:
+        used_rpm, used_tpm, _ = _prune_rate_window(now_mono)
+        if used_rpm + 1 > DECISION_MAX_RPM:
+            return False, f"rate_guard: rpm {used_rpm}/{DECISION_MAX_RPM} (limit 200)"
+        if used_tpm + est_tokens > DECISION_MAX_TPM:
+            return False, f"rate_guard: tpm {used_tpm}+{est_tokens}/{DECISION_MAX_TPM} (limit 50k)"
+        if _DAILY_COUNT + 1 > DECISION_MAX_RPD:
+            return False, f"rate_guard: rpd {_DAILY_COUNT}/{DECISION_MAX_RPD} (limit 10k)"
+        _REQ_WINDOW.append((now_mono, est_tokens))
+        _DAILY_COUNT += 1
+        return True, None
+
+
+def _reconcile_decision_tokens(est_tokens: int, resp: Any) -> None:
+    """Best-effort update with actual API total_output_tokens if reported."""
+    data = _to_plain_dict(resp) if not isinstance(resp, dict) else resp
+    usage = data.get("usage")
+    if isinstance(usage, dict):
+        actual_total = usage.get("total_tokens")
+        if isinstance(actual_total, (int, float)) and not isinstance(actual_total, bool):
+            actual = max(1, int(actual_total))
+            with _RATE_LOCK:
+                if _REQ_WINDOW:
+                    ts, prev = _REQ_WINDOW[-1]
+                    if prev == est_tokens:
+                        _REQ_WINDOW[-1] = (ts, actual)
+
+
+def _cache_get(key: str) -> Optional[Tuple[Any, str]]:
+    now_mono = time.monotonic()
+    with _RATE_LOCK:
+        entry = _RESPONSE_CACHE.get(key)
+        if entry is None:
+            return None
+        expires, resp, model = entry
+        if now_mono >= expires:
+            _RESPONSE_CACHE.pop(key, None)
+            return None
+        return resp, model
+
+
+def _cache_put(key: str, resp: Any, model: str) -> None:
+    now_mono = time.monotonic()
+    with _RATE_LOCK:
+        if len(_RESPONSE_CACHE) >= DECISION_CACHE_MAX_ENTRIES:
+            expired = [k for k, (exp, _, _) in _RESPONSE_CACHE.items() if now_mono >= exp]
+            for k in expired:
+                _RESPONSE_CACHE.pop(k, None)
+            if len(_RESPONSE_CACHE) >= DECISION_CACHE_MAX_ENTRIES:
+                oldest = next(iter(_RESPONSE_CACHE))
+                _RESPONSE_CACHE.pop(oldest, None)
+        _RESPONSE_CACHE[key] = (now_mono + DECISION_CACHE_TTL_SEC, resp, model)
+
+
+def get_decision_quota_status() -> Dict[str, Any]:
+    """Return current process-local Decision 2 rate-guard usage and cache count."""
+    now_mono = time.monotonic()
+    with _RATE_LOCK:
+        used_rpm, used_tpm, today = _prune_rate_window(now_mono)
+        return {
+            "utc_day": today,
+            "rpm_used": used_rpm,
+            "rpm_cap": DECISION_MAX_RPM,
+            "rpm_provider_limit": 200,
+            "tpm_used": used_tpm,
+            "tpm_cap": DECISION_MAX_TPM,
+            "tpm_provider_limit": 50_000,
+            "rpd_used": _DAILY_COUNT,
+            "rpd_cap": DECISION_MAX_RPD,
+            "rpd_provider_limit": 10_000,
+            "cache_entries": len(_RESPONSE_CACHE),
+            "cache_ttl_sec": DECISION_CACHE_TTL_SEC,
+        }
+
+
 async def _dispatch_decisions_async(
     *,
     native_input_blocks: List[Dict[str, Any]],
@@ -1359,13 +1512,26 @@ async def _dispatch_decisions_async(
     questions: Dict[str, Dict[str, Any]],
     client: Optional[Any],
 ) -> Tuple[Optional[Any], str, Optional[str]]:
-    """Execute Decision 2 transport chain: native SDK -> native REST -> OpenRouter."""
+    """Execute Decision 2 transport chain: cache -> budget guard -> native SDK -> REST -> OpenRouter."""
     model_name = _effective_model_name()
     api_version = _effective_api_version()
     timeout_sec = _effective_timeout_sec()
     gemini_key = resolve_gemini_api_key()
     openrouter_key = resolve_openrouter_decision_api_key()
     errors: List[str] = []
+
+    cache_key: Optional[str] = None
+    est_tokens = 0
+    if client is None and (gemini_key or openrouter_key):
+        cache_key = _decision_cache_key(native_input_blocks, questions, model_name)
+        cached = _cache_get(cache_key)
+        if cached is not None:
+            return cached[0], cached[1], None
+        est_tokens = _estimate_request_tokens(native_input_blocks, questions)
+        allowed, guard_reason = _try_acquire_decision_budget(est_tokens)
+        if not allowed:
+            logger.warning("Skipping Decision 2 outbound call (%s)", guard_reason)
+            return None, model_name, guard_reason
 
     active_client = client
     if active_client is None and gemini_key:
@@ -1384,6 +1550,9 @@ async def _dispatch_decisions_async(
                     questions=questions,
                     timeout_sec=timeout_sec,
                 )
+                if cache_key is not None:
+                    _reconcile_decision_tokens(est_tokens, resp)
+                    _cache_put(cache_key, resp, model_name)
                 return resp, model_name, None
             except Exception as exc:
                 err_txt = _redact_error(exc, (gemini_key, openrouter_key))
@@ -1404,6 +1573,9 @@ async def _dispatch_decisions_async(
                 questions=questions,
                 timeout_sec=timeout_sec,
             )
+            if cache_key is not None:
+                _reconcile_decision_tokens(est_tokens, resp)
+                _cache_put(cache_key, resp, model_name)
             return resp, model_name, None
         except Exception as exc:
             err_txt = _redact_error(exc, (gemini_key, openrouter_key))
@@ -1418,6 +1590,9 @@ async def _dispatch_decisions_async(
                 questions=questions,
                 timeout_sec=timeout_sec,
             )
+            if cache_key is not None:
+                _reconcile_decision_tokens(est_tokens, resp)
+                _cache_put(cache_key, resp, OPENROUTER_DECISION_MODEL)
             return resp, OPENROUTER_DECISION_MODEL, None
         except Exception as exc:
             err_txt = _redact_error(exc, (gemini_key, openrouter_key))
@@ -1824,12 +1999,38 @@ def synthesize_copilot_insight_from_decision(
     safety_status = "; ".join(safety_parts)
 
     top_prob = rubric.primary_bottleneck_probabilities.get(rubric.primary_bottleneck, 0.0)
+    q_low = clean_q.lower()
+    if any(k in q_low for k in ("obstacle", "safety", "invariant", "cap", "limit", "break", "work")):
+        lead_detail = (
+            f"Safety & obstacles for '{clean_q}': "
+            f"{len(obstacle_impacts)} active signal(s)"
+            + (f" ({'; '.join(obstacle_impacts[:2])})" if obstacle_impacts else "")
+            + f". {safety_status}."
+        )
+    elif any(k in q_low for k in ("compare", "baseline", "a/b", "delta", "vs")):
+        lead_detail = f"A/B comparison for '{clean_q}': {regime_analysis}"
+    elif any(k in q_low for k in ("rider", "fleet", "breakdown", "rescue")):
+        broken_txt = str(sig["broken_count"]) if sig["broken_count"] is not None else "0"
+        lead_detail = (
+            f"Fleet & rider check for '{clean_q}': fleet_drop_active={sig['fleet_drop']}, "
+            f"broken_down_riders={broken_txt}, backlog={backlog_str}. "
+            f"Primary bottleneck: {rubric.primary_bottleneck} (p={top_prob:.2f})."
+        )
+    elif any(k in q_low for k in ("stockout", "stock-out", "sku", "swap", "failover")):
+        stores_txt = ", ".join(sig["stockout_stores"]) if sig["stockout_stores"] else "none flagged"
+        lead_detail = (
+            f"Stock-out & failover check for '{clean_q}': active_stores=[{stores_txt}]. "
+            f"Mitigations: {' '.join(mitigations)}"
+        )
+    else:
+        lead_detail = (
+            f"Primary bottleneck for '{clean_q}': {rubric.primary_bottleneck} "
+            f"(p={top_prob:.2f}, escalate={rubric.escalate_to_crisis_overload:.2f}, "
+            f"SLA recovery={rubric.sla_recovery_label}). "
+            f"Rapid Flow SLA={sla_str}, backlog={backlog_str}."
+        )
     root_summary = (
-        f"[Advisory {result.engine_mode} @ {clock_str}, sim_time_min={sim_str}] "
-        f"Primary bottleneck for '{clean_q}': {rubric.primary_bottleneck} "
-        f"(p={top_prob:.2f}, escalate={rubric.escalate_to_crisis_overload:.2f}, "
-        f"SLA recovery={rubric.sla_recovery_label}). "
-        f"Rapid Flow SLA={sla_str}, backlog={backlog_str}."
+        f"[Advisory {result.engine_mode} @ {clock_str}, sim_time_min={sim_str}] {lead_detail}"
     )
 
     gaps: List[str] = []
@@ -1871,6 +2072,10 @@ __all__ = [
     "DAMAGE_SEVERITY_LEVELS",
     "DECISION_ACTIONS",
     "DECISION_API_VERSION",
+    "DECISION_CACHE_TTL_SEC",
+    "DECISION_MAX_RPD",
+    "DECISION_MAX_RPM",
+    "DECISION_MAX_TPM",
     "DECISION_MODEL_NAME",
     "DecisionEvaluationResult",
     "DecisionRubric",
@@ -1887,6 +2092,7 @@ __all__ = [
     "evaluate_incident_photo_async",
     "evaluate_ops_decision",
     "evaluate_ops_decision_async",
+    "get_decision_quota_status",
     "resolve_gemini_api_key",
     "resolve_openrouter_decision_api_key",
     "sanitize_telemetry_for_model",

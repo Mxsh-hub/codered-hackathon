@@ -56,7 +56,11 @@ _PLACEHOLDER_KEYS = {"", "MY_GEMINI_API_KEY", "YOUR_API_KEY", "REPLACE_ME"}
 
 
 def _resolve_api_key() -> Optional[str]:
-    """Return configured Gemini/OpenRouter Copilot API key from env or settings."""
+    """Return configured Gemini/OpenRouter Copilot API key from env or settings.
+
+    Prefers native ``GEMINI_API_KEY`` (fast ``gemini-2.5-flash`` ~2.4s) when set,
+    falling back seamlessly to ``COPILOT_LLM_API_KEY`` (OpenRouter Nemotron).
+    """
     for env_key in ("GEMINI_API_KEY", "COPILOT_LLM_API_KEY"):
         if env_key in os.environ:
             candidate = os.environ.get(env_key)
@@ -67,6 +71,41 @@ def _resolve_api_key() -> Optional[str]:
             if cleaned and cleaned not in _PLACEHOLDER_KEYS:
                 return cleaned
     return None
+
+
+def _resolve_gemini_generative_key() -> Optional[str]:
+    """Return a native Google Gemini API key (non-OpenRouter) if configured."""
+    if "GEMINI_API_KEY" in os.environ:
+        candidate = os.environ.get("GEMINI_API_KEY")
+    else:
+        candidate = getattr(settings, "GEMINI_API_KEY", None)
+    if not candidate:
+        return None
+    cleaned = str(candidate).strip()
+    if not cleaned or cleaned in _PLACEHOLDER_KEYS or cleaned.startswith("sk-or-v1-"):
+        return None
+    return cleaned
+
+
+def _resolve_openrouter_key() -> Optional[str]:
+    """Return configured OpenRouter ``sk-or-v1-*`` key if present."""
+    for env_key in ("COPILOT_LLM_API_KEY", "GEMINI_API_KEY"):
+        if env_key in os.environ:
+            candidate = os.environ.get(env_key)
+        else:
+            candidate = getattr(settings, env_key, None)
+        if candidate:
+            cleaned = str(candidate).strip()
+            if cleaned and cleaned not in _PLACEHOLDER_KEYS and cleaned.startswith("sk-or-v1-"):
+                return cleaned
+    return None
+
+
+_GEMINI_FAST_FALLBACK_MODELS = (
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+    "gemini-flash-latest",
+)
 
 
 def _resolve_openrouter_model(model_name: Optional[str]) -> str:
@@ -87,8 +126,8 @@ _OPENROUTER_FREE_FALLBACK_MODELS = (
     "nvidia/nemotron-3.5-lightning:free",
     "openrouter/free",
 )
-_COPILOT_TOTAL_LLM_BUDGET_SEC = 50.0
-_COPILOT_ATTEMPT_TIMEOUT_SEC = 38.0
+_COPILOT_TOTAL_LLM_BUDGET_SEC = 32.0
+_COPILOT_ATTEMPT_TIMEOUT_SEC = 28.0
 
 
 class _OpenRouterSimpleResponse:
@@ -150,13 +189,14 @@ class _OpenRouterAsyncModels:
                     "model": candidate_model,
                     "temperature": COPILOT_TEMPERATURE if temp is None else float(temp),
                     "response_format": {"type": "json_object"},
+                    "max_tokens": 1800,
                     "messages": [
                         {"role": "system", "content": f"{sys_prompt}{schema_hint}"},
                         {"role": "user", "content": contents},
                     ],
                 }
-                if not candidate_model.endswith(":free") and candidate_model != "openrouter/free":
-                    payload["max_tokens"] = 4096
+                if "nemotron" in candidate_model.lower() or candidate_model.endswith(":free"):
+                    payload["reasoning"] = {"effort": "none"}
                 try:
                     resp = await asyncio.wait_for(
                         client.post(
@@ -170,6 +210,7 @@ class _OpenRouterAsyncModels:
                         rem_retry = deadline - time.monotonic()
                         if rem_retry > 1.0:
                             payload.pop("response_format", None)
+                            payload.pop("reasoning", None)
                             resp = await asyncio.wait_for(
                                 client.post(
                                     f"{self._base_url}/chat/completions",
@@ -206,6 +247,10 @@ class _OpenRouterAsyncModels:
                         if isinstance(part, dict)
                     )
                 text_out = str(msg_content).strip()
+                if not text_out:
+                    reasoning_txt = choices[0].get("message", {}).get("reasoning") or ""
+                    if reasoning_txt and "{" in str(reasoning_txt) and "}" in str(reasoning_txt):
+                        text_out = str(reasoning_txt).strip()
                 if not text_out:
                     if candidate_model != candidates[-1]:
                         continue
@@ -661,9 +706,14 @@ async def _run_generative_query(
     genai_client: Optional[Any],
     success_mode: str,
 ) -> CopilotQueryResponse:
-    """Execute the generative Gemini/OpenRouter narrative path with offline fallback."""
+    """Execute generative narrative with OpenRouter -> Gemini fallback chain."""
     t0 = time.perf_counter()
-    fallback_reason: Optional[str] = None
+    errors: List[str] = []
+    generate_config = build_genai_generate_config()
+    user_prompt = build_copilot_user_prompt(req.question, context_bundle)
+
+    # Build ordered provider attempts: keep injected test mocks isolated first.
+    attempts: List[tuple[Any, str]] = []
     if genai_client is not None:
         gemini_cfg = build_gemini_config(settings.COPILOT_LLM_MODEL)
         native_model = str(gemini_cfg["model"])
@@ -674,23 +724,64 @@ async def _run_generative_query(
             if isinstance(genai_client, OpenRouterGenAIClient)
             else native_model
         )
-        generate_config = build_genai_generate_config()
-        user_prompt = build_copilot_user_prompt(req.question, context_bundle)
+        attempts.append((genai_client, effective_model))
+
+        # Only add cross-provider real-key fallbacks when not using a unit-test mock.
+        if isinstance(genai_client, (OpenRouterGenAIClient, genai.Client)):
+            if isinstance(genai_client, OpenRouterGenAIClient):
+                g_key = _resolve_gemini_generative_key()
+                if g_key:
+                    g_client = genai.Client(api_key=g_key)
+                    for gm in _GEMINI_FAST_FALLBACK_MODELS:
+                        attempts.append((g_client, gm))
+            else:
+                # Prefer low-latency stable gemini-2.5-flash ahead of overloaded previews.
+                attempts = [(genai_client, gm) for gm in _GEMINI_FAST_FALLBACK_MODELS]
+                if effective_model not in _GEMINI_FAST_FALLBACK_MODELS:
+                    attempts.append((genai_client, effective_model))
+                or_key = _resolve_openrouter_key()
+                if or_key:
+                    attempts.append(
+                        (
+                            OpenRouterGenAIClient(api_key=or_key),
+                            _resolve_openrouter_model(settings.COPILOT_LLM_MODEL),
+                        )
+                    )
+
+    for attempt_client, attempt_model in attempts:
         try:
+            call_config = generate_config
+            if (
+                isinstance(attempt_client, genai.Client)
+                and "gemini-2.5-flash" in attempt_model
+            ):
+                try:
+                    from google.genai import types as genai_types
+
+                    call_config = build_genai_generate_config()
+                    call_config.thinking_config = genai_types.ThinkingConfig(
+                        thinking_budget=0
+                    )
+                except Exception:
+                    call_config = generate_config
             response = await asyncio.wait_for(
-                genai_client.aio.models.generate_content(
-                    model=effective_model,
+                attempt_client.aio.models.generate_content(
+                    model=attempt_model,
                     contents=user_prompt,
-                    config=generate_config,
+                    config=call_config,
                 ),
-                timeout=_COPILOT_TOTAL_LLM_BUDGET_SEC + 4.0,
+                timeout=(
+                    _COPILOT_TOTAL_LLM_BUDGET_SEC + 2.0
+                    if isinstance(attempt_client, OpenRouterGenAIClient)
+                    else 12.0
+                ),
             )
             insight = _extract_insight_from_response(response)
             raw_used_model = getattr(response, "used_model", None)
             actual_model = (
                 raw_used_model
                 if isinstance(raw_used_model, str) and raw_used_model
-                else effective_model
+                else attempt_model
             )
             latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
             return _insight_to_response(
@@ -703,9 +794,13 @@ async def _run_generative_query(
                 latency_ms=latency_ms,
             )
         except Exception as exc:
-            logger.warning("Gemini Copilot invocation failed; falling back offline: %s", exc)
-            fallback_reason = str(exc) or type(exc).__name__
+            err_msg = str(exc) or type(exc).__name__
+            logger.warning(
+                "Copilot narrative attempt (%s) failed: %s", attempt_model, err_msg
+            )
+            errors.append(f"{attempt_model}: {err_msg}")
 
+    fallback_reason = "; ".join(errors) if errors else None
     offline_insight = analyze_offline_telemetry(
         req.question,
         context_bundle,

@@ -470,9 +470,19 @@ function PickerDemoContent() {
                       Prioritized by dispatch slack, thermal cap &amp; expiry boost
                     </p>
                   </div>
-                  <span className="whitespace-nowrap rounded-full border border-rule-dark bg-track-dark px-3 py-1 font-mono text-[11px] font-semibold tabular-nums text-surface">
+                  <motion.span
+                    key={pendingItems.length}
+                    initial={prefersReduced ? false : { scale: 1.18 }}
+                    animate={{ scale: 1 }}
+                    transition={
+                      prefersReduced
+                        ? { duration: 0 }
+                        : { type: "spring", stiffness: 520, damping: 18 }
+                    }
+                    className="whitespace-nowrap rounded-full border border-rule-dark bg-track-dark px-3 py-1 font-mono text-[11px] font-semibold tabular-nums text-surface"
+                  >
                     {pendingItems.length} left
-                  </span>
+                  </motion.span>
                 </div>
 
                 {pendingItems.length === 0 ? (
@@ -538,24 +548,51 @@ function PickerDemoContent() {
                             className={cn(
                               "relative overflow-hidden rounded-[14px] border p-3.5 transition-colors sm:p-4",
                               isFrozenWarning
-                                ? "border-alarm/45 bg-gradient-to-r from-[#d5e5e6]/55 via-[#f4f7f6]/90 to-[#f2ded9]/55 shadow-[0_3px_12px_rgba(71,125,133,0.1)]"
+                                ? "border-rain/65 bg-gradient-to-r from-[#d5e5e6]/60 via-[#f4f7f6]/90 to-[#f2ded9]/55 shadow-[0_4px_16px_rgba(71,125,133,0.16)] ring-1 ring-rain/30"
                                 : "border-rule-dark bg-track-dark",
                             )}
                           >
-                            {/* Subtle Frost Shimmer Sweep for Frozen <= 8.0m Items */}
+                            {/* Gentle Animated Frost Glint along FROZEN -18°C <= 8m alert border */}
                             {isFrozenWarning && !prefersReduced && (
-                              <motion.span
-                                aria-hidden="true"
-                                initial={{ x: "-100%" }}
-                                animate={{ x: "220%" }}
-                                transition={{
-                                  duration: 3.6,
-                                  repeat: Infinity,
-                                  repeatDelay: 1.8,
-                                  ease: "easeInOut",
-                                }}
-                                className="pointer-events-none absolute inset-y-0 left-0 w-1/2 -skew-x-12 bg-gradient-to-r from-transparent via-white/45 to-transparent"
-                              />
+                              <>
+                                <motion.span
+                                  aria-hidden="true"
+                                  initial={{ left: "-45%" }}
+                                  animate={{ left: "110%" }}
+                                  transition={{
+                                    duration: 2.8,
+                                    repeat: Infinity,
+                                    repeatDelay: 1.4,
+                                    ease: "easeInOut",
+                                  }}
+                                  className="pointer-events-none absolute top-0 h-[2px] w-2/5 rounded-full bg-gradient-to-r from-transparent via-[#e8f6f8] to-transparent shadow-[0_0_8px_rgba(143,194,200,0.9)]"
+                                />
+                                <motion.span
+                                  aria-hidden="true"
+                                  initial={{ right: "-45%" }}
+                                  animate={{ right: "110%" }}
+                                  transition={{
+                                    duration: 2.8,
+                                    delay: 0.7,
+                                    repeat: Infinity,
+                                    repeatDelay: 1.4,
+                                    ease: "easeInOut",
+                                  }}
+                                  className="pointer-events-none absolute bottom-0 h-[2px] w-2/5 rounded-full bg-gradient-to-r from-transparent via-[#bf6852]/75 to-transparent shadow-[0_0_8px_rgba(191,104,82,0.5)]"
+                                />
+                                <motion.span
+                                  aria-hidden="true"
+                                  initial={{ x: "-100%" }}
+                                  animate={{ x: "220%" }}
+                                  transition={{
+                                    duration: 3.6,
+                                    repeat: Infinity,
+                                    repeatDelay: 1.8,
+                                    ease: "easeInOut",
+                                  }}
+                                  className="pointer-events-none absolute inset-y-0 left-0 w-1/2 -skew-x-12 bg-gradient-to-r from-transparent via-white/45 to-transparent"
+                                />
+                              </>
                             )}
 
                             <div className="relative z-10 flex items-start justify-between gap-3">
@@ -684,7 +721,20 @@ function PickerDemoContent() {
                     <div className="flex items-center justify-between gap-2">
                       <h3 className="inline-flex items-center gap-1.5 font-display text-[14px] font-semibold text-ok-text">
                         <CheckCircle2 className="h-4 w-4" />
-                        Picked this shift ({pickedItems.length})
+                        <span>Picked this shift</span>
+                        <motion.span
+                          key={pickedItems.length}
+                          initial={prefersReduced ? false : { scale: 1.18 }}
+                          animate={{ scale: 1 }}
+                          transition={
+                            prefersReduced
+                              ? { duration: 0 }
+                              : { type: "spring", stiffness: 520, damping: 18 }
+                          }
+                          className="inline-flex items-center rounded-full bg-ok px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums text-[#F4F5F0]"
+                        >
+                          {pickedItems.length}
+                        </motion.span>
                       </h3>
                       <button
                         type="button"
@@ -810,9 +860,23 @@ function PickerDemoContent() {
                 {/* Animated Picked / Total Progress Bar */}
                 <div className="space-y-2 rounded-[12px] border border-rule-dark bg-track-dark p-3">
                   <div className="flex items-center justify-between text-[12px]">
-                    <span className="font-semibold tabular-nums text-surface">
+                    <motion.span
+                      key={pickedCount}
+                      initial={
+                        prefersReduced
+                          ? false
+                          : { scale: 1.18, backgroundColor: "rgba(229,173,72,0.28)" }
+                      }
+                      animate={{ scale: 1, backgroundColor: "rgba(229,173,72,0)" }}
+                      transition={
+                        prefersReduced
+                          ? { duration: 0 }
+                          : { type: "spring", stiffness: 520, damping: 18 }
+                      }
+                      className="inline-flex origin-left items-center gap-1 rounded-full px-2 py-0.5 font-semibold tabular-nums text-surface"
+                    >
                       {pickedCount} / {items.length} picked
-                    </span>
+                    </motion.span>
                     <span className="font-mono text-[11px] tabular-nums text-soft-dark">
                       {progressPct}%
                       {queueSource === "live" && simTimeMin > 0
@@ -829,20 +893,49 @@ function PickerDemoContent() {
                           ? { duration: 0 }
                           : { type: "spring", stiffness: 210, damping: 26 }
                       }
-                      className="h-full rounded-full bg-forest"
-                    />
+                      className="relative h-full overflow-hidden rounded-full bg-gradient-to-r from-forest via-[#2c5b62] to-forest"
+                    >
+                      {progressPct > 0 && !prefersReduced && (
+                        <motion.span
+                          aria-hidden="true"
+                          initial={{ x: "-120%" }}
+                          animate={{ x: "260%" }}
+                          transition={{
+                            duration: 2.1,
+                            repeat: Infinity,
+                            repeatDelay: 0.9,
+                            ease: "easeInOut",
+                          }}
+                          className="pointer-events-none absolute inset-y-0 left-0 w-1/2 -skew-x-18 bg-gradient-to-r from-transparent via-white/45 to-transparent"
+                        />
+                      )}
+                    </motion.div>
                   </div>
                 </div>
 
                 {/* Thermal-Cap Alert Gauge */}
                 <div
                   className={cn(
-                    "space-y-2 rounded-[12px] border p-3",
+                    "relative space-y-2 overflow-hidden rounded-[12px] border p-3",
                     frozenRiskCount > 0
-                      ? "border-alarm/40 bg-alarm-wash/50"
+                      ? "border-alarm/45 bg-alarm-wash/50"
                       : "border-rain/35 bg-rain-wash/50",
                   )}
                 >
+                  {frozenRiskCount > 0 && !prefersReduced && (
+                    <motion.span
+                      aria-hidden="true"
+                      initial={{ left: "-45%" }}
+                      animate={{ left: "110%" }}
+                      transition={{
+                        duration: 3.1,
+                        repeat: Infinity,
+                        repeatDelay: 1.6,
+                        ease: "easeInOut",
+                      }}
+                      className="pointer-events-none absolute top-0 h-[2px] w-2/5 rounded-full bg-gradient-to-r from-transparent via-[#dceef0] to-transparent shadow-[0_0_8px_rgba(143,194,200,0.85)]"
+                    />
+                  )}
                   <div className="flex items-center justify-between gap-2 text-[11px]">
                     <span
                       className={cn(

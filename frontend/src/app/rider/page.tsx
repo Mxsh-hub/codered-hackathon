@@ -149,6 +149,7 @@ function RiderDemoContent() {
     null,
   );
   const [deliveredRippleKey, setDeliveredRippleKey] = useState<number>(0);
+  const [incidentRippleKey, setIncidentRippleKey] = useState<number>(0);
   const [logs, setLogs] = useState<TelemetryLogEntry[]>([]);
 
   const selectedRider =
@@ -193,6 +194,8 @@ function RiderDemoContent() {
     setSubmitting(action);
     if (action === "delivered") {
       setDeliveredRippleKey((k) => k + 1);
+    } else {
+      setIncidentRippleKey((k) => k + 1);
     }
 
     const parsedOrderId = Number(orderIdInput);
@@ -519,30 +522,42 @@ function RiderDemoContent() {
                     <span className="font-mono">Drop-off</span>
                   </div>
                   <div className="relative mt-2 flex items-center">
-                    <span className="z-10 h-2.5 w-2.5 shrink-0 rounded-full bg-pulse ring-2 ring-white/30" />
-                    <div className="relative mx-1 h-[2px] flex-1 overflow-hidden">
-                      <div className="h-full w-full border-t-2 border-dashed border-white/35" />
-                      <motion.span
+                    <span className="z-10 h-2.5 w-2.5 shrink-0 rounded-full bg-pulse ring-2 ring-white/30 shadow-[0_0_8px_rgba(229,173,72,0.7)]" />
+                    <div className="relative mx-1.5 flex h-4 flex-1 items-center overflow-hidden">
+                      <div className="h-[2px] w-full border-t-2 border-dashed border-white/35" />
+                      {/* Glowing traveling EV spark dot + fading comet tail */}
+                      <motion.div
                         aria-hidden="true"
-                        className="absolute top-1/2 h-2 w-5 -translate-y-1/2 rounded-full bg-pulse shadow-[0_0_8px_rgba(229,173,72,0.85)]"
-                        initial={prefersReduced ? { left: "50%" } : { left: "-10%" }}
+                        className="pointer-events-none absolute top-1/2 flex -translate-y-1/2 items-center"
+                        initial={prefersReduced ? { left: "48%" } : { left: "-18%" }}
                         animate={
                           prefersReduced
-                            ? { left: "50%" }
-                            : { left: ["-10%", "100%"] }
+                            ? { left: "48%" }
+                            : { left: ["-18%", "102%"] }
                         }
                         transition={
                           prefersReduced
                             ? { duration: 0 }
                             : {
-                                duration: 2.4,
+                                duration: 2.1,
                                 repeat: Infinity,
                                 ease: "linear",
                               }
                         }
-                      />
+                      >
+                        <span
+                          className="h-[2.5px] w-8 rounded-full"
+                          style={{
+                            background:
+                              "linear-gradient(90deg, transparent 0%, rgba(143,194,200,0.45) 45%, rgba(229,173,72,0.95) 100%)",
+                          }}
+                        />
+                        <span className="relative -ml-1 flex h-2.5 w-2.5 items-center justify-center rounded-full bg-[#fff5d6] shadow-[0_0_12px_3px_rgba(229,173,72,0.95),0_0_20px_5px_rgba(71,125,133,0.55)]">
+                          <span className="h-1 w-1 rounded-full bg-pulse" />
+                        </span>
+                      </motion.div>
                     </div>
-                    <span className="z-10 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#9bd49a] text-forest">
+                    <span className="z-10 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#9bd49a] text-forest shadow-[0_0_10px_rgba(155,212,154,0.65)]">
                       <MapPin className="h-2.5 w-2.5" />
                     </span>
                   </div>
@@ -677,47 +692,77 @@ function RiderDemoContent() {
                     2. Dispatch live event
                   </h3>
 
-                  {/* Mark Delivered with Spring Confirmation Ripple */}
-                  <motion.button
-                    type="button"
-                    whileTap={prefersReduced || submitting ? undefined : { scale: 0.975 }}
-                    disabled={submitting !== null}
-                    onClick={() => void fireTelemetry("delivered")}
-                    className="relative flex min-h-[54px] w-full items-center justify-center gap-2.5 overflow-hidden rounded-[13px] bg-ok px-4 py-3 text-[14px] font-semibold text-[#F4F5F0] shadow-[0_6px_18px_rgba(113,143,112,0.3)] transition-opacity hover:opacity-95 disabled:opacity-55"
-                  >
+                  {/* Mark Delivered with Expanding Golden Confirmation Ripple Rings */}
+                  <div className="relative">
                     <AnimatePresence>
                       {deliveredRippleKey > 0 && !prefersReduced && (
-                        <motion.span
-                          key={deliveredRippleKey}
-                          aria-hidden="true"
-                          initial={{ scale: 0.3, opacity: 0.55 }}
-                          animate={{ scale: 2.6, opacity: 0 }}
-                          exit={{ opacity: 0 }}
-                          transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
-                          className="pointer-events-none absolute h-20 w-20 rounded-full bg-white/45"
-                        />
+                        <>
+                          <motion.span
+                            key={`gold-ring-outer-${deliveredRippleKey}`}
+                            aria-hidden="true"
+                            initial={{ scale: 0.96, opacity: 0.95 }}
+                            animate={{ scale: 1.12, opacity: 0 }}
+                            exit={{ opacity: 0 }}
+                            transition={{ duration: 0.72, ease: [0.22, 1, 0.36, 1] }}
+                            className="pointer-events-none absolute -inset-1 rounded-[16px] border-2 border-pulse shadow-[0_0_24px_rgba(229,173,72,0.65)]"
+                          />
+                          <motion.span
+                            key={`gold-ring-inner-${deliveredRippleKey}`}
+                            aria-hidden="true"
+                            initial={{ scale: 0.98, opacity: 0.85 }}
+                            animate={{ scale: 1.2, opacity: 0 }}
+                            exit={{ opacity: 0 }}
+                            transition={{
+                              duration: 0.88,
+                              delay: 0.08,
+                              ease: [0.22, 1, 0.36, 1],
+                            }}
+                            className="pointer-events-none absolute -inset-1 rounded-[17px] border border-pulse/80"
+                          />
+                        </>
                       )}
                     </AnimatePresence>
-                    {submitting === "delivered" ? (
-                      <RefreshCw className="relative z-10 h-5 w-5 animate-spin" />
-                    ) : (
-                      <CheckCircle2 className="relative z-10 h-5 w-5" />
-                    )}
-                    <span className="relative z-10">
-                      {submitting === "delivered"
-                        ? "Confirming delivery..."
-                        : "Mark Delivered"}
-                    </span>
-                  </motion.button>
+                    <motion.button
+                      type="button"
+                      whileTap={prefersReduced || submitting ? undefined : { scale: 0.975 }}
+                      disabled={submitting !== null}
+                      onClick={() => void fireTelemetry("delivered")}
+                      className="relative flex min-h-[54px] w-full items-center justify-center gap-2.5 overflow-hidden rounded-[13px] bg-ok px-4 py-3 text-[14px] font-semibold text-[#F4F5F0] shadow-[0_6px_18px_rgba(113,143,112,0.3)] transition-opacity hover:opacity-95 disabled:opacity-55"
+                    >
+                      <AnimatePresence>
+                        {deliveredRippleKey > 0 && !prefersReduced && (
+                          <motion.span
+                            key={`gold-burst-${deliveredRippleKey}`}
+                            aria-hidden="true"
+                            initial={{ scale: 0.25, opacity: 0.65 }}
+                            animate={{ scale: 2.8, opacity: 0 }}
+                            exit={{ opacity: 0 }}
+                            transition={{ duration: 0.68, ease: [0.22, 1, 0.36, 1] }}
+                            className="pointer-events-none absolute h-20 w-20 rounded-full bg-[#f7e8ca]/65"
+                          />
+                        )}
+                      </AnimatePresence>
+                      {submitting === "delivered" ? (
+                        <RefreshCw className="relative z-10 h-5 w-5 animate-spin" />
+                      ) : (
+                        <CheckCircle2 className="relative z-10 h-5 w-5" />
+                      )}
+                      <span className="relative z-10">
+                        {submitting === "delivered"
+                          ? "Confirming delivery..."
+                          : "Mark Delivered"}
+                      </span>
+                    </motion.button>
+                  </div>
 
-                  {/* Report Breakdown / Incident with Emergency Pulse Wave */}
+                  {/* Report Breakdown / Incident with Terracotta Shockwave Pulse */}
                   <div className="relative">
                     {!prefersReduced && (
                       <motion.span
                         aria-hidden="true"
                         animate={{
                           scale: submitting === "incident" ? [1, 1.045, 1] : [1, 1.028, 1],
-                          opacity: submitting === "incident" ? [0.6, 0.15, 0.6] : [0.35, 0, 0.35],
+                          opacity: submitting === "incident" ? [0.65, 0.15, 0.65] : [0.35, 0, 0.35],
                         }}
                         transition={{
                           duration: submitting === "incident" ? 0.9 : 2.6,
@@ -727,21 +772,64 @@ function RiderDemoContent() {
                         className="pointer-events-none absolute -inset-1 rounded-[16px] border-2 border-alarm/70"
                       />
                     )}
+                    <AnimatePresence>
+                      {incidentRippleKey > 0 && !prefersReduced && (
+                        <>
+                          <motion.span
+                            key={`alarm-shock-1-${incidentRippleKey}`}
+                            aria-hidden="true"
+                            initial={{ scale: 0.96, opacity: 0.95 }}
+                            animate={{ scale: 1.16, opacity: 0 }}
+                            exit={{ opacity: 0 }}
+                            transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
+                            className="pointer-events-none absolute -inset-1 rounded-[16px] border-2 border-alarm shadow-[0_0_26px_rgba(191,104,82,0.72)]"
+                          />
+                          <motion.span
+                            key={`alarm-shock-2-${incidentRippleKey}`}
+                            aria-hidden="true"
+                            initial={{ scale: 0.98, opacity: 0.78 }}
+                            animate={{ scale: 1.24, opacity: 0 }}
+                            exit={{ opacity: 0 }}
+                            transition={{
+                              duration: 0.85,
+                              delay: 0.1,
+                              ease: [0.22, 1, 0.36, 1],
+                            }}
+                            className="pointer-events-none absolute -inset-1 rounded-[18px] border border-alarm/75 bg-alarm/10"
+                          />
+                        </>
+                      )}
+                    </AnimatePresence>
                     <motion.button
                       type="button"
                       whileTap={prefersReduced || submitting ? undefined : { scale: 0.975 }}
                       disabled={submitting !== null}
                       onClick={() => void fireTelemetry("incident")}
-                      className="relative flex min-h-[58px] w-full items-center justify-center gap-2.5 rounded-[13px] bg-alarm px-4 py-3 text-[14px] font-semibold text-[#F4F5F0] shadow-[0_6px_18px_rgba(191,104,82,0.34)] transition-opacity hover:opacity-95 disabled:opacity-55"
+                      className="relative flex min-h-[58px] w-full items-center justify-center gap-2.5 overflow-hidden rounded-[13px] bg-alarm px-4 py-3 text-[14px] font-semibold text-[#F4F5F0] shadow-[0_6px_18px_rgba(191,104,82,0.34)] transition-opacity hover:opacity-95 disabled:opacity-55"
                     >
+                      <AnimatePresence>
+                        {incidentRippleKey > 0 && !prefersReduced && (
+                          <motion.span
+                            key={`alarm-burst-${incidentRippleKey}`}
+                            aria-hidden="true"
+                            initial={{ scale: 0.25, opacity: 0.55 }}
+                            animate={{ scale: 2.8, opacity: 0 }}
+                            exit={{ opacity: 0 }}
+                            transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
+                            className="pointer-events-none absolute h-20 w-20 rounded-full bg-[#f2ded9]/60"
+                          />
+                        )}
+                      </AnimatePresence>
                       {submitting === "incident" ? (
-                        <RefreshCw className="h-5 w-5 animate-spin" />
+                        <RefreshCw className="relative z-10 h-5 w-5 animate-spin" />
                       ) : (
-                        <ShieldAlert className="h-5 w-5" />
+                        <ShieldAlert className="relative z-10 h-5 w-5" />
                       )}
-                      {submitting === "incident"
-                        ? "Dispatching rescue alert..."
-                        : "Report Breakdown / Incident"}
+                      <span className="relative z-10">
+                        {submitting === "incident"
+                          ? "Dispatching rescue alert..."
+                          : "Report Breakdown / Incident"}
+                      </span>
                     </motion.button>
                   </div>
 

@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { OPS_NAV_ITEMS } from "@/constants";
+import { HeaderHeartbeat } from "@/components/ui/kinetic-primitives";
 import { cn } from "@/lib";
 import { resolveLocalityForPos } from "@/services/simulation/operationalAdapter";
 import { LOCALITY_FILTERS } from "@/services/simulation/scenarios";
@@ -174,6 +175,24 @@ export function OpsHeader({
       wsStatus === "reconnecting" ||
       wsStatus === "connecting" ||
       connectionMode === "connecting");
+
+  const heartbeatTone: "marigold" | "teal" | "alarm" =
+    connectionMode === "connecting" ||
+    wsStatus === "connecting" ||
+    wsStatus === "reconnecting"
+      ? "teal"
+      : activeIncidentCount > 0 &&
+          (!isLiveTicking ||
+            connectionMode !== "backend" ||
+            wsStatus !== "connected")
+        ? "alarm"
+        : "marigold";
+
+  const heartbeatActive =
+    isLiveTicking ||
+    connectionMode === "connecting" ||
+    wsStatus === "connecting" ||
+    wsStatus === "reconnecting";
 
   return (
     <header className="sticky top-0 z-30 border-b border-rule-dark/80 bg-graphite/95 backdrop-blur-md">
@@ -598,14 +617,15 @@ export function OpsHeader({
           {onOpenCopilot && (
             <motion.button
               type="button"
+              whileHover={prefersReducedMotion ? undefined : { y: -1, scale: 1.02 }}
               whileTap={prefersReducedMotion ? undefined : { scale: 0.95 }}
               onClick={onOpenCopilot}
               title="Open Operations Copilot"
               aria-label="Open Operations Copilot"
-              className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-[10px] border border-forest/25 bg-mint px-2.5 text-[12px] font-semibold text-surface shadow-[0_1px_2px_rgba(25,44,38,0.06)] transition-all hover:-translate-y-[1px] hover:bg-forest hover:text-sidebar-ink"
+              className="rf-cta-sheen inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-[10px] border border-forest/25 bg-mint px-2.5 text-[12px] font-semibold text-surface shadow-[0_1px_2px_rgba(25,44,38,0.06)] transition-colors hover:bg-forest hover:text-sidebar-ink"
             >
-              <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-text" />
-              <span className="hidden sm:inline">Copilot</span>
+              <Sparkles className="relative z-10 h-3.5 w-3.5 shrink-0 text-amber-text" />
+              <span className="relative z-10 hidden sm:inline">Copilot</span>
             </motion.button>
           )}
 
@@ -617,7 +637,19 @@ export function OpsHeader({
             aria-label={`${activeIncidentCount} active incidents`}
             title="Open alerts & recovery"
           >
-            <Bell className="h-4 w-4" />
+            <motion.span
+              key={`bell-${activeIncidentCount}`}
+              initial={false}
+              animate={
+                !prefersReducedMotion && activeIncidentCount > 0
+                  ? { rotate: [0, -14, 12, -8, 4, 0] }
+                  : { rotate: 0 }
+              }
+              transition={{ duration: 0.52, ease: [0.22, 1, 0.36, 1] }}
+              className="inline-flex items-center justify-center"
+            >
+              <Bell className="h-4 w-4" />
+            </motion.span>
             <AnimatePresence mode="popLayout">
               {activeIncidentCount > 0 && (
                 <motion.span
@@ -625,18 +657,18 @@ export function OpsHeader({
                   initial={
                     prefersReducedMotion
                       ? { opacity: 1, scale: 1 }
-                      : { opacity: 0, scale: 0.45 }
+                      : { opacity: 0, scale: 0.35, y: -2 }
                   }
-                  animate={{ opacity: 1, scale: 1 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
                   exit={
                     prefersReducedMotion
                       ? { opacity: 0 }
-                      : { opacity: 0, scale: 0.45 }
+                      : { opacity: 0, scale: 0.4 }
                   }
                   transition={
                     prefersReducedMotion
                       ? { duration: 0 }
-                      : { type: "spring", stiffness: 520, damping: 24 }
+                      : { type: "spring", stiffness: 600, damping: 18 }
                   }
                   className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-alarm px-1 text-[10px] font-semibold tabular-nums text-[#F4F5F0] shadow-xs"
                 >
@@ -647,6 +679,7 @@ export function OpsHeader({
           </motion.button>
         </div>
       </div>
+      <HeaderHeartbeat active={heartbeatActive} tone={heartbeatTone} />
     </header>
   );
 }

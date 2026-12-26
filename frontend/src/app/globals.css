@@ -179,6 +179,126 @@ h4 {
   }
 }
 
+/* Kinetic editorial motion keyframes (GPU-composited transform & opacity) */
+@keyframes rf-marquee-x {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes rf-marquee-x-reverse {
+  0% {
+    transform: translate3d(-50%, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes rf-aurora-drift-1 {
+  0%,
+  100% {
+    transform: translate3d(-4%, -3%, 0) scale(1);
+    opacity: 0.72;
+  }
+  33% {
+    transform: translate3d(9%, 6%, 0) scale(1.08);
+    opacity: 0.94;
+  }
+  66% {
+    transform: translate3d(-2%, 10%, 0) scale(0.95);
+    opacity: 0.78;
+  }
+}
+
+@keyframes rf-aurora-drift-2 {
+  0%,
+  100% {
+    transform: translate3d(6%, 4%, 0) scale(1.02);
+    opacity: 0.68;
+  }
+  40% {
+    transform: translate3d(-8%, -5%, 0) scale(1.1);
+    opacity: 0.9;
+  }
+  75% {
+    transform: translate3d(2%, -8%, 0) scale(0.94);
+    opacity: 0.74;
+  }
+}
+
+@keyframes rf-aurora-drift-3 {
+  0%,
+  100% {
+    transform: translate3d(0%, -6%, 0) scale(0.96);
+    opacity: 0.62;
+  }
+  50% {
+    transform: translate3d(7%, 7%, 0) scale(1.09);
+    opacity: 0.88;
+  }
+}
+
+@keyframes rf-shockwave {
+  0% {
+    transform: scale(0.65);
+    opacity: 0.72;
+  }
+  65% {
+    opacity: 0.24;
+  }
+  100% {
+    transform: scale(2.75);
+    opacity: 0;
+  }
+}
+
+@keyframes rf-fiber-flow {
+  0% {
+    transform: translate3d(-110%, 0, 0);
+    opacity: 0;
+  }
+  16% {
+    opacity: 1;
+  }
+  84% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(260%, 0, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes rf-glint-sweep {
+  0% {
+    transform: translate3d(-135%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+  18% {
+    opacity: 1;
+  }
+  82% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(245%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+@keyframes rf-heartbeat-dash {
+  from {
+    stroke-dashoffset: 100;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
 @layer components {
   .rf-shimmer {
     position: relative;
@@ -306,6 +426,157 @@ h4 {
       0 14px 28px -18px rgba(25, 44, 38, 0.22),
       0 4px 10px -6px rgba(25, 44, 38, 0.1);
   }
+
+  /* Marquee edge fade mask and motion helpers */
+  .rf-marquee-mask {
+    mask-image: linear-gradient(
+      90deg,
+      transparent,
+      black 8%,
+      black 92%,
+      transparent
+    );
+    -webkit-mask-image: linear-gradient(
+      90deg,
+      transparent,
+      black 8%,
+      black 92%,
+      transparent
+    );
+  }
+
+  .rf-marquee-x {
+    animation: rf-marquee-x 28s linear infinite;
+    will-change: transform;
+  }
+
+  .rf-marquee-x-reverse {
+    animation: rf-marquee-x-reverse 28s linear infinite;
+    will-change: transform;
+  }
+
+  .rf-aurora-1 {
+    animation: rf-aurora-drift-1 22s ease-in-out infinite;
+    will-change: transform, opacity;
+  }
+
+  .rf-aurora-2 {
+    animation: rf-aurora-drift-2 27s ease-in-out infinite;
+    will-change: transform, opacity;
+  }
+
+  .rf-aurora-3 {
+    animation: rf-aurora-drift-3 31s ease-in-out infinite;
+    will-change: transform, opacity;
+  }
+
+  .rf-shockwave {
+    animation: rf-shockwave 1.9s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+    will-change: transform, opacity;
+  }
+
+  .rf-fiber-flow {
+    position: relative;
+    overflow: hidden;
+  }
+  .rf-fiber-flow::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 42%;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(229, 173, 72, 0.85) 50%,
+      rgba(250, 249, 244, 0.9) 62%,
+      transparent 100%
+    );
+    animation: rf-fiber-flow 2.4s cubic-bezier(0.37, 0, 0.2, 1) infinite;
+    pointer-events: none;
+    will-change: transform, opacity;
+  }
+
+  .rf-heartbeat-dash {
+    animation: rf-heartbeat-dash 3.2s linear infinite;
+  }
+
+  /* Zero-rerender pointer-tracking spotlight card (--mx, --my updated via DOM style) */
+  .rf-spotlight-card {
+    position: relative;
+    isolation: isolate;
+    --mx: 50%;
+    --my: 50%;
+    --rf-spot-color: rgba(229, 173, 72, 0.18);
+    --rf-spot-border: rgba(229, 173, 72, 0.5);
+  }
+  .rf-spotlight-card::before,
+  .rf-spotlight-card::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .rf-spotlight-card::before {
+    padding: 1.25px;
+    background: radial-gradient(
+      260px circle at var(--mx) var(--my),
+      var(--rf-spot-border),
+      transparent 68%
+    );
+    -webkit-mask:
+      linear-gradient(#fff 0 0) content-box,
+      linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    z-index: 2;
+  }
+  .rf-spotlight-card::after {
+    background: radial-gradient(
+      340px circle at var(--mx) var(--my),
+      var(--rf-spot-color),
+      transparent 68%
+    );
+    z-index: 1;
+  }
+  .rf-spotlight-card:hover::before,
+  .rf-spotlight-card:hover::after,
+  .rf-spotlight-card:focus-within::before,
+  .rf-spotlight-card:focus-within::after {
+    opacity: 1;
+  }
+
+  /* Diagonal glossy light sheen across marigold / editorial CTA buttons on hover */
+  .rf-cta-sheen {
+    position: relative;
+    overflow: hidden;
+  }
+  .rf-cta-sheen::after {
+    content: "";
+    position: absolute;
+    inset: -20% 0;
+    width: 55%;
+    background: linear-gradient(
+      108deg,
+      transparent 0%,
+      rgba(255, 250, 232, 0.22) 38%,
+      rgba(255, 255, 255, 0.62) 50%,
+      rgba(255, 244, 210, 0.2) 62%,
+      transparent 100%
+    );
+    transform: translate3d(-135%, 0, 0) skewX(-22deg);
+    opacity: 0;
+    pointer-events: none;
+    will-change: transform, opacity;
+  }
+  .rf-cta-sheen:hover::after,
+  .rf-cta-sheen:focus-visible::after {
+    animation: rf-glint-sweep 780ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
 }
 
 ::-webkit-scrollbar {
@@ -342,8 +613,26 @@ h4 {
   }
   .rf-float,
   .rf-dash-flow,
-  .rf-gradient-border::before {
+  .rf-gradient-border::before,
+  .rf-marquee-x,
+  .rf-marquee-x-reverse,
+  .rf-aurora-1,
+  .rf-aurora-2,
+  .rf-aurora-3,
+  .rf-shockwave,
+  .rf-fiber-flow::after,
+  .rf-heartbeat-dash {
     animation: none !important;
+  }
+  .rf-fiber-flow::after,
+  .rf-cta-sheen::after,
+  .rf-cta-sheen:hover::after,
+  .rf-cta-sheen:focus-visible::after,
+  .rf-spotlight-card::before,
+  .rf-spotlight-card::after {
+    animation: none !important;
+    opacity: 0 !important;
+    transition: none !important;
   }
   .rf-card-elevate:hover,
   .rf-card-elevate:focus-within {

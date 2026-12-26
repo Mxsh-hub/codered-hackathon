@@ -481,7 +481,7 @@ export function OperationsCopilotDrawer({
   const [question, setQuestion] = useState("");
   const [includeBaselineComparison, setIncludeBaselineComparison] =
     useState(true);
-  const [deepExplain, setDeepExplain] = useState(false);
+  const [deepExplain, setDeepExplain] = useState(true);
   const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
   const [photoBase64, setPhotoBase64] = useState<string | null>(null);
   const [photoMimeType, setPhotoMimeType] = useState<string>("image/jpeg");
@@ -695,8 +695,8 @@ export function OperationsCopilotDrawer({
             </button>
             <span className="text-[11px] text-soft-dark">
               {deepExplain
-                ? "deep_explain=true (OpenRouter Nemotron narrative)"
-                : "Fast Decision 2 rubric + deterministic playbook"}
+                ? "Live AI narrative (Gemini 2.5 Flash → OpenRouter Nemotron)"
+                : "Fast Decision 2 rubric + question-aware playbook"}
             </span>
           </div>
         </div>

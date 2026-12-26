@@ -86,6 +86,91 @@ function AnimatedMetricValue({
   );
 }
 
+function TelemetryKpiCell({
+  children,
+  triggerKey,
+  tone = "pulse",
+  index,
+  reducedMotion,
+  className,
+}: {
+  children: React.ReactNode;
+  triggerKey: number;
+  tone?: "pulse" | "ok" | "rain" | "alarm";
+  index: number;
+  reducedMotion: boolean;
+  className?: string;
+}) {
+  const [highlight, setHighlight] = useState(false);
+  const prevKeyRef = useRef(triggerKey);
+
+  useEffect(() => {
+    if (prevKeyRef.current === triggerKey) return;
+    prevKeyRef.current = triggerKey;
+    if (reducedMotion) return;
+    setHighlight(true);
+    const timer = window.setTimeout(() => setHighlight(false), 680);
+    return () => window.clearTimeout(timer);
+  }, [triggerKey, reducedMotion]);
+
+  const toneBorderClass =
+    tone === "alarm"
+      ? "ring-alarm/50 shadow-[0_6px_18px_-10px_rgba(191,104,82,0.45)]"
+      : tone === "ok"
+        ? "ring-ok/50 shadow-[0_6px_18px_-10px_rgba(113,143,112,0.45)]"
+        : tone === "rain"
+          ? "ring-rain/50 shadow-[0_6px_18px_-10px_rgba(71,125,133,0.45)]"
+          : "ring-pulse/60 shadow-[0_6px_18px_-10px_rgba(229,173,72,0.5)]";
+
+  const toneBarColor =
+    tone === "alarm"
+      ? "#bf6852"
+      : tone === "ok"
+        ? "#718f70"
+        : tone === "rain"
+          ? "#477d85"
+          : "#e5ad48";
+
+  return (
+    <motion.div
+      initial={reducedMotion ? { opacity: 1 } : { opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      whileHover={reducedMotion ? undefined : { y: -2 }}
+      transition={
+        reducedMotion
+          ? { duration: 0 }
+          : {
+              opacity: { duration: 0.24, delay: index * 0.04, ease: [0.22, 1, 0.36, 1] },
+              y: { type: "spring", stiffness: 420, damping: 28 },
+            }
+      }
+      className={cn(
+        "group relative min-w-0 rounded-[10px] px-2 py-2 transition-[background-color,box-shadow,border-color] duration-300",
+        !reducedMotion &&
+          "hover:bg-track-dark/70 hover:shadow-[0_10px_22px_-16px_rgba(25,44,38,0.3)]",
+        highlight && !reducedMotion && cn("bg-pulse-wash/30 ring-1", toneBorderClass),
+        className,
+      )}
+    >
+      <AnimatePresence>
+        {highlight && !reducedMotion && (
+          <motion.span
+            key={triggerKey}
+            aria-hidden="true"
+            initial={{ scaleX: 0, opacity: 0.95 }}
+            animate={{ scaleX: 1, opacity: 0 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
+            className="pointer-events-none absolute inset-x-2 top-0 h-[2px] origin-left rounded-full"
+            style={{ backgroundColor: toneBarColor }}
+          />
+        )}
+      </AnimatePresence>
+      {children}
+    </motion.div>
+  );
+}
+
 export function OverviewView({
   onOpenCopilot,
 }: {
@@ -299,7 +384,13 @@ export function OverviewView({
             <ProvenanceBadge provenance={dataProvenance} />
           </div>
           <div className="grid grid-cols-2 gap-x-4 gap-y-4 sm:grid-cols-3 md:grid-cols-5 md:gap-x-0 md:gap-y-0 md:divide-x md:divide-rule-dark/80">
-            <div className="min-w-0 md:pr-3 xl:pr-5">
+            <TelemetryKpiCell
+              triggerKey={kpis.activeOrdersCount}
+              tone="pulse"
+              index={0}
+              reducedMotion={shouldReduceMotion}
+              className="md:px-3 xl:px-4"
+            >
               <p className="text-[12.5px] text-soft-dark xl:text-[13px]">
                 Active orders
               </p>
@@ -313,9 +404,15 @@ export function OverviewView({
                   in flight
                 </span>
               </div>
-            </div>
+            </TelemetryKpiCell>
 
-            <div className="min-w-0 md:px-3 xl:px-5">
+            <TelemetryKpiCell
+              triggerKey={kpis.activeRidersCount}
+              tone="rain"
+              index={1}
+              reducedMotion={shouldReduceMotion}
+              className="md:px-3 xl:px-5"
+            >
               <p className="text-[12.5px] text-soft-dark xl:text-[13px]">
                 Active riders
               </p>
@@ -329,9 +426,15 @@ export function OverviewView({
                   / {kpis.totalRiders}
                 </span>
               </div>
-            </div>
+            </TelemetryKpiCell>
 
-            <div className="min-w-0 md:px-3 xl:px-5">
+            <TelemetryKpiCell
+              triggerKey={kpis.completedDeliveries}
+              tone="ok"
+              index={2}
+              reducedMotion={shouldReduceMotion}
+              className="md:px-3 xl:px-5"
+            >
               <p className="text-[12.5px] text-soft-dark xl:text-[13px]">
                 Completed today
               </p>
@@ -351,9 +454,15 @@ export function OverviewView({
                   vs {baselineKpis.withinSlaPct.toFixed(1)}% baseline SLA
                 </p>
               )}
-            </div>
+            </TelemetryKpiCell>
 
-            <div className="min-w-0 md:px-3 xl:px-5">
+            <TelemetryKpiCell
+              triggerKey={kpis.pendingOrders}
+              tone="pulse"
+              index={3}
+              reducedMotion={shouldReduceMotion}
+              className="md:px-3 xl:px-5"
+            >
               <p className="text-[12.5px] text-soft-dark xl:text-[13px]">
                 Pending pick queue
               </p>
@@ -367,9 +476,15 @@ export function OverviewView({
                   waiting
                 </span>
               </div>
-            </div>
+            </TelemetryKpiCell>
 
-            <div className="col-span-2 min-w-0 sm:col-span-1 md:pl-3 xl:pl-5">
+            <TelemetryKpiCell
+              triggerKey={kpis.atRiskOrders}
+              tone={kpis.atRiskOrders > 0 ? "alarm" : "ok"}
+              index={4}
+              reducedMotion={shouldReduceMotion}
+              className="col-span-2 sm:col-span-1 md:px-3 xl:px-4"
+            >
               <p className="text-[12.5px] text-soft-dark xl:text-[13px]">
                 Orders at risk
               </p>
@@ -386,7 +501,7 @@ export function OverviewView({
                   SLA watch
                 </span>
               </div>
-            </div>
+            </TelemetryKpiCell>
           </div>
         </div>
       </motion.section>
@@ -488,14 +603,16 @@ export function OverviewView({
               >
                 <RotateCcw className="h-3.5 w-3.5" />
               </button>
-              <button
+              <motion.button
                 type="button"
+                whileHover={shouldReduceMotion ? undefined : { y: -1.5, scale: 1.02 }}
+                whileTap={shouldReduceMotion ? undefined : { scale: 0.96 }}
                 onClick={() => setActiveSection("live-operations")}
-                className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[9px] bg-pulse px-3 text-[12px] font-semibold text-ink shadow-[0_1px_2px_rgba(25,44,38,0.1)] transition-all hover:-translate-y-[1px] hover:bg-pulse-deep hover:text-[#F4F5F0]"
+                className="rf-cta-sheen inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[9px] bg-pulse px-3 text-[12px] font-semibold text-ink shadow-[0_3px_10px_rgba(229,173,72,0.34)] transition-colors hover:bg-pulse-deep hover:text-[#F4F5F0]"
               >
                 <Compass className="h-3.5 w-3.5" />
                 Live map
-              </button>
+              </motion.button>
             </div>
           </div>
 
@@ -668,20 +785,32 @@ export function OverviewView({
                   initial={
                     shouldReduceMotion
                       ? { opacity: 1 }
-                      : { opacity: 0, y: 8 }
+                      : { opacity: 0, y: 12, scale: 0.96 }
                   }
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{
-                    duration: shouldReduceMotion ? 0 : 0.26,
-                    delay: shouldReduceMotion ? 0 : 0.14 + idx * 0.04,
-                    ease: [0.22, 1, 0.36, 1],
-                  }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  whileHover={
+                    shouldReduceMotion ? undefined : { y: -3, scale: 1.025 }
+                  }
                   whileTap={shouldReduceMotion ? undefined : { scale: 0.97 }}
+                  transition={
+                    shouldReduceMotion
+                      ? { duration: 0 }
+                      : {
+                          type: "spring",
+                          stiffness: 380,
+                          damping: 24,
+                          delay: 0.14 + idx * 0.045,
+                        }
+                  }
                   onClick={() => {
                     setSelectedStoreId(st.id);
                     setActiveSection("dark-stores");
                   }}
-                  className="rounded-[10px] border border-rule-dark/80 bg-panel-dark/80 p-2 text-left transition-[transform,background-color,border-color,box-shadow] duration-200 hover:-translate-y-0.5 hover:border-forest/35 hover:bg-panel-dark hover:shadow-[0_6px_14px_rgba(25,44,38,0.08)]"
+                  className={cn(
+                    "rounded-[10px] border border-rule-dark/80 bg-panel-dark/85 p-2 text-left transition-[background-color,border-color,box-shadow] duration-200 hover:border-forest/40 hover:bg-panel-dark hover:shadow-[0_8px_18px_-6px_rgba(25,44,38,0.16)]",
+                    st.stockoutActive && "border-alarm/40",
+                    !st.stockoutActive && pct >= 85 && "border-pulse/50",
+                  )}
                 >
                   <div className="flex items-center justify-between text-[11px] font-semibold text-surface">
                     <span>{st.code}</span>
@@ -709,9 +838,9 @@ export function OverviewView({
                       className={cn(
                         "h-full rounded-full",
                         st.stockoutActive
-                          ? "bg-alarm"
+                          ? "bg-alarm shadow-[0_0_8px_rgba(191,104,82,0.55)]"
                           : pct >= 85
-                            ? "bg-pulse"
+                            ? "bg-pulse shadow-[0_0_8px_rgba(229,173,72,0.5)]"
                             : "bg-ok",
                       )}
                     />
@@ -851,7 +980,20 @@ export function OverviewView({
               >
                 <div className="flex items-center justify-between text-[12px] text-soft-dark">
                   <span>Active alerts</span>
-                  <span className="h-2 w-2 rounded-full bg-alarm" />
+                  <span className="relative flex h-2 w-2 items-center justify-center">
+                    {!shouldReduceMotion && networkHealth.activeIncidents > 0 && (
+                      <span
+                        className="absolute inline-flex h-full w-full animate-ping rounded-full bg-alarm opacity-70"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span
+                      className={cn(
+                        "relative inline-flex h-2 w-2 rounded-full",
+                        networkHealth.activeIncidents > 0 ? "bg-alarm" : "bg-ok",
+                      )}
+                    />
+                  </span>
                 </div>
                 <p className="mt-1 font-display text-[20px] font-semibold tabular-nums text-surface">
                   <AnimatedMetricValue
@@ -895,11 +1037,18 @@ export function OverviewView({
                     }}
                     className="flex items-start gap-2.5 rounded-[10px] border border-rule-dark/80 bg-track-dark/70 px-3 py-2 transition-[transform,border-color,box-shadow,background-color] duration-200 hover:-translate-y-0.5 hover:border-forest/35 hover:bg-track-dark hover:shadow-[0_6px_14px_rgba(25,44,38,0.06)]"
                   >
-                    <span className="relative mt-1.5 flex h-2 w-2 shrink-0 items-center justify-center">
-                      {!shouldReduceMotion && inc.severity === "Critical" && (
-                        <span
-                          className="absolute inline-flex h-full w-full animate-ping rounded-full bg-alarm opacity-60"
+                    <span className="relative mt-1.5 flex h-2.5 w-2.5 shrink-0 items-center justify-center">
+                      {!shouldReduceMotion && inc.status === "Active" && (
+                        <motion.span
                           aria-hidden="true"
+                          initial={{ scale: 0.85, opacity: 0.7 }}
+                          animate={{ scale: 2.35, opacity: 0 }}
+                          transition={{
+                            duration: inc.severity === "Critical" ? 1.55 : 2.15,
+                            repeat: Infinity,
+                            ease: [0.22, 1, 0.36, 1],
+                          }}
+                          className={cn("absolute inline-flex h-full w-full rounded-full", dotTone)}
                         />
                       )}
                       <span

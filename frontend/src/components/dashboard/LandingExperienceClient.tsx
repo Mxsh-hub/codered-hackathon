@@ -1,268 +1,255 @@
 "use client";
 
 import Link from "next/link";
-import { AnimatePresence, MotionConfig, motion, useReducedMotion } from "framer-motion";
 import {
-  Activity,
-  ArrowRight,
-  Bike,
-  CircleCheck,
-  LayoutDashboard,
-  MapPin,
-  Package,
-  Route,
-  ScanBarcode,
-  ShoppingBag,
-  Store,
-  TriangleAlert,
-} from "lucide-react";
-import { useEffect, useState } from "react";
+  MotionConfig,
+  motion,
+  useMotionValueEvent,
+  useReducedMotion,
+  useScroll,
+  useSpring,
+  useTransform,
+} from "framer-motion";
+import { ArrowRight } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { LandingHeader } from "@/components/layout/LandingHeader";
+import {
+  AmbientMeshBackdrop,
+  InfiniteMarquee,
+  KineticCursor,
+  KineticTextReveal,
+  MagneticButton,
+} from "@/components/ui/kinetic-primitives";
+import {
+  AnimatedNumber,
+  PulseBeacon,
+  ScrollProgressBar,
+} from "@/components/ui/motion-primitives";
 import { APP_FULL_NAME, APP_NAME } from "@/constants";
 import { HeroCityDiorama3D } from "./HeroCityDiorama3D";
 import { LandingCapabilities } from "./LandingCapabilities";
+import { ScrollStorySection } from "./ScrollStorySection";
 import styles from "./Landing.module.css";
 
-function RiderGlyph() {
-  return (
-    <svg
-      viewBox="0 0 80 64"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path opacity=".45" d="M12 25h13M3 34h17M9 43h7" />
-      <circle cx="30" cy="52" r="7" />
-      <circle cx="66" cy="52" r="7" />
-      <path
-        d="M20 47q3-12 14-12h9l4 12h8l4-16-3-5h7l3 13q6 1 9 7-15-5-18 6L20 49Z"
-        fill="var(--paper)"
-      />
-      <path
-        d="M32 34q4-14 13-17l7 8 9 1-1 4-12-1-5-4-3 7 9 4 2 11h-6l-2-8-11-3Z"
-        fill="var(--mint)"
-      />
-      <circle cx="52" cy="13" r="5" />
-      <path d="M46 15a7 7 0 1 1 13-5h-8v5Z" fill="var(--pulse)" stroke="var(--pulse)" />
-    </svg>
-  );
-}
+const EASE_OUT: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
-interface RecoveryStep {
-  code: string;
-  title: string;
-  detail: string;
-  summary: string;
-  latency: string;
-  engine: string;
-  outcome: string;
-  icon: React.ReactNode;
-}
-
-const RECOVERY_STEPS: RecoveryStep[] = [
-  {
-    code: "01",
-    title: "Item stockout",
-    detail: "detected",
-    summary:
-      "Bin-level telemetry flags an A-SKU depletion at DS-1 Koramangala before the picker walks down the aisle.",
-    latency: "< 18 ms signal",
-    engine: "Inventory Sentinel",
-    outcome: "Zero wasted pick time",
-    icon: (
-      <>
-        <Package />
-        <TriangleAlert />
-      </>
-    ),
-  },
-  {
-    code: "02",
-    title: "Alternate",
-    detail: "dark store selected",
-    summary:
-      "Scores neighbouring hubs DS-2 through DS-5 on live inventory, cold-chain thermal headroom and road distance.",
-    latency: "O(1) failover",
-    engine: "Failover Store Router",
-    outcome: "DS-2 HSR selected instantly",
-    icon: (
-      <>
-        <Store />
-        <MapPin />
-      </>
-    ),
-  },
-  {
-    code: "03",
-    title: "Orders",
-    detail: "re-routed",
-    summary:
-      "Active baskets shift smoothly into DS-2’s next FEFO pick wave while preserving customer promise intervals.",
-    latency: "3.3 ms tick",
-    engine: "Wave Graph Rerouter",
-    outcome: "Conformal ETA updated live",
-    icon: <Route />,
-  },
-  {
-    code: "04",
-    title: "Rider",
-    detail: "reassigned",
-    summary:
-      "Nearest available EV rider locks onto the new hub coordinates with turn-by-turn weather-adjusted routing.",
-    latency: "Live telemetry",
-    engine: "EV Fleet Dispatch",
-    outcome: "Minimal deadhead miles",
-    icon: <RiderGlyph />,
-  },
-  {
-    code: "05",
-    title: "Delivery",
-    detail: "restored",
-    summary:
-      "Customer receives a verified, cold-chain-safe drop-off with no order cancellation and full SLA transparency.",
-    latency: "SLA protected",
-    engine: "Conformal ETA Tracker",
-    outcome: "Network back in balance",
-    icon: (
-      <>
-        <Package />
-        <CircleCheck />
-      </>
-    ),
-  },
+const MARQUEE_TOP = [
+  "HIGHS MILP SOLVER · 3.3ms",
+  "CONFORMAL 80% CI",
+  "O(1) SKU FAILOVER",
+  "HAWKES BURST λ(t)",
+  "≤18 km/h MONSOON CAP",
+  "FROZEN -18°C ≤8m",
 ];
 
-const HERO_METRICS = [
-  { value: "5", label: "dark store hubs" },
-  { value: "< 10 min", label: "target SLA" },
-  { value: "3.3 ms", label: "dispatch tick" },
-  { value: "O(1)", label: "failover swaps" },
+const MARQUEE_BOTTOM = [
+  "MCP 2026-07-28",
+  "MULTI-CITY TWIN",
+  "5 DARK STORE HUBS",
+  "GLASS-BOX ENGINE X-RAY",
+  "FEFO PICK CAPACITY",
+  "LIVE EV DISPATCH",
 ];
 
 const SURFACES = [
   {
+    code: "01",
     href: "/ops",
     route: "/ops",
-    title: "Control Tower",
-    description:
-      "Command Bengaluru operations with live maps, alerts, fleet health and scenario simulations.",
+    title: "Operations Control Tower",
     tag: "Operations desk",
-    accent: "amber" as const,
-    Icon: LayoutDashboard,
+    description:
+      "Command live Bengaluru maps, incident queues, fleet health and scenario simulations.",
+    sweep: "amber" as const,
   },
   {
+    code: "02",
+    href: "/ops?tab=engine-xray",
+    route: "/ops?tab=engine-xray",
+    title: "Engine X-Ray",
+    tag: "Glass-box solver",
+    description:
+      "Inspect MILP dispatch ticks, Hawkes demand bursts, safety caps and conformal ETA bands.",
+    sweep: "teal" as const,
+  },
+  {
+    code: "03",
     href: "/order",
     route: "/order",
     title: "Customer Checkout",
-    description:
-      "Interactive cart with live conformal ETA bands, flex nudges and instant O(1) SKU substitution.",
     tag: "Live shopper flow",
-    accent: "mint" as const,
-    Icon: ShoppingBag,
+    description:
+      "Interactive cart with live conformal ETA windows, flex nudges and O(1) SKU substitution.",
+    sweep: "mint" as const,
   },
   {
+    code: "04",
     href: "/rider",
     route: "/rider",
     title: "Rider PWA",
-    description:
-      "Active trip monitor, SLA countdown ring, delivery telemetry and one-tap breakdown rescue.",
     tag: "Field courier app",
-    accent: "teal" as const,
-    Icon: Bike,
+    description:
+      "Active trip monitor, SLA countdown ring, weather-adjusted telemetry and breakdown rescue.",
+    sweep: "rain" as const,
   },
   {
+    code: "05",
     href: "/picker",
     route: "/picker",
     title: "Picker Handheld",
+    tag: "Dark-store terminal",
     description:
       "JIT and FEFO bay queues, frozen -18°C thermal-cap guards and near-expiry bundle nudges.",
-    tag: "Dark-store terminal",
-    accent: "ivory" as const,
-    Icon: ScanBarcode,
+    sweep: "ivory" as const,
   },
 ];
 
-const EASE_OUT: [number, number, number, number] = [0.22, 1, 0.36, 1];
-
 export function LandingExperienceClient() {
   const reduced = Boolean(useReducedMotion());
-  const [activeStep, setActiveStep] = useState(0);
-  const [isPaused, setIsPaused] = useState(false);
+  const heroRef = useRef<HTMLElement>(null);
+  const footerStageRef = useRef<HTMLElement>(null);
 
+  const [metricsMounted, setMetricsMounted] = useState(false);
+  const [heroScroll, setHeroScroll] = useState(0);
+
+  // Trigger smooth hero metric count-up on mount
   useEffect(() => {
-    if (reduced || isPaused) return;
-    const id = window.setInterval(() => {
-      setActiveStep((prev) => (prev + 1) % RECOVERY_STEPS.length);
-    }, 2800);
-    return () => window.clearInterval(id);
-  }, [reduced, isPaused]);
+    const id = window.requestAnimationFrame(() => setMetricsMounted(true));
+    return () => window.cancelAnimationFrame(id);
+  }, []);
 
-  const currentStep = RECOVERY_STEPS[activeStep];
-  const progressPct = (activeStep / (RECOVERY_STEPS.length - 1)) * 100;
+  // Scroll-driven 3D diorama dolly & rotation
+  const { scrollYProgress: heroRawProgress } = useScroll({
+    target: heroRef,
+    offset: ["start start", "end start"],
+  });
+  const heroSmooth = useSpring(heroRawProgress, {
+    stiffness: 180,
+    damping: 28,
+    restDelta: 0.002,
+  });
+
+  useMotionValueEvent(heroSmooth, "change", (latest) => {
+    if (reduced) return;
+    const rounded = Math.round(Math.max(0, Math.min(1, latest)) * 200) / 200;
+    setHeroScroll((prev) => (prev === rounded ? prev : rounded));
+  });
+
+  const dioramaParallaxY = useTransform(heroSmooth, [0, 1], [0, -34]);
+  const coordParallaxY = useTransform(heroSmooth, [0, 1], [0, -48]);
+  const scrollCueOpacity = useTransform(heroRawProgress, [0, 0.14], [1, 0]);
+
+  // Footer massive watermark scroll parallax
+  const { scrollYProgress: footerRawProgress } = useScroll({
+    target: footerStageRef,
+    offset: ["start end", "end end"],
+  });
+  const footerSmooth = useSpring(footerRawProgress, {
+    stiffness: 150,
+    damping: 26,
+  });
+  const watermarkX = useTransform(footerSmooth, [0, 1], [-46, 22]);
+  const watermarkY = useTransform(footerSmooth, [0, 1], [34, 0]);
 
   return (
     <MotionConfig reducedMotion="user">
       <div className={styles.landing}>
+        <KineticCursor />
+        <ScrollProgressBar />
         <LandingHeader />
 
         <main>
-          {/* HERO */}
-          <section className={styles.hero}>
-            <div className={styles.wrap}>
+          {/* EXPANSIVE HERO STAGE */}
+          <section ref={heroRef} className={styles.hero}>
+            <AmbientMeshBackdrop variant="light" />
+            <div className={styles.heroDotGrid} aria-hidden="true" />
+            <motion.span
+              className={styles.heroCoord}
+              aria-hidden="true"
+              style={reduced ? undefined : { y: coordParallaxY }}
+            >
+              12.9352° N · 77.6245° E · BLR-SE
+            </motion.span>
+
+            <div className={styles.heroWrap}>
               <div className={styles.heroGrid}>
                 <div className={styles.copy}>
                   <motion.div
                     className={styles.heroEyebrow}
                     initial={reduced ? false : { opacity: 0, y: 12 }}
                     animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.45, ease: EASE_OUT }}
+                    transition={{ duration: 0.48, ease: EASE_OUT }}
                   >
-                    <Activity size={13} aria-hidden="true" />
+                    <PulseBeacon tone="ok" size="sm" />
                     <span>SE Bengaluru Quick-Commerce Network</span>
+                    <span className={styles.heroEyebrowSep} aria-hidden="true" />
+                    <span className={styles.heroEyebrowLive}>Live Twin</span>
                   </motion.div>
 
-                  <motion.h1
-                    className={styles.heroTitle}
-                    initial={reduced ? false : { opacity: 0, y: 18 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.58, delay: 0.06, ease: EASE_OUT }}
-                  >
-                    Smarter decisions.
-                    <br />
-                    Smoother{" "}
-                    <span className={styles.heroUnderlineWrap}>
-                      deliveries.
-                      <svg
-                        viewBox="0 0 260 26"
-                        className={styles.heroUnderlineSvg}
-                        aria-hidden="true"
-                      >
-                        <motion.path
-                          d="M6 19 Q122 -2 254 11"
-                          stroke="var(--pulse)"
-                          strokeWidth="8.5"
-                          strokeLinecap="round"
-                          fill="none"
-                          initial={reduced ? { pathLength: 1 } : { pathLength: 0 }}
-                          animate={{ pathLength: 1 }}
-                          transition={{
-                            duration: reduced ? 0 : 0.85,
-                            delay: reduced ? 0 : 0.42,
-                            ease: EASE_OUT,
-                          }}
-                        />
-                      </svg>
+                  <h1 className={styles.heroTitle}>
+                    <span className={styles.heroTitleLine}>
+                      <KineticTextReveal text="Smarter decisions." />
                     </span>
-                  </motion.h1>
+                    <span className={styles.heroTitleSecond}>
+                      <KineticTextReveal text="Smoother" delay={0.14} />{" "}
+                      <span className={styles.heroUnderlineWrap}>
+                        <KineticTextReveal text="deliveries." delay={0.22} />
+                        <svg
+                          viewBox="0 0 280 28"
+                          className={styles.heroUnderlineSvg}
+                          aria-hidden="true"
+                        >
+                          <defs>
+                            <filter id="rfBrushGlow" x="-15%" y="-80%" width="130%" height="260%">
+                              <feGaussianBlur stdDeviation="3.4" result="blur" />
+                              <feMerge>
+                                <feMergeNode in="blur" />
+                                <feMergeNode in="SourceGraphic" />
+                              </feMerge>
+                            </filter>
+                          </defs>
+                          {/* Soft luminous aura underline */}
+                          <motion.path
+                            d="M5 20 Q130 0 275 11"
+                            stroke="#f5c869"
+                            strokeWidth="12"
+                            strokeOpacity="0.48"
+                            strokeLinecap="round"
+                            fill="none"
+                            filter="url(#rfBrushGlow)"
+                            initial={reduced ? { pathLength: 1 } : { pathLength: 0 }}
+                            animate={{ pathLength: 1 }}
+                            transition={{
+                              duration: reduced ? 0 : 0.92,
+                              delay: reduced ? 0 : 0.48,
+                              ease: EASE_OUT,
+                            }}
+                          />
+                          {/* Crisp marigold foreground stroke */}
+                          <motion.path
+                            d="M5 20 Q130 0 275 11"
+                            stroke="#e5ad48"
+                            strokeWidth="7.5"
+                            strokeLinecap="round"
+                            fill="none"
+                            initial={reduced ? { pathLength: 1 } : { pathLength: 0 }}
+                            animate={{ pathLength: 1 }}
+                            transition={{
+                              duration: reduced ? 0 : 0.85,
+                              delay: reduced ? 0 : 0.5,
+                              ease: EASE_OUT,
+                            }}
+                          />
+                        </svg>
+                      </span>
+                    </span>
+                  </h1>
 
                   <motion.p
                     className={styles.heroSub}
                     initial={reduced ? false : { opacity: 0, y: 16 }}
                     animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.52, delay: 0.16, ease: EASE_OUT }}
+                    transition={{ duration: 0.54, delay: 0.24, ease: EASE_OUT }}
                   >
                     {APP_NAME} brings stores, riders and deliveries together in one
                     intelligent operational network.
@@ -272,13 +259,23 @@ export function LandingExperienceClient() {
                     className={styles.heroCtas}
                     initial={reduced ? false : { opacity: 0, y: 16 }}
                     animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.5, delay: 0.24, ease: EASE_OUT }}
+                    transition={{ duration: 0.52, delay: 0.34, ease: EASE_OUT }}
                   >
-                    <Link href="/ops" className={styles.ctaPrimary}>
-                      Launch Control Tower
-                      <ArrowRight size={18} className={styles.ctaArrow} aria-hidden="true" />
-                    </Link>
-                    <Link href="/order" className={styles.ctaSecondary}>
+                    <MagneticButton>
+                      <Link
+                        href="/ops"
+                        className={`${styles.ctaPrimary} rf-cta-sheen`}
+                        data-cursor="LAUNCH"
+                      >
+                        Launch Control Tower
+                        <ArrowRight size={18} className={styles.ctaArrow} aria-hidden="true" />
+                      </Link>
+                    </MagneticButton>
+                    <Link
+                      href="/order"
+                      className={styles.ctaSecondary}
+                      data-cursor="DEMO"
+                    >
                       Try Live Checkout
                     </Link>
                   </motion.div>
@@ -288,198 +285,171 @@ export function LandingExperienceClient() {
                     aria-label="System performance profile"
                     initial={reduced ? false : { opacity: 0, y: 14 }}
                     animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.5, delay: 0.34, ease: EASE_OUT }}
+                    transition={{ duration: 0.52, delay: 0.44, ease: EASE_OUT }}
                   >
-                    {HERO_METRICS.map((item) => (
-                      <div key={item.label} className={styles.heroMetricItem}>
-                        <dt className={styles.heroMetricLabel}>{item.label}</dt>
-                        <dd className={styles.heroMetricValue}>{item.value}</dd>
-                      </div>
-                    ))}
+                    <div className={styles.heroMetricItem}>
+                      <dt className={styles.heroMetricLabel}>dark store hubs</dt>
+                      <dd className={styles.heroMetricValue}>
+                        <AnimatedNumber
+                          value={metricsMounted || reduced ? 5 : 0}
+                          flashTone="none"
+                        />
+                      </dd>
+                    </div>
+                    <div className={styles.heroMetricItem}>
+                      <dt className={styles.heroMetricLabel}>target SLA</dt>
+                      <dd className={styles.heroMetricValue}>
+                        <span>&lt;</span>
+                        <AnimatedNumber
+                          value={metricsMounted || reduced ? 10 : 0}
+                          flashTone="none"
+                        />
+                        <span className={styles.heroMetricUnit}>min</span>
+                      </dd>
+                    </div>
+                    <div className={styles.heroMetricItem}>
+                      <dt className={styles.heroMetricLabel}>dispatch tick</dt>
+                      <dd className={styles.heroMetricValue}>
+                        <AnimatedNumber
+                          value={metricsMounted || reduced ? 3.3 : 0}
+                          decimals={1}
+                          flashTone="none"
+                        />
+                        <span className={styles.heroMetricUnit}>ms</span>
+                      </dd>
+                    </div>
+                    <div className={styles.heroMetricItem}>
+                      <dt className={styles.heroMetricLabel}>failover swaps</dt>
+                      <dd className={styles.heroMetricValue}>O(1)</dd>
+                    </div>
                   </motion.dl>
                 </div>
 
                 <motion.div
                   className={styles.heroVisual}
-                  initial={reduced ? false : { opacity: 0, scale: 0.97, y: 14 }}
+                  initial={reduced ? false : { opacity: 0, scale: 0.96, y: 18 }}
                   animate={{ opacity: 1, scale: 1, y: 0 }}
-                  transition={{ duration: 0.72, delay: 0.12, ease: EASE_OUT }}
+                  transition={{ duration: 0.78, delay: 0.14, ease: EASE_OUT }}
+                  style={reduced ? undefined : { y: dioramaParallaxY }}
                 >
-                  <HeroCityDiorama3D />
+                  <HeroCityDiorama3D scrollProgress={heroScroll} />
                 </motion.div>
               </div>
             </div>
+
+            <motion.div
+              className={styles.heroScrollCue}
+              aria-hidden="true"
+              style={reduced ? undefined : { opacity: scrollCueOpacity }}
+            >
+              <span>Scroll</span>
+              <span className={styles.heroScrollLine} />
+            </motion.div>
           </section>
 
-          {/* APPROACH / INTERACTIVE RECOVERY PIPELINE */}
-          <section
-            id="approach"
-            className={styles.approach}
-            onMouseEnter={() => setIsPaused(true)}
-            onMouseLeave={() => setIsPaused(false)}
-          >
-            <div className={styles.wrap}>
-              <h2 className={styles.approachHeading}>
-                One order. A coordinated network.
-              </h2>
-              <p className={styles.approachSub}>
-                How {APP_NAME} keeps urban deliveries running smoothly — select any
-                stage to inspect the recovery handoff.
-              </p>
-
-              <div className={styles.pipelineWrap}>
-                {/* Connector tracks (desktop horizontal) */}
-                <div className={styles.pipelineTrack} aria-hidden="true">
-                  <div className={styles.pipelineTrackDash} />
-                  <motion.div
-                    className={styles.pipelineTrackActive}
-                    animate={{ scaleX: progressPct / 100 }}
-                    transition={{ duration: reduced ? 0 : 0.48, ease: EASE_OUT }}
-                  />
-                </div>
-
-                <ol className={styles.steps}>
-                  {RECOVERY_STEPS.map((step, index) => {
-                    const isActive = index === activeStep;
-                    const isCompleted = index < activeStep;
-                    return (
-                      <li key={step.code} className={styles.stepItem}>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActiveStep(index);
-                            setIsPaused(true);
-                          }}
-                          onFocus={() => setActiveStep(index)}
-                          aria-pressed={isActive}
-                          className={`${styles.stepBtn} ${
-                            isActive ? styles.stepBtnActive : ""
-                          } ${isCompleted ? styles.stepBtnDone : ""}`}
-                        >
-                          <span className={styles.stepIndex} aria-hidden="true">
-                            {step.code}
-                          </span>
-                          <span className={styles.stepIconBox} aria-hidden="true">
-                            {step.icon}
-                          </span>
-                          <strong className={styles.stepTitle}>
-                            {step.title}
-                            <br />
-                            {step.detail}
-                          </strong>
-                          <span className={styles.stepNodeDot} aria-hidden="true" />
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ol>
-              </div>
-
-              {/* Animated Stage Detail Card */}
-              <div className={styles.stepDetailShell} aria-live="polite">
-                <AnimatePresence mode="wait">
-                  <motion.div
-                    key={currentStep.code}
-                    className={styles.stepDetailCard}
-                    initial={reduced ? { opacity: 1 } : { opacity: 0, y: 10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={reduced ? { opacity: 1 } : { opacity: 0, y: -8 }}
-                    transition={{ duration: reduced ? 0 : 0.28, ease: EASE_OUT }}
-                  >
-                    <div className={styles.stepDetailMain}>
-                      <span className={styles.stepDetailTag}>
-                        Step {currentStep.code} · {currentStep.title} {currentStep.detail}
-                      </span>
-                      <p className={styles.stepDetailText}>{currentStep.summary}</p>
-                    </div>
-
-                    <div className={styles.stepDetailMeta}>
-                      <div className={styles.stepMetaPill}>
-                        <small>Target latency</small>
-                        <b>{currentStep.latency}</b>
-                      </div>
-                      <div className={styles.stepMetaPill}>
-                        <small>Engine module</small>
-                        <b>{currentStep.engine}</b>
-                      </div>
-                      <div className={`${styles.stepMetaPill} ${styles.stepMetaPillOk}`}>
-                        <small>Network outcome</small>
-                        <b>{currentStep.outcome}</b>
-                      </div>
-                    </div>
-                  </motion.div>
-                </AnimatePresence>
-
-                <div className={styles.stepDotsRow} role="tablist" aria-label="Select pipeline step">
-                  {RECOVERY_STEPS.map((step, i) => (
-                    <button
-                      key={step.code}
-                      type="button"
-                      role="tab"
-                      aria-selected={i === activeStep}
-                      aria-label={`Inspect step ${step.code}: ${step.title} ${step.detail}`}
-                      className={`${styles.stepDotBtn} ${
-                        i === activeStep ? styles.stepDotBtnActive : ""
-                      }`}
-                      onClick={() => {
-                        setActiveStep(i);
-                        setIsPaused(true);
-                      }}
-                    />
+          {/* DUAL-ROW KINETIC MARQUEE RIBBON */}
+          <div className={styles.marqueeStage} aria-label="Engine architecture capabilities">
+            <div className={styles.marqueeTilt}>
+              <div className={styles.marqueeRowDark}>
+                <InfiniteMarquee
+                  speedSec={32}
+                  items={MARQUEE_TOP.map((label) => (
+                    <span key={label} className={styles.marqueeItem}>
+                      <span>{label}</span>
+                      <span className={styles.marqueeSepDark} aria-hidden="true" />
+                    </span>
                   ))}
-                </div>
+                />
+              </div>
+              <div className={styles.marqueeRowGold}>
+                <InfiniteMarquee
+                  speedSec={28}
+                  reverse
+                  items={MARQUEE_BOTTOM.map((label) => (
+                    <span key={label} className={styles.marqueeItem}>
+                      <span>{label}</span>
+                      <span className={styles.marqueeSepGold} aria-hidden="true" />
+                    </span>
+                  ))}
+                />
               </div>
             </div>
-          </section>
+          </div>
 
-          {/* CAPABILITIES BENTO */}
+          {/* PINNED THEATRICAL SCROLLYTELLING CITY MORPH */}
+          <div id="approach" className={styles.approachAnchor}>
+            <ScrollStorySection />
+          </div>
+
+          {/* INTERACTIVE SPOTLIGHT CAPABILITIES BENTO */}
           <LandingCapabilities />
 
-          {/* EXPLORE EVERY SURFACE — DEEP FOREST SHOWCASE BAND & FOOTER */}
-          <section id="surfaces" className={styles.surfaces}>
-            <div className={styles.surfacesGlow} aria-hidden="true" />
+          {/* CINEMATIC LAUNCHPAD & PARALLAX WATERMARK FOOTER */}
+          <section
+            ref={footerStageRef}
+            id="surfaces"
+            className={styles.surfaces}
+          >
+            <div className={styles.surfacesGlowA} aria-hidden="true" />
+            <div className={styles.surfacesGlowB} aria-hidden="true" />
+
             <div className={styles.wrap}>
               <div className={styles.surfacesHead}>
                 <div>
-                  <p className={styles.surfacesEyebrow}>Interactive workspaces</p>
+                  <p className={styles.surfacesEyebrow}>
+                    <PulseBeacon tone="pulse" size="xs" />
+                    Interactive workspaces
+                  </p>
                   <h2 className={styles.surfacesHeading}>
                     {`Explore every surface of ${APP_NAME}.`}
                   </h2>
                 </div>
                 <p className={styles.surfacesSub}>
-                  Jump directly into the live command center or test how shoppers,
-                  riders and pickers stay synchronized in real time.
+                  Step straight into the live command tower, inspect every solver
+                  constraint, or test how shoppers, riders and pickers stay
+                  synchronized in real time.
                 </p>
               </div>
 
-              <div className={styles.surfacesGrid}>
-                {SURFACES.map(({ href, route, title, description, tag, accent, Icon }) => (
+              <div className={styles.surfaceList}>
+                {SURFACES.map((surface) => (
                   <Link
-                    key={route}
-                    href={href}
-                    className={`${styles.surfaceCard} ${styles[`surfaceAccent_${accent}`]}`}
+                    key={surface.route}
+                    href={surface.href}
+                    className={styles.surfaceRow}
+                    data-cursor="LAUNCH"
                   >
-                    <div className={styles.surfaceTop}>
-                      <span className={styles.surfaceIcon} aria-hidden="true">
-                        <Icon size={20} strokeWidth={1.85} />
-                      </span>
-                      <span className={styles.surfaceRoute}>{route}</span>
+                    <span
+                      className={`${styles.surfaceRowSweep} ${styles[`surfaceSweep_${surface.sweep}`]}`}
+                      aria-hidden="true"
+                    />
+                    <span className={styles.surfaceRowNum}>{surface.code}</span>
+                    <div className={styles.surfaceRowMain}>
+                      <span className={styles.surfaceRowTitle}>{surface.title}</span>
+                      <span className={styles.surfaceRowTag}>{surface.tag}</span>
                     </div>
-
-                    <h3 className={styles.surfaceTitle}>{title}</h3>
-                    <p className={styles.surfaceDesc}>{description}</p>
-
-                    <div className={styles.surfaceFoot}>
-                      <span>{tag}</span>
-                      <span className={styles.surfaceOpen}>
-                        Open
-                        <ArrowRight size={15} className={styles.surfaceArrow} aria-hidden="true" />
-                      </span>
+                    <p className={styles.surfaceRowDesc}>{surface.description}</p>
+                    <div className={styles.surfaceRowMeta}>
+                      <span className={styles.surfaceRowRoute}>{surface.route}</span>
                     </div>
+                    <span className={styles.surfaceRowArrowWrap} aria-hidden="true">
+                      <ArrowRight size={24} className={styles.surfaceRowArrow} />
+                    </span>
                   </Link>
                 ))}
               </div>
+            </div>
 
+            <div className={styles.watermarkWrap} aria-hidden="true">
+              <motion.div
+                className={styles.watermarkText}
+                style={reduced ? undefined : { x: watermarkX, y: watermarkY }}
+              >
+                {APP_NAME}
+              </motion.div>
+            </div>
+
+            <div className={styles.wrap}>
               <footer className={styles.footer}>
                 <div className={styles.footerBrand}>
                   <strong>
@@ -492,7 +462,11 @@ export function LandingExperienceClient() {
                   <a href="#approach">Approach</a>
                   <a href="#capabilities">Capabilities</a>
                   <Link href="/ops">Control Tower</Link>
-                  <span className={styles.footerRegion}>SE Bengaluru · 5 hubs</span>
+                  <Link href="/ops?tab=engine-xray">Engine X-Ray</Link>
+                  <span className={styles.footerRegion}>
+                    <PulseBeacon tone="ok" size="xs" />
+                    SE Bengaluru · 5 hubs
+                  </span>
                 </div>
               </footer>
             </div>

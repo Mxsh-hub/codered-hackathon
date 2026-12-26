@@ -173,27 +173,88 @@ export function TickPipelineFlow({
         </div>
       </div>
 
-      {/* Horizontal pipeline track with animated traveling marigold beam */}
+      {/* Horizontal luminous multi-pulse fiber-optic conduit */}
       <div className="relative">
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute top-[50%] right-6 left-6 hidden h-[3px] -translate-y-1/2 overflow-hidden rounded-full bg-rule-dark/55 xl:block"
+          className="pointer-events-none absolute top-[50%] right-4 left-4 hidden h-[4px] -translate-y-1/2 overflow-hidden rounded-full bg-gradient-to-r from-rain/20 via-rule-dark/65 to-pulse/25 shadow-[0_0_12px_rgba(229,173,72,0.18)] xl:block"
         >
-          <motion.div
-            className="absolute top-0 h-full w-32 rounded-full"
+          {/* Ambient faint base glow line */}
+          <div
+            className="absolute inset-0 opacity-45"
             style={{
               background: isRaining
-                ? "linear-gradient(90deg, transparent 0%, #477d85 35%, #e5ad48 75%, transparent 100%)"
-                : "linear-gradient(90deg, transparent 0%, #e5ad48 50%, #cc9430 80%, transparent 100%)",
+                ? "linear-gradient(90deg, rgba(71,125,133,0.18), rgba(71,125,133,0.55), rgba(229,173,72,0.45), rgba(71,125,133,0.18))"
+                : "linear-gradient(90deg, rgba(229,173,72,0.18), rgba(229,173,72,0.5), rgba(71,125,133,0.45), rgba(229,173,72,0.18))",
             }}
-            initial={false}
-            animate={reduced ? { left: "42%" } : { left: ["-16%", "104%"] }}
-            transition={
-              reduced
-                ? { duration: 0 }
-                : { duration: 3.1, repeat: Infinity, ease: "linear" }
-            }
           />
+          {reduced ? (
+            <div
+              className="absolute top-0 left-[38%] h-full w-40 rounded-full"
+              style={{
+                background:
+                  "linear-gradient(90deg, transparent 0%, #477d85 35%, #e5ad48 70%, transparent 100%)",
+              }}
+            />
+          ) : (
+            <>
+              {[
+                {
+                  key: "marigold-lead",
+                  width: "w-32",
+                  duration: 2.6,
+                  delay: 0,
+                  gradient:
+                    "linear-gradient(90deg, transparent 0%, rgba(229,173,72,0.35) 35%, #f5d38f 68%, #e5ad48 82%, transparent 100%)",
+                  glow: "0 0 12px 2px rgba(229,173,72,0.75)",
+                },
+                {
+                  key: "teal-packet",
+                  width: "w-28",
+                  duration: 2.6,
+                  delay: 0.85,
+                  gradient:
+                    "linear-gradient(90deg, transparent 0%, rgba(71,125,133,0.3) 30%, #8fc2c8 68%, #477d85 84%, transparent 100%)",
+                  glow: "0 0 12px 2px rgba(71,125,133,0.7)",
+                },
+                {
+                  key: "amber-spark",
+                  width: "w-24",
+                  duration: 2.6,
+                  delay: 1.72,
+                  gradient:
+                    "linear-gradient(90deg, transparent 0%, #477d85 28%, #f8e5b6 66%, #e5ad48 86%, transparent 100%)",
+                  glow: "0 0 10px 2px rgba(229,173,72,0.65)",
+                },
+                {
+                  key: "micro-fast",
+                  width: "w-14",
+                  duration: 1.85,
+                  delay: 0.4,
+                  gradient:
+                    "linear-gradient(90deg, transparent 0%, #ffffff 55%, #e5ad48 80%, transparent 100%)",
+                  glow: "0 0 8px 1px rgba(255,244,214,0.9)",
+                },
+              ].map((pkt) => (
+                <motion.div
+                  key={pkt.key}
+                  className={cn("absolute top-0 h-full rounded-full", pkt.width)}
+                  style={{
+                    background: pkt.gradient,
+                    boxShadow: pkt.glow,
+                  }}
+                  initial={{ left: "-18%" }}
+                  animate={{ left: ["-18%", "108%"] }}
+                  transition={{
+                    duration: pkt.duration,
+                    delay: pkt.delay,
+                    repeat: Infinity,
+                    ease: "linear",
+                  }}
+                />
+              ))}
+            </>
+          )}
         </div>
 
         <ol className="relative z-10 grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-4 xl:grid-cols-7">
@@ -204,16 +265,56 @@ export function TickPipelineFlow({
             const isActive = effectiveSelectedId === stage.id;
             const latency = safeNum(stage.latency_ms);
             const sharePct = Math.min(100, Math.max(4, (latency / totalLatencyMs) * 100));
+            const hoverGlowClass =
+              stage.status === "alert"
+                ? "hover:shadow-[0_12px_24px_-10px_rgba(191,104,82,0.42)]"
+                : stage.status === "clamped"
+                  ? "hover:shadow-[0_12px_24px_-10px_rgba(71,125,133,0.42)]"
+                  : "hover:shadow-[0_12px_24px_-10px_rgba(113,143,112,0.38)]";
 
             return (
-              <li key={stage.id} className="relative flex min-w-0">
-                <button
+              <motion.li
+                key={stage.id}
+                className="relative flex min-w-0"
+                initial={reduced ? { opacity: 1 } : { opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={
+                  reduced
+                    ? { duration: 0 }
+                    : { duration: 0.28, delay: idx * 0.035, ease: RF_EASE }
+                }
+              >
+                {/* Luminous connector bead inside each gap on xl */}
+                {idx < stages.length - 1 && !reduced && (
+                  <motion.span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-1/2 -right-[7px] z-20 hidden h-2 w-2 -translate-y-1/2 rounded-full bg-pulse shadow-[0_0_8px_rgba(229,173,72,0.9)] xl:block"
+                    animate={{
+                      scale: [0.75, 1.35, 0.75],
+                      opacity: [0.45, 1, 0.45],
+                      backgroundColor: isRaining
+                        ? ["#477d85", "#e5ad48", "#477d85"]
+                        : ["#e5ad48", "#f7e8ca", "#477d85", "#e5ad48"],
+                    }}
+                    transition={{
+                      duration: 2.2,
+                      delay: idx * 0.26,
+                      repeat: Infinity,
+                      ease: "easeInOut",
+                    }}
+                  />
+                )}
+                <motion.button
                   type="button"
+                  whileHover={reduced ? undefined : { y: -4 }}
+                  whileTap={reduced ? undefined : { scale: 0.985 }}
+                  transition={reduced ? { duration: 0 } : RF_SPRING_SNAPPY}
                   onClick={() => handleSelectStage(stage.id)}
                   aria-expanded={isActive}
                   className={cn(
-                    "group relative flex w-full min-w-0 flex-col justify-between rounded-[12px] border p-3 text-left transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest",
+                    "group relative flex w-full min-w-0 flex-col justify-between rounded-[12px] border p-3 text-left transition-[border-color,background-color,box-shadow] duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest",
                     isActive ? meta.activeRingClass : meta.cardClass,
+                    hoverGlowClass,
                     "shadow-[0_2px_10px_-6px_rgba(25,44,38,0.16)]",
                   )}
                 >
@@ -271,8 +372,8 @@ export function TickPipelineFlow({
                       transition={reduced ? { duration: 0 } : { duration: 0.45, ease: RF_EASE }}
                     />
                   </div>
-                </button>
-              </li>
+                </motion.button>
+              </motion.li>
             );
           })}
         </ol>

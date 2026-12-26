@@ -173,9 +173,22 @@ function CustomerOrderContent() {
     swaps: AcceptedSwapRecord[];
   } | null>(null);
 
+  const [popToasts, setPopToasts] = useState<Array<{ id: number; skuId: string }>>([]);
   const quoteReqGenRef = useRef(0);
   const quoteAbortRef = useRef<AbortController | null>(null);
   const autoDismissedSwapsRef = useRef<Set<string>>(new Set());
+  const toastSeqRef = useRef(0);
+  const toastTimersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    const timers = toastTimersRef.current;
+    return () => {
+      for (const timer of timers) {
+        window.clearTimeout(timer);
+      }
+      timers.length = 0;
+    };
+  }, []);
 
   const selectedPin = useMemo(
     () =>
@@ -378,6 +391,15 @@ function CustomerOrderContent() {
       return updated;
     });
     if (delta > 0) {
+      if (!prefersReduced) {
+        const id = ++toastSeqRef.current;
+        setPopToasts((prev) => [...prev.slice(-8), { id, skuId }]);
+        const timer = window.setTimeout(() => {
+          setPopToasts((prev) => prev.filter((t) => t.id !== id));
+          toastTimersRef.current = toastTimersRef.current.filter((t) => t !== timer);
+        }, 720);
+        toastTimersRef.current.push(timer);
+      }
       for (const key of Array.from(autoDismissedSwapsRef.current)) {
         if (key.startsWith(`${skuId}:`)) {
           autoDismissedSwapsRef.current.delete(key);
@@ -857,11 +879,32 @@ function CustomerOrderContent() {
                         </span>
                       </div>
                       <ul className="space-y-2">
-                        {activeSubstituteLines.map((sub) => (
+                        {activeSubstituteLines.map((sub) => {
+                          const subToasts = popToasts.filter((t) => t.skuId === sub.skuId);
+                          return (
                           <li
                             key={sub.skuId}
-                            className="flex items-center justify-between gap-3 rounded-[10px] border border-ok/30 bg-panel-dark px-3.5 py-2.5"
+                            className="relative flex items-center justify-between gap-3 rounded-[10px] border border-ok/30 bg-panel-dark px-3.5 py-2.5"
                           >
+                            <AnimatePresence>
+                              {subToasts.map((toast) => (
+                                <motion.span
+                                  key={toast.id}
+                                  aria-hidden="true"
+                                  initial={{ opacity: 0, y: 6, scale: 0.65 }}
+                                  animate={{ opacity: 1, y: -22, scale: 1.08 }}
+                                  exit={{ opacity: 0, y: -36, scale: 0.85 }}
+                                  transition={{
+                                    type: "spring",
+                                    stiffness: 420,
+                                    damping: 20,
+                                  }}
+                                  className="pointer-events-none absolute -top-1 right-4 z-30 rounded-full border border-pulse/70 bg-forest px-2 py-0.5 font-mono text-[11px] font-bold text-pulse shadow-[0_6px_14px_rgba(32,45,41,0.28)]"
+                                >
+                                  +1
+                                </motion.span>
+                              ))}
+                            </AnimatePresence>
                             <div className="min-w-0">
                               <p className="truncate text-[13px] font-semibold text-surface">
                                 {sub.name}
@@ -894,7 +937,8 @@ function CustomerOrderContent() {
                               </motion.button>
                             </div>
                           </li>
-                        ))}
+                          );
+                        })}
                       </ul>
                     </motion.section>
                   )}
@@ -912,13 +956,27 @@ function CustomerOrderContent() {
                       </p>
                     </div>
                     <motion.span
-                      key={cartSummary.itemCount}
-                      initial={prefersReduced ? false : { scale: 1.16 }}
-                      animate={{ scale: 1 }}
-                      transition={{ type: "spring", stiffness: 420, damping: 20 }}
-                      className="whitespace-nowrap rounded-full border border-rule-dark bg-track-dark px-3 py-1 text-[11px] font-semibold tabular-nums text-surface"
+                      key={`${cartSummary.itemCount}-${Math.round(estimatedPayableInr)}`}
+                      initial={
+                        prefersReduced
+                          ? false
+                          : { scale: 1.24, y: -2, backgroundColor: "#f7e8ca" }
+                      }
+                      animate={{ scale: 1, y: 0, backgroundColor: "#eaede7" }}
+                      transition={
+                        prefersReduced
+                          ? { duration: 0 }
+                          : { type: "spring", stiffness: 520, damping: 18 }
+                      }
+                      className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-pulse/50 bg-track-dark px-3 py-1 text-[11px] font-semibold tabular-nums text-surface shadow-[0_2px_8px_-3px_rgba(229,173,72,0.45)]"
                     >
-                      {cartSummary.itemCount} item{cartSummary.itemCount === 1 ? "" : "s"} in cart
+                      <span>
+                        {cartSummary.itemCount} item{cartSummary.itemCount === 1 ? "" : "s"}
+                      </span>
+                      <span className="text-rule-dark" aria-hidden="true">·</span>
+                      <span className="font-mono text-forest">
+                        ₹{formatInr(estimatedPayableInr)}
+                      </span>
                     </motion.span>
                   </div>
 
@@ -967,17 +1025,42 @@ function CustomerOrderContent() {
                       const qty = cart[sku.id] ?? 0;
                       const CategoryIcon = renderCategoryIcon(sku.category);
                       const theme = getCategoryTheme(sku.category);
+                      const skuToasts = popToasts.filter((t) => t.skuId === sku.id);
                       return (
-                        <motion.article
-                          layout={!prefersReduced}
-                          key={sku.id}
-                          className={cn(
-                            "flex h-full flex-col overflow-hidden rounded-[14px] border bg-track-dark transition-all",
-                            qty > 0
-                              ? "border-forest/60 bg-ok-wash/25 shadow-[0_4px_14px_rgba(32,45,41,0.08)] ring-1 ring-forest/15"
-                              : "border-rule-dark hover:border-forest/45",
-                          )}
-                        >
+                        <div key={sku.id} className="relative h-full">
+                          {/* Playful floating +1 spring micro-toast outside overflow-hidden */}
+                          <AnimatePresence>
+                            {skuToasts.map((toast, tIdx) => (
+                              <motion.span
+                                key={toast.id}
+                                aria-hidden="true"
+                                initial={{ opacity: 0, y: 12, scale: 0.55 }}
+                                animate={{
+                                  opacity: 1,
+                                  y: -18 - (tIdx % 2) * 8,
+                                  scale: 1.12,
+                                }}
+                                exit={{ opacity: 0, y: -36, scale: 0.85 }}
+                                transition={{
+                                  type: "spring",
+                                  stiffness: 430,
+                                  damping: 19,
+                                }}
+                                className="pointer-events-none absolute -top-1 right-3 z-30 inline-flex items-center gap-0.5 rounded-full border border-pulse/75 bg-forest px-2 py-0.5 font-mono text-[11px] font-bold text-pulse shadow-[0_6px_16px_rgba(32,45,41,0.3)]"
+                              >
+                                +1
+                              </motion.span>
+                            ))}
+                          </AnimatePresence>
+                          <motion.article
+                            layout={!prefersReduced}
+                            className={cn(
+                              "flex h-full flex-col overflow-hidden rounded-[14px] border bg-track-dark transition-all",
+                              qty > 0
+                                ? "border-forest/60 bg-ok-wash/25 shadow-[0_4px_14px_rgba(32,45,41,0.08)] ring-1 ring-forest/15"
+                                : "border-rule-dark hover:border-forest/45",
+                            )}
+                          >
                           {/* Pastel Category Header Strip */}
                           <div
                             className={cn(
@@ -1097,7 +1180,8 @@ function CustomerOrderContent() {
                               </AnimatePresence>
                             </div>
                           </div>
-                        </motion.article>
+                          </motion.article>
+                        </div>
                       );
                     })}
                   </div>
@@ -1256,10 +1340,10 @@ function CustomerOrderContent() {
                     <div className="flex items-center justify-between border-t border-rule-dark pt-2.5">
                       <span className="font-semibold text-surface">Estimated total</span>
                       <motion.span
-                        key={estimatedPayableInr}
-                        initial={prefersReduced ? false : { scale: 1.08 }}
-                        animate={{ scale: 1 }}
-                        transition={{ type: "spring", stiffness: 360, damping: 24 }}
+                        key={`${cartSummary.itemCount}-${estimatedPayableInr}`}
+                        initial={prefersReduced ? false : { scale: 1.18, color: "#8c5c08" }}
+                        animate={{ scale: 1, color: "#192c26" }}
+                        transition={{ type: "spring", stiffness: 460, damping: 18 }}
                         className="font-display text-[24px] font-semibold tabular-nums text-surface"
                       >
                         ₹{formatInr(estimatedPayableInr)}
@@ -1278,30 +1362,26 @@ function CustomerOrderContent() {
                     whileHover={
                       prefersReduced || cartSummary.itemCount === 0 || placingOrder
                         ? undefined
-                        : { y: -1 }
+                        : { y: -1.5, scale: 1.01 }
                     }
                     whileTap={
                       prefersReduced || cartSummary.itemCount === 0 || placingOrder
                         ? undefined
-                        : { scale: 0.985 }
+                        : { scale: 0.98 }
                     }
                     disabled={cartSummary.itemCount === 0 || placingOrder}
                     onClick={() => void handlePlaceOrder()}
-                    className="group relative flex min-h-[52px] w-full items-center justify-center gap-2 overflow-hidden rounded-[12px] bg-pulse px-4 py-3 text-[15px] font-semibold text-ink shadow-[0_8px_22px_rgba(229,173,72,0.38)] transition-all hover:bg-pulse-deep hover:text-[#F7F9F8] hover:shadow-[0_10px_28px_rgba(229,173,72,0.5)] disabled:cursor-not-allowed disabled:opacity-45 disabled:shadow-none"
+                    className="rf-cta-sheen group relative flex min-h-[52px] w-full items-center justify-center gap-2 overflow-hidden rounded-[12px] bg-pulse px-4 py-3 text-[15px] font-semibold text-ink shadow-[0_8px_22px_rgba(229,173,72,0.38)] transition-all hover:bg-pulse-deep hover:text-[#F7F9F8] hover:shadow-[0_10px_28px_rgba(229,173,72,0.5)] disabled:cursor-not-allowed disabled:opacity-45 disabled:shadow-none"
                   >
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-0 -translate-x-full bg-gradient-to-r from-transparent via-white/30 to-transparent transition-transform duration-700 group-hover:translate-x-full"
-                    />
                     {placingOrder ? (
                       <>
-                        <RefreshCw className="h-4 w-4 animate-spin" />
-                        Placing order...
+                        <RefreshCw className="relative z-10 h-4 w-4 animate-spin" />
+                        <span className="relative z-10">Placing order...</span>
                       </>
                     ) : (
                       <>
-                        <PackageCheck className="h-4 w-4" />
-                        <span>
+                        <PackageCheck className="relative z-10 h-4 w-4" />
+                        <span className="relative z-10">
                           Place order
                           {quote ? ` · ~${quote.eta_point_min.toFixed(1)} min` : ""}
                         </span>

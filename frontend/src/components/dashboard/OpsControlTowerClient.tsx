@@ -19,6 +19,7 @@ import {
   MultiCityModal,
 } from "@/components/dashboard/MultiCityModal";
 import { PitchStorybar } from "@/components/dashboard/PitchStorybar";
+import { AmbientMeshBackdrop } from "@/components/ui/kinetic-primitives";
 import { PulseOpsProvider, usePulseOps } from "@/stores/PulseOpsContext";
 import type { CityConfigItem, OpsNavSection } from "@/types";
 
@@ -122,38 +123,49 @@ function OpsShellContent({ initialTab }: { initialTab?: string }) {
           />
         )}
 
-        <main
-          ref={mainRef}
-          className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-4 pt-5 pb-12 sm:px-6 lg:px-7"
-        >
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.div
-              key={activeSection}
-              initial={
-                shouldReduceMotion ? { opacity: 1 } : { opacity: 0, y: 8 }
-              }
-              animate={{ opacity: 1, y: 0 }}
-              exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
-              transition={{
-                duration: shouldReduceMotion ? 0 : 0.22,
-                ease: [0.22, 1, 0.36, 1],
-              }}
-              className="min-h-full"
-            >
-              {activeSection === "overview" && (
-                <OverviewView onOpenCopilot={() => setCopilotOpen(true)} />
-              )}
-              {activeSection === "live-operations" && <LiveMapView />}
-              {activeSection === "orders" && <OrdersModule />}
-              {activeSection === "riders" && <RidersModule />}
-              {activeSection === "dark-stores" && <DarkStoresModule />}
-              {activeSection === "alerts" && <AlertsRecoveryModule />}
-              {activeSection === "simulation-lab" && <SimulationLabModule />}
-              {activeSection === "engine-xray" && <EngineXrayModule />}
-              {activeSection === "settings" && <OpsSettingsPanel />}
-            </motion.div>
-          </AnimatePresence>
-        </main>
+        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+          {!shouldReduceMotion && (
+            <AmbientMeshBackdrop variant="light" className="opacity-55" />
+          )}
+          <main
+            ref={mainRef}
+            className="relative z-10 min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-4 pt-5 pb-12 sm:px-6 lg:px-7"
+          >
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div
+                key={activeSection}
+                initial={
+                  shouldReduceMotion
+                    ? { opacity: 1 }
+                    : { opacity: 0, y: 12, scale: 0.992 }
+                }
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={
+                  shouldReduceMotion
+                    ? { opacity: 0 }
+                    : { opacity: 0, y: -6, scale: 0.995 }
+                }
+                transition={{
+                  duration: shouldReduceMotion ? 0 : 0.26,
+                  ease: [0.16, 1, 0.3, 1],
+                }}
+                className="min-h-full"
+              >
+                {activeSection === "overview" && (
+                  <OverviewView onOpenCopilot={() => setCopilotOpen(true)} />
+                )}
+                {activeSection === "live-operations" && <LiveMapView />}
+                {activeSection === "orders" && <OrdersModule />}
+                {activeSection === "riders" && <RidersModule />}
+                {activeSection === "dark-stores" && <DarkStoresModule />}
+                {activeSection === "alerts" && <AlertsRecoveryModule />}
+                {activeSection === "simulation-lab" && <SimulationLabModule />}
+                {activeSection === "engine-xray" && <EngineXrayModule />}
+                {activeSection === "settings" && <OpsSettingsPanel />}
+              </motion.div>
+            </AnimatePresence>
+          </main>
+        </div>
       </div>
 
       <OperationsCopilotDrawer
