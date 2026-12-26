@@ -20,6 +20,7 @@ import {
 interface EtaBreakdownCardProps {
   quote: CheckoutQuoteResult;
   quoteSource: QuoteProvenanceSource;
+  connected?: boolean;
   loading: boolean;
   promisedSlaMin: number;
   acceptedFlexExtraMin?: number;
@@ -62,6 +63,7 @@ function AnimatedEtaDigit({ value }: { value: number }) {
 export function EtaBreakdownCard({
   quote,
   quoteSource,
+  connected,
   loading,
   promisedSlaMin,
   acceptedFlexExtraMin = 0,
@@ -115,7 +117,7 @@ export function EtaBreakdownCard({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
           <ProvenanceBadge
-            provenance={quoteSource === "live" ? "live_production" : "synthetic_twin"}
+            provenance={!connected && quoteSource === "live" ? "live_production" : "synthetic_twin"}
             compact
           />
           {quoteSource === "offline" && (
@@ -156,7 +158,7 @@ export function EtaBreakdownCard({
         <div className="flex items-end justify-between gap-3">
           <div>
             <p className="text-[11px] font-medium uppercase tracking-[0.05em] text-soft-dark">
-              Conformal ETA
+              {connected ? "Estimated arrival" : "Conformal ETA"}
             </p>
             <div className="mt-0.5 flex items-baseline gap-1.5">
               <span className="font-display text-[42px] font-semibold leading-none tracking-[-0.03em] tabular-nums text-surface">
@@ -196,11 +198,11 @@ export function EtaBreakdownCard({
           onBlur={() => setCiFocused(false)}
           tabIndex={0}
           role="group"
-          aria-label={`80 percent confidence interval ${quote.eta_low_min.toFixed(1)} to ${quote.eta_high_min.toFixed(1)} minutes, promised window ${effectiveWindow} minutes`}
+          aria-label={`${connected ? "Estimated range" : "80 percent confidence interval"} ${quote.eta_low_min.toFixed(1)} to ${quote.eta_high_min.toFixed(1)} minutes, promised window ${effectiveWindow} minutes`}
         >
           <div className="flex items-center justify-between gap-2 text-[11px]">
             <span className="font-semibold tabular-nums text-surface">
-              80% CI [{quote.eta_low_min.toFixed(1)} – {quote.eta_high_min.toFixed(1)}] min
+              {connected ? "Estimate" : "80% CI"} [{quote.eta_low_min.toFixed(1)} – {quote.eta_high_min.toFixed(1)}] min
             </span>
             <span className="font-mono text-[10px] tabular-nums text-teal-text">
               ±{ciHalfWidth.toFixed(1)}m spread

@@ -1,5 +1,19 @@
 This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
 
+## Connected order demo
+
+Start the gateway from the repository root with `python3 -m api.main` and the frontend from `frontend/` with `npm run dev`. The gateway runs the PULSE planner in process for this flow. If the gateway was already running before the update, restart it after saving any active simulations.
+
+1. Open [checkout](http://localhost:3000/order?journey=1) and place the milk and bread basket.
+2. In **Picker**, start picking and report a shortage for milk.
+3. In **Customer**, check the replacement and total, then approve. Declining cancels the order and releases the remaining holds.
+4. In **Picker**, confirm packing. PULSE assigns an available rider. If dispatch is deferred, use **Ops** to retry when a rider is free.
+5. In **Rider**, confirm pickup and then delivery. **Ops** shows the elapsed time, original promise and recorded outcome.
+
+Open role links in separate tabs or switch roles in one tab. Each link retains the session and order IDs. Views refresh every two seconds. **New order in session** shares the same stock and five demo riders. Start a fresh session from the checkout link above.
+
+The gateway stores connected sessions in `db/local/journeys.sqlite3` by default. Set `PULSE_JOURNEY_DB` to override the path. Demo handoffs use wall time and stay separate from autonomous benchmark results. The operator can play all four roles. Use sample destinations only.
+
 ## Getting Started
 
 First, run the development server:

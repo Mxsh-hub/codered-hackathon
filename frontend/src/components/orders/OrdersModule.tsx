@@ -1,5 +1,7 @@
 "use client";
 
+import { ResumeJourney } from "@/components/order/ConnectedOrder";
+
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -285,6 +287,8 @@ export function OrdersModule() {
             : "Place customer demo order"}
         </button>
       </div>
+
+      <ResumeJourney role="ops" />
 
       {/* 2. Visual Fulfilment Pipeline (Primary Top Process Centrepiece) */}
       <motion.section

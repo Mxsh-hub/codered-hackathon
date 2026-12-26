@@ -1,5 +1,7 @@
 "use client";
 
+import { JourneyRoute, ResumeJourney } from "@/components/order/ConnectedOrder";
+
 import Link from "next/link";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
@@ -433,6 +435,7 @@ function PickerDemoContent() {
               )}
             </div>
           </header>
+          <ResumeJourney role="picker" />
 
           {/* Offline Banner */}
           <AnimatePresence>
@@ -1057,7 +1060,7 @@ export default function PickerDemoPage() {
         </div>
       }
     >
-      <PickerDemoContent />
+      <JourneyRoute role="picker"><PickerDemoContent /></JourneyRoute>
     </Suspense>
   );
 }

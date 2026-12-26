@@ -22,6 +22,7 @@ from api.routes import (
 )
 from api.routes.dry_run import router as dry_run_router
 from api.routes.economics import router as economics_router
+from api.routes.journeys import router as journeys_router
 from api.routes.replay import router as replay_router
 from api.routes.tenants import router as tenants_router
 from api.session_manager import GatewaySessionManager, SessionNotFoundError
@@ -117,6 +118,7 @@ def create_app(
     )
 
     api.include_router(checkout_router)
+    api.include_router(journeys_router)
     api.include_router(ops_router)
     api.include_router(chaos_router)
     api.include_router(live_router)

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { JourneyRoute } from "@/components/order/ConnectedOrder";
 import { Suspense } from "react";
 import { OpsControlTowerClient } from "@/components/dashboard/OpsControlTowerClient";
 
@@ -14,7 +15,7 @@ interface OpsPageProps {
 
 async function OpsContent({ searchParams }: OpsPageProps) {
   const resolved = await searchParams;
-  return <OpsControlTowerClient initialTab={resolved.tab} />;
+  return <JourneyRoute role="ops"><OpsControlTowerClient initialTab={resolved.tab} /></JourneyRoute>;
 }
 
 export default function OpsPage(props: OpsPageProps) {

@@ -590,6 +590,14 @@ class SKUGraph:
     def __len__(self) -> int:
         return len(self._skus)
 
+    @staticmethod
+    def storefront_replacements() -> Dict[str, Tuple[str, ...]]:
+        """Return only the explicitly paired storefront products, excluding fuzzy matches."""
+        return {
+            str(spec["sku_id"]): tuple(spec["preferred_subs"])
+            for spec in _FLAGSHIP_SPECS
+        }
+
     def all_skus(self) -> List[SKUInfo]:
         """Return all SKUs in deterministic catalog order."""
         return list(self._skus.values())
