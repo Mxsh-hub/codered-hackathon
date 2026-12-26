@@ -695,7 +695,7 @@ export function OperationsCopilotDrawer({
             </button>
             <span className="text-[11px] text-soft-dark">
               {deepExplain
-                ? "Live AI narrative (Gemini 2.5 Flash → OpenRouter Nemotron)"
+                ? "Live AI narrative (Gemini 3.5 Flash-Lite → OpenRouter :free)"
                 : "Fast Decision 2 rubric + question-aware playbook"}
             </span>
           </div>

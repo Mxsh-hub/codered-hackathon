@@ -102,22 +102,17 @@ def _resolve_openrouter_key() -> Optional[str]:
 
 
 _GEMINI_FAST_FALLBACK_MODELS = (
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
     "gemini-2.5-flash",
-    "gemini-2.5-flash-lite",
-    "gemini-flash-latest",
 )
 
 
 def _resolve_openrouter_model(model_name: Optional[str]) -> str:
-    """Resolve a model slug suitable for OpenRouter chat completions."""
+    """Resolve a strictly FREE model slug suitable for OpenRouter chat completions."""
     raw = (model_name or "").strip()
-    if raw.endswith(":free") or "/" in raw:
+    if raw == "openrouter/free" or raw.endswith(":free"):
         return raw
-    normalized = build_gemini_config(raw or "gemini-4-hydrogen")["model"]
-    if "/" in normalized:
-        return normalized
-    if normalized.startswith("gemini-"):
-        return f"google/{normalized}"
     return "nvidia/nemotron-3.5-super-vl:free"
 
 
@@ -126,7 +121,7 @@ _OPENROUTER_FREE_FALLBACK_MODELS = (
     "nvidia/nemotron-3.5-lightning:free",
     "openrouter/free",
 )
-_COPILOT_TOTAL_LLM_BUDGET_SEC = 32.0
+_COPILOT_TOTAL_LLM_BUDGET_SEC = 38.0
 _COPILOT_ATTEMPT_TIMEOUT_SEC = 28.0
 
 
@@ -158,7 +153,8 @@ class _OpenRouterAsyncModels:
         """Invoke OpenRouter chat completions with automatic free-tier fallback on HTTP 402."""
         or_model = _resolve_openrouter_model(model)
         schema_hint = (
-            "\n\nReturn ONLY a single valid JSON object matching this JSON Schema:\n"
+            "\n\nKeep every string concise (1-2 short sentences, <=280 chars) so JSON never truncates.\n"
+            "Return ONLY a single valid JSON object matching this JSON Schema:\n"
             + str(CopilotInsight.model_json_schema())
         )
         sys_prompt = getattr(config, "system_instruction", None) or GEMINI_OPS_SYSTEM_INSTRUCTION
@@ -181,6 +177,9 @@ class _OpenRouterAsyncModels:
         timeout_exc_type = getattr(httpx, "TimeoutException", TimeoutError)
         async with httpx.AsyncClient(timeout=_COPILOT_ATTEMPT_TIMEOUT_SEC) as client:
             for candidate_model in candidates:
+                # Hard safety guard: only free OpenRouter models are permitted.
+                if not (candidate_model == "openrouter/free" or candidate_model.endswith(":free")):
+                    continue
                 remaining = deadline - time.monotonic()
                 if remaining <= 1.0:
                     break
@@ -189,7 +188,7 @@ class _OpenRouterAsyncModels:
                     "model": candidate_model,
                     "temperature": COPILOT_TEMPERATURE if temp is None else float(temp),
                     "response_format": {"type": "json_object"},
-                    "max_tokens": 1800,
+                    "max_tokens": 4096,
                     "messages": [
                         {"role": "system", "content": f"{sys_prompt}{schema_hint}"},
                         {"role": "user", "content": contents},
@@ -735,10 +734,8 @@ async def _run_generative_query(
                     for gm in _GEMINI_FAST_FALLBACK_MODELS:
                         attempts.append((g_client, gm))
             else:
-                # Prefer low-latency stable gemini-2.5-flash ahead of overloaded previews.
+                # Prefer ultra-fast healthy Flash-Lite models ahead of overloaded previews.
                 attempts = [(genai_client, gm) for gm in _GEMINI_FAST_FALLBACK_MODELS]
-                if effective_model not in _GEMINI_FAST_FALLBACK_MODELS:
-                    attempts.append((genai_client, effective_model))
                 or_key = _resolve_openrouter_key()
                 if or_key:
                     attempts.append(
@@ -753,15 +750,16 @@ async def _run_generative_query(
             call_config = generate_config
             if (
                 isinstance(attempt_client, genai.Client)
-                and "gemini-2.5-flash" in attempt_model
+                and "flash" in attempt_model
             ):
                 try:
                     from google.genai import types as genai_types
 
                     call_config = build_genai_generate_config()
-                    call_config.thinking_config = genai_types.ThinkingConfig(
-                        thinking_budget=0
-                    )
+                    if "2.5" in attempt_model:
+                        call_config.thinking_config = genai_types.ThinkingConfig(
+                            thinking_budget=0
+                        )
                 except Exception:
                     call_config = generate_config
             response = await asyncio.wait_for(
@@ -773,7 +771,7 @@ async def _run_generative_query(
                 timeout=(
                     _COPILOT_TOTAL_LLM_BUDGET_SEC + 2.0
                     if isinstance(attempt_client, OpenRouterGenAIClient)
-                    else 12.0
+                    else 9.0
                 ),
             )
             insight = _extract_insight_from_response(response)
