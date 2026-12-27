@@ -160,6 +160,16 @@ class ManagedSession:
     last_plan: Optional[DispatchPlan] = None
     live_orders: Dict[int, OrderEvent] = field(default_factory=dict)
     order_swaps: Dict[int, List[StockoutSwapItem]] = field(default_factory=dict)
+    checkouts: Dict[str, Tuple[str, int]] = field(default_factory=dict)
+    checkout_eta: Dict[int, float] = field(default_factory=dict)
+    playback_error: Optional[str] = None
+
+    def pending_checkout(self) -> bool:
+        """Keep time advancing while a shopper is waiting, even without an Ops socket."""
+        twin = self.controller.pulse_twin
+        return bool(twin and self.checkout_eta and any(
+            order.order_id in self.checkout_eta for order in twin.active_orders
+        ))
 
 
 # ---------------------------------------------------------------------------
@@ -454,6 +464,7 @@ class GatewaySessionManager:
         self._readonly_engine: Optional[PulseCoreEngine] = None
         self._registry_lock = threading.RLock()
         self._sessions: Dict[str, ManagedSession] = {}
+        self.checkout_lock = asyncio.Lock()
         self._default_session_id: Optional[str] = None
         self._order_session_map: Dict[int, str] = {}
         self._next_live_order_id: int = 95001
@@ -794,6 +805,25 @@ class GatewaySessionManager:
             tenant_id=tenant_id,
         )
         return self._get_session(summary.session_id, tenant_id=tenant_id)
+
+    async def shopping_session(self, tenant: str, sid: Optional[str]) -> ManagedSession:
+        """Use the requested HYBRID world or share the newest active one per tenant."""
+        async with self.checkout_lock:
+            if sid:
+                found = self._resolve_existing_session(sid, tenant)
+                if not found or found.mode != RuntimeMode.HYBRID:
+                    raise SessionNotFoundError(sid)
+                return found
+            with self._registry_lock:
+                for session in reversed(self._sessions.values()):
+                    if (session.tenant_id == tenant and session.mode == RuntimeMode.HYBRID
+                            and session.controller.pulse_twin.sim_min < session.controller.scenario_cfg.duration_min):
+                        return session
+            summary = await self.create_session(
+                CreateEngineSessionRequest(mode=RuntimeMode.HYBRID, scenario_id="SC-01"),
+                tenant_id=tenant,
+            )
+            return self._get_session(summary.session_id, tenant)
 
     def active_session_count(self) -> int:
         """Return count of currently active gateway sessions."""
@@ -2209,7 +2239,7 @@ class GatewaySessionManager:
             ]
             active_orders = [
                 _order_to_ws_summary(o)
-                for o in snap.active_orders
+                for o in sorted(snap.active_orders, key=lambda o: not o.is_customer_injected)
                 if o.status not in (OrderStatus.DELIVERED, OrderStatus.CANCELLED_STOCKOUT)
             ][:150]
             if ctrl.pulse_twin is not None:
@@ -2313,6 +2343,7 @@ class GatewaySessionManager:
         """Ensure background playback asyncio.Task is running for session."""
         if session.ticker_task is not None and not session.ticker_task.done():
             return
+        session.playback_error = None
         session.ticker_task = asyncio.create_task(
             self._playback_loop(session.session_id)
         )
@@ -2326,7 +2357,13 @@ class GatewaySessionManager:
                 if session is None:
                     return
 
-                if not session.playback.playing or not session.subscribers:
+                if not session.subscribers and not session.pending_checkout():
+                    if session.checkout_eta:
+                        session.playback.playing = False
+                        return
+                    await asyncio.sleep(0.1)
+                    continue
+                if not session.playback.playing:
                     await asyncio.sleep(0.1)
                     continue
 
@@ -2346,6 +2383,7 @@ class GatewaySessionManager:
                     if (
                         ctrl.pulse_twin is not None
                         and ctrl.pulse_twin.sim_min >= ctrl.scenario_cfg.duration_min
+                        and not session.pending_checkout()
                     ):
                         session.playback.playing = False
                     else:
@@ -2365,6 +2403,11 @@ class GatewaySessionManager:
         except asyncio.CancelledError:
             return
 
+        except Exception:
+            logger.exception("Playback failed in session %s", session_id)
+            session.playback.playing = False
+            session.playback_error = "Simulation stopped. Check the core engine and resume in Ops."
+
     async def register_ws(self, session_id: str, websocket: WebSocket) -> OpsWsSnapshot:
         """Register a WebSocket subscriber and auto-start ticker unless paused."""
         session = self._get_session(session_id)
@@ -2380,6 +2423,10 @@ class GatewaySessionManager:
             session = self._sessions.get(session_id)
         if session is not None:
             session.subscribers.discard(websocket)
+            if not session.subscribers and session.pending_checkout() and session.manually_paused:
+                session.manually_paused = False
+                session.playback.playing = True
+                self._ensure_ticker_running(session)
 
     async def handle_ws_control_frame(
         self, session_id: str, raw_text: str
@@ -2418,6 +2465,9 @@ class GatewaySessionManager:
                     session.last_plan = plan
                     session.last_solver_latency_ms = float(plan.solver_latency_ms)
                 session.playback.ticks_executed = session.controller._ticks_executed
+            elif action == "jump" and session.checkout_eta:
+                # Rebuilding the world would erase customer orders and recycle IDs.
+                pass
             elif action == "jump" and frame.get("target_min") is not None:
                 target_min = float(frame["target_min"])
                 preserve = bool(frame.get("preserve_obstacles", True))

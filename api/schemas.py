@@ -337,6 +337,7 @@ class StockoutSwapItem(BaseModel):
     substitute_sku_id: str
     original_name: Optional[str] = None
     substitute_name: Optional[str] = None
+    substitute_price_inr: Optional[float] = None
     similarity: Optional[float] = None
 
 

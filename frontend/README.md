@@ -1,18 +1,14 @@
 This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
 
-## Connected order demo
+## Automatic customer delivery
 
-Start the gateway from the repository root with `python3 -m api.main` and the frontend from `frontend/` with `npm run dev`. The gateway runs the PULSE planner in process for this flow. If the gateway was already running before the update, restart it after saving any active simulations.
+From the repository root start the core service with `python3 -m engine.core.service` on port 8001 and the API gateway with `python3 -m api.main` on port 8000. Start the frontend from `frontend/` with `npm run dev`. Restart older gateway processes only after saving any active simulations.
 
-1. Open [checkout](http://localhost:3000/order?journey=1) and place the milk and bread basket.
-2. In **Picker**, start picking and report a shortage for milk.
-3. In **Customer**, check the replacement and total, then approve. Declining cancels the order and releases the remaining holds.
-4. In **Picker**, confirm packing. PULSE assigns an available rider. If dispatch is deferred, use **Ops** to retry when a rider is free.
-5. In **Rider**, confirm pickup and then delivery. **Ops** shows the elapsed time, original promise and recorded outcome.
+1. Open [checkout](http://localhost:3000/order). Check the basket and approve any suggested substitutions or remove the missing item.
+2. Place the order. The server reserves stock once and advances the HYBRID simulation through picking, assignment, collection and delivery. The customer view follows the accelerated simulation clock and shows a schematic of simulated positions.
+3. Use **View this simulation in Ops** to inspect that same session or inject a disruption. The original promise stays fixed. The standalone picker and rider consoles are optional.
 
-Open role links in separate tabs or switch roles in one tab. Each link retains the session and order IDs. Views refresh every two seconds. **New order in session** shares the same stock and five demo riders. Start a fresh session from the checkout link above.
-
-The gateway stores connected sessions in `db/local/journeys.sqlite3` by default. Set `PULSE_JOURNEY_DB` to override the path. Demo handoffs use wall time and stay separate from autonomous benchmark results. The operator can play all four roles. Use sample destinations only.
+A fresh checkout uses the latest available HYBRID world for the tenant or creates one. Use **Place another order** to stay in the current world. The gateway keeps active sessions in memory. Refreshing a tracking link works while the gateway session exists. A gateway restart clears the simulation. Old manual demo records are separate and are not imported into simulation metrics.
 
 ## Getting Started
 

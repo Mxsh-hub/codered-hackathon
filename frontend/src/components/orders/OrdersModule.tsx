@@ -17,7 +17,7 @@ import {
   Shuffle,
   X,
 } from "lucide-react";
-import { CustomerOrderDemoModal } from "@/components/customer/CustomerOrderDemoModal";
+import Link from "next/link";
 import { TELEMETRY_TONE_BADGE } from "@/constants";
 import { cn } from "@/lib";
 import {
@@ -105,13 +105,14 @@ export function OrdersModule() {
     setSelectedStoreId,
     setActiveSection,
     viewEntityOnMap,
-    lastCustomerOrderId,
+    sessionId,
+    runtimeMode,
   } = usePulseOps();
 
   const [query, setQuery] = useState("");
   const [filterMode, setFilterMode] = useState<OrderFilterMode>("ALL");
   const [storeFilter, setStoreFilter] = useState<string>("ALL");
-  const [demoModalOpen, setDemoModalOpen] = useState(false);
+
 
   const allOrders = useMemo<ActiveOrderState[]>(() => {
     const merged = [...snapshot.activeOrders, ...snapshot.recentDelivered];
@@ -276,19 +277,18 @@ export function OrdersModule() {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setDemoModalOpen(true)}
+        <Link
+          href={runtimeMode === "HYBRID" && sessionId
+            ? `/order?journey=1&session_id=${encodeURIComponent(sessionId)}` : "/order"}
+          target="_blank"
           className="inline-flex h-10 items-center gap-2 rounded-[10px] bg-pulse px-4 text-[14px] font-semibold text-ink transition-colors hover:bg-pulse-deep hover:text-[#F4F5F0]"
         >
           <ShoppingBag className="h-4 w-4" />
-          {lastCustomerOrderId
-            ? `Customer demo (track #${lastCustomerOrderId})`
-            : "Place customer demo order"}
-        </button>
+          {runtimeMode === "HYBRID" ? "Place order in this simulation" : "Open HYBRID checkout"}
+        </Link>
       </div>
 
-      <ResumeJourney role="ops" />
+      <ResumeJourney role="ops" sessionId={sessionId} />
 
       {/* 2. Visual Fulfilment Pipeline (Primary Top Process Centrepiece) */}
       <motion.section
@@ -881,10 +881,6 @@ export function OrdersModule() {
         </AnimatePresence>
       </motion.div>
 
-      <CustomerOrderDemoModal
-        open={demoModalOpen}
-        onClose={() => setDemoModalOpen(false)}
-      />
     </div>
   );
 }

@@ -536,6 +536,7 @@ export interface DecomposedStages {
 }
 
 export interface StockoutSwapItem {
+  substitute_price_inr?: number;
   original_sku_id: string;
   substitute_sku_id: string;
   original_name?: string | null;
@@ -570,6 +571,7 @@ export interface CheckoutQuoteInput {
 }
 
 export interface CheckoutQuoteResult {
+  promised_sla_min?: number;
   session_id: string | null;
   store_id: number;
   store_name: string;

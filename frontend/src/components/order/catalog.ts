@@ -129,7 +129,7 @@ export function buildSubstituteMetaFromSwap(
       swap.substitute_sku_id,
     category: original?.category ?? "Substitute",
     weightLabel: original?.weightLabel ?? "1 unit",
-    priceInr: original?.substitutePriceInr ?? original?.priceInr ?? 75,
+    priceInr: swap.substitute_price_inr ?? original?.substitutePriceInr ?? original?.priceInr ?? 75,
     weightKg: FLAGSHIP_WEIGHTS_KG[swap.original_sku_id] ?? 0.5,
     replacesSkuId: swap.original_sku_id,
   };

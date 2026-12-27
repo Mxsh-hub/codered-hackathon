@@ -1,10 +1,6 @@
 import type { CheckoutQuoteResult } from "@/types";
 import { requestJson } from "./client";
 
-export type Role = "customer" | "picker" | "rider" | "ops";
-export type Stage = "queued" | "picking" | "approval" | "ready" | "assigned" | "transit" | "delivered" | "cancelled";
-export type Command = "start" | "shortage" | "approve" | "decline" | "pack" | "retry" | "pickup" | "deliver";
-
 interface Basket {
   session_id?: string;
   sku_ids: string[];
@@ -21,53 +17,60 @@ export interface Identity {
 
 interface Item {
   name: string;
-  sku_id: string;
   quantity: number;
   price: number;
 }
 
-interface Summary {
-  order_id: number;
-  store_name: string;
-  stage: Stage;
-  on_time: boolean | null;
-}
+type Point = [number, number];
 
-export interface Journey extends Identity, Summary {
-  version: number;
+export interface Journey extends Identity {
+  status: string;
+  clock: string;
+  sim_min: number;
+  placed: number;
+  elapsed: number;
+  promise: number;
+  checkout_eta: number;
+  remaining: number | null;
+  picked: number | null;
+  packed: number | null;
+  assigned: number | null;
+  collected: number | null;
+  delivered: number | null;
+  on_time: boolean | null;
+  store: string;
   store_id: number;
+  origin: Point;
+  target: Point;
+  position: Point | null;
   destination: string;
-  placed_at: string;
-  promised_at: string;
-  checkout_eta_min: number;
-  eta_at: string;
+  rider_id: number | null;
+  rider_name: string | null;
+  speed: number;
+  batch: number;
+  stops: Point[];
+  rain: boolean;
+  diverted: boolean;
+  replaced: boolean;
+  playing: boolean;
+  error: string | null;
+  queue: number;
+  active: number;
   items: Item[];
   subtotal: number;
-  shortage: { missing: Item; offer: Item | null } | null;
-  rider_id: number | null;
-  solver: string | null;
-  delivered_at: string | null;
-  elapsed_seconds: number | null;
-  events: { at: string; actor: string; message: string }[];
-}
-
-export interface JourneyView {
-  order: Journey;
-  available: Record<string, number>;
-  orders: Summary[];
 }
 
 const base = "/api/v1/journeys";
-export const lastJourneyKey = "rapidflow.lastJourney";
+export const lastJourneyKey = "rapidflow.hybridOrder";
 const pendingKey = "rapidflow.pendingPlacement";
 
-export function journeyLink(role: Role, id: Identity) {
+export function journeyLink(id: Identity) {
   const query = new URLSearchParams({
     journey: "1",
     session_id: id.session_id,
     order_id: String(id.order_id),
   });
-  return `/${role === "customer" ? "order" : role}?${query}`;
+  return `/order?${query}`;
 }
 
 export function rememberJourney({ session_id, order_id }: Identity) {
@@ -78,12 +81,16 @@ export function rememberJourney({ session_id, order_id }: Identity) {
   }
 }
 
-export function journeyQuote(body: Basket, signal: AbortSignal) {
-  return requestJson<CheckoutQuoteResult>(base + "/quote", { method: "POST", body, signal });
+export async function journeyQuote(body: Basket, signal: AbortSignal) {
+  const quote = await requestJson<CheckoutQuoteResult>(base + "/quote", { method: "POST", body, signal });
+  if (!quote.session_id || !quote.promised_sla_min) {
+    throw new Error("This gateway is still running manual checkout. Restart the updated gateway to use automatic delivery.");
+  }
+  return quote;
 }
 
-export async function placeJourney(basket: Basket, quote: CheckoutQuoteResult, subtotal: number) {
-  const body = { ...basket, store_id: quote.store_id, eta_min: quote.eta_point_min, subtotal };
+export async function placeJourney(basket: Basket, quote: CheckoutQuoteResult, subtotal: number, replacements: Record<string, string>) {
+  const body = { ...basket, session_id: quote.session_id, replacements, promised_sla_min: quote.promised_sla_min, store_id: quote.store_id, eta_min: quote.eta_point_min, subtotal };
   const key = JSON.stringify(body);
   let request_id = crypto.randomUUID();
   try {
@@ -93,12 +100,12 @@ export async function placeJourney(basket: Basket, quote: CheckoutQuoteResult, s
   } catch {
     // Restricted storage prevents retry recovery across refreshes.
   }
-  const result = await requestJson<JourneyView>(base + "/orders", {
+  const result = await requestJson<Journey>(base + "/orders", {
     method: "POST", body: { ...body, request_id },
   });
-  rememberJourney(result.order);
+  rememberJourney(result);
   try { sessionStorage.removeItem(pendingKey); } catch { /* optional storage */ }
-  return result.order;
+  return result;
 }
 
 function path(id: Identity) {
@@ -106,12 +113,5 @@ function path(id: Identity) {
 }
 
 export function getJourney(id: Identity, signal: AbortSignal) {
-  return requestJson<JourneyView>(path(id), { signal, timeoutMs: 8000 });
-}
-
-export function act(order: Journey, role: Role, action: Command, sku_id?: string) {
-  return requestJson<JourneyView>(path(order) + "/actions", {
-    method: "POST",
-    body: { action, role, sku_id, version: order.version, rider_id: role === "rider" ? order.rider_id : undefined },
-  });
+  return requestJson<Journey>(path(id), { signal, timeoutMs: 8000 });
 }

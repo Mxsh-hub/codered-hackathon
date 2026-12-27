@@ -1,160 +1,134 @@
-"""End-to-end gateway tests for the controlled order journey."""
+"""Exercise real HYBRID physics with an in-process core instead of a network dependency."""
 
-from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+import asyncio
+from unittest.mock import Mock
 from uuid import uuid4
 
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
+from fastapi import HTTPException
 import pytest
 
-from api.auth import TenantContext, get_tenant_context
-from api.journeys import session_record
-from api.routes.journeys import router
-
-BASE = "/api/v1/journeys"
-BASKET = dict(sku_ids=["sku-milk", "sku-milk", "sku-bread"], destination="Koramangala",
-              x_km=-0.95, z_km=-0.05, is_gated_society=True)
+from api.auth import TenantContext
+from api.journeys import Basket, Placement, place, quote, track
+from api.routes.journeys import customer_order, customer_status
+from api.session_manager import GatewaySessionManager, ManagedSession
+from engine.core.pulse_engine import PulseCoreEngine
+from engine.shared.contracts import RuntimeMode
+from engine.simulator.lockstep import DualLockstepController
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("PULSE_JOURNEY_DB", str(tmp_path / "test.sqlite3"))
-    app = FastAPI()
-    app.include_router(router)
-    app.dependency_overrides[get_tenant_context] = lambda: TenantContext("test")
-    with TestClient(app) as c:
-        yield c
+def world(monkeypatch):
+    manager = GatewaySessionManager()
+    engine = PulseCoreEngine()
+    client = Mock()
+    monkeypatch.setattr(DualLockstepController, "_init_remote_session", lambda self: None)
+    ctrl = DualLockstepController(mode="HYBRID", seed=2026, http_client=client)
+    twin = ctrl.pulse_twin
+    twin.intake_callback = engine.quote_checkout_with_details
+    client.get_state.side_effect = lambda sid: twin.export_public_snapshot()
+    client.solve_tick.side_effect = lambda **kw: engine.solve_tick(kw["snapshot"])
+    session = ManagedSession(session_id=ctrl.session_id, controller=ctrl, mode=RuntimeMode.HYBRID,
+                             seed=2026, scenario_id="SC-01")
+    manager._sessions[session.session_id] = session
+    return manager, session, engine
 
 
-def checkout(client, **overrides):
-    basket = BASKET | overrides
-    response = client.post(BASE + "/quote", json=basket)
-    assert response.status_code == 200, response.text
-    quote = response.json()
-    return dict(**basket, request_id=str(uuid4()), subtotal=243,
-                store_id=quote["store_id"], eta_min=quote["eta_point_min"])
+def checkout(session, engine):
+    basket = Basket(session_id=session.session_id, sku_ids=["sku-milk","sku-milk","sku-bread"],
+                    x_km=-.95, z_km=-.05, destination="Koramangala", is_gated_society=True)
+    receipt, _, event = quote(session, basket, engine)
+    return Placement(**basket.model_dump(), store_id=receipt.store_id, request_id=uuid4(),
+                     subtotal=event.basket_value_inr, eta_min=receipt.eta_point_min,
+                     promised_sla_min=receipt.promised_sla_min)
 
 
-def place(client, req):
-    response = client.post(BASE + "/orders", json=req)
-    assert response.status_code == 200, response.text
-    order = response.json()["order"]
-    return f"{BASE}/{order['session_id']}/orders/{order['order_id']}"
+@pytest.mark.asyncio
+async def test_autonomous_without_viewers_and_same_ops_outcome(world):
+    manager, session, engine = world
+    session.playback.speed = 20
+    result = await customer_order(checkout(session, engine), TenantContext("default"), manager)
+    oid = result["order_id"]
+    assert result["status"] == "QUEUED_PICK"
+    assert not session.subscribers
+    await asyncio.wait_for(session.ticker_task, timeout=30)
+    final = await customer_status(session.session_id, oid, TenantContext("default"), manager)
+    assert final["status"] == "DELIVERED"
+    assert final["on_time"] == (final["elapsed"] <= final["promise"])
+    snap = await manager.build_ws_snapshot(session.session_id)
+    assert snap.kpis["pulse"].total_placed > 1
+    assert any(o.order_id == oid and o.delivered_min == final["delivered"]
+               for o in snap.recent_delivered)
+    with pytest.raises(HTTPException) as error:
+        await customer_status(session.session_id, oid, TenantContext("other"), manager)
+    assert error.value.status_code == 404
 
 
-def act(client, path, role, action, status=200, **extra):
-    order = client.get(path).json()["order"]
-    body = dict(role=role, action=action, version=order["version"]) | extra
-    response = client.post(path + "/actions", json=body)
-    assert response.status_code == status, response.text
-    if status == 200:
-        assert client.get(path).json() == response.json()
-    return response.json()
+def test_physics_and_timestamps(world):
+    _, session, engine = world
+    oid = place(session, checkout(session, engine), engine)
+    positions = set()
+    for _ in range(120):
+        session.controller.step_ticks()
+        state = track(session, oid)
+        if state["packed"] is not None:
+            assert state["packed"] <= state["sim_min"]
+        if state["status"] == "OUT_FOR_DELIVERY":
+            positions.add(tuple(state["position"]))
+        if state["delivered"] is not None:
+            break
+    assert len(positions) >= 2
+    assert state["picked"] <= state["packed"] <= state["collected"] <= state["delivered"]
+    assert state["elapsed"] == state["delivered"] - state["placed"]
+    assert state["position"] == state["target"]
 
 
-def test_approval_pickup_and_outcome(client):
-    req = checkout(client)
-    path = place(client, req)
-    original = client.get(path).json()
-    assert original["order"]["stage"] == "queued"
-    assert place(client, req) == path
-    assert client.get(path).json() == original
-    act(client, path, "rider", "start", 409)
-    act(client, path, "picker", "start")
-    act(client, path, "picker", "shortage", 422, sku_id="bad")
-    hold = act(client, path, "picker", "shortage", sku_id="sku-milk")
-    assert hold["available"]["sku-milk"] == 0
-    offer = hold["order"]["shortage"]["offer"]
-    assert offer["quantity"] == 2 and offer["sku_id"] == "sku-sub-milk-nandini"
-    act(client, path, "picker", "pack", 409)
-    act(client, path, "customer", "approve", 409, version=1)
-    approved = act(client, path, "customer", "approve")
-    assert approved["order"]["subtotal"] == 95 + 2 * offer["price"]
-    assert approved["order"]["solver"]
-    assert approved["available"][offer["sku_id"]] == hold["available"][offer["sku_id"]]
-    packed = act(client, path, "picker", "pack")["order"]
-    assert packed["stage"] == "assigned"
-    rider = packed["rider_id"]
-    act(client, path, "rider", "pickup", 409, rider_id=rider + 1)
-    assert act(client, path, "rider", "pickup", rider_id=rider)["order"]["stage"] == "transit"
-    delivered = act(client, path, "rider", "deliver", rider_id=rider)
-    assert delivered["order"]["promised_at"] == original["order"]["promised_at"]
-    assert delivered["order"]["delivered_at"]
-    assert delivered["orders"][0]["on_time"] is True
-    act(client, path, "rider", "deliver", 409, rider_id=rider)
-    assert client.get(path).json() == delivered
-    assert len(delivered["order"]["events"]) == 10
+def test_atomic_retry_and_no_partial_sale(world):
+    _, session, engine = world
+    req = checkout(session, engine)
+    twin = session.controller.pulse_twin
+    stock = twin.store_stocks[req.store_id]
+    before = stock["sku-milk"]
+    oid = place(session, req, engine)
+    assert place(session, req, engine) == oid
+    assert stock["sku-milk"] == before - 2
+    assert twin.total_placed == 1
+    assert not session.controller.baseline_twin
+    for units in twin.store_stocks.values():
+        units["sku-milk"] = 1
+    with pytest.raises(HTTPException):
+        place(session, req.model_copy(update={"request_id": uuid4()}), engine)
+    assert stock["sku-milk"] == 1
+    assert twin.total_placed == 1
 
 
-def test_decline_and_tenant_isolation(client):
-    req = checkout(client)
-    path = place(client, req)
-    picking = act(client, path, "picker", "start")
-    hold = act(client, path, "picker", "shortage", sku_id="sku-milk")
-    offer = hold["order"]["shortage"]["offer"]["sku_id"]
-    result = act(client, path, "customer", "decline")
-    assert result["order"]["stage"] == "cancelled"
-    assert result["available"]["sku-bread"] == picking["available"]["sku-bread"] + 1
-    assert result["available"]["sku-milk"] == 0
-    with session_record("test", req["request_id"]) as session:
-        assert session.stock[req["store_id"]][offer] == hold["available"][offer] + 2
-    client.app.dependency_overrides[get_tenant_context] = lambda: TenantContext("other")
-    assert client.get(path).status_code == 404
+def test_stockout_requires_review(world):
+    _, session, engine = world
+    req = checkout(session, engine)
+    stock = session.controller.pulse_twin.store_stocks[req.store_id]
+    stock["sku-milk"] = 0
+    receipt, _, _ = quote(session, req, engine)
+    assert receipt.stockout_swaps
+    sub = receipt.stockout_swaps[0].substitute_sku_id
+    before = stock[sub]
+    with pytest.raises(HTTPException):
+        place(session, req, engine)
+    assert stock[sub] == before
+    approved = req.model_copy(update={"sku_ids": [sub, sub, "sku-bread"],
+                                      "replacements": {"sku-milk": sub},
+                                      "subtotal": 95 + 2 * receipt.stockout_swaps[0].substitute_price_inr})
+    oid = place(session, approved, engine)
+    assert track(session, oid)["replaced"]
+    assert stock[sub] == before - 2
 
 
-def test_races_retry_and_no_partial_hold(client):
-    req = checkout(client)
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        paths = list(pool.map(lambda _: place(client, req), range(2)))
-    assert paths[0] == paths[1]
-    sid = req["request_id"]
-    with session_record("test", sid, write=True) as session:
-        assert len(session.orders) == 1
-        for stock in session.stock.values():
-            stock["sku-milk"] = 1
-    before = client.get(paths[0]).json()
-    second = req | {"request_id": str(uuid4()), "session_id": sid}
-    assert client.post(BASE + "/orders", json=second).status_code == 409
-    assert client.get(paths[0]).json() == before
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        responses = list(pool.map(lambda _: client.post(paths[0] + "/actions", json={
-            "action": "start", "role": "picker", "version": 1,
-        }).status_code, range(2)))
-    assert sorted(responses) == [200, 409]
-
-
-def test_no_double_assignment_and_late_delivery(client):
-    req = checkout(client)
-    first = place(client, req)
-    act(client, first, "picker", "start")
-    rider = act(client, first, "picker", "pack")["order"]["rider_id"]
-    second = place(client, checkout(client, session_id=req["request_id"]))
-    act(client, second, "picker", "start")
-    another = act(client, second, "picker", "pack")
-    assert len(another["orders"]) == 2
-    assert another["order"]["rider_id"] != rider
-    act(client, first, "rider", "pickup", rider_id=rider)
-    with session_record("test", req["request_id"], write=True) as session:
-        session.orders[1].placed_at -= timedelta(minutes=11)
-        session.orders[1].promised_at -= timedelta(minutes=11)
-    final = act(client, first, "rider", "deliver", rider_id=rider)
-    assert final["order"]["elapsed_seconds"] >= 660
-    assert final["order"]["on_time"] is False
-
-
-def test_binding_and_no_equivalent_available(client):
-    req = checkout(client)
-    assert client.post(BASE + "/orders", json=req | {"subtotal": 1}).status_code == 409
-    path = place(client, req)
-    client.app.dependency_overrides[get_tenant_context] = lambda: TenantContext("test", role="rider")
-    act(client, path, "picker", "start", 403)
-    client.app.dependency_overrides[get_tenant_context] = lambda: TenantContext("test")
-    act(client, path, "picker", "start")
-    with session_record("test", req["request_id"], write=True) as session:
-        for sku in ("sku-sub-milk-nandini", "sku-sub-milk-amul-gold"):
-            session.stock[req["store_id"]][sku] = 1
-    result = act(client, path, "picker", "shortage", sku_id="sku-milk")
-    assert result["order"]["shortage"]["offer"] is None
-    act(client, path, "customer", "approve", 409)
-    assert act(client, path, "customer", "decline")["order"]["stage"] == "cancelled"
+def test_rain_does_not_reset_promise(world):
+    _, session, engine = world
+    req = checkout(session, engine)
+    oid = place(session, req, engine)
+    twin = session.controller.pulse_twin
+    twin.inject_obstacle(dict(obstacle_id="rain", obstacle_type="WEATHER_STORM", start_min=0,
+                              severity=1, params={"speed_cap_kmh": 16}))
+    session.controller.step_ticks(2)
+    status = track(session, oid)
+    assert status["rain"] and status["promise"] == 10
+    assert checkout(session, engine).promised_sla_min == 14

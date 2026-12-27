@@ -272,9 +272,11 @@ function buildLocalTrackStatus(
 export function PulseOpsProvider({
   children,
   initialSection = "overview",
+  initialSession,
 }: {
   children: React.ReactNode;
   initialSection?: OpsNavSection;
+  initialSession?: string;
 }) {
   const simRef = useRef<SinglePolicySimulator | null>(null);
   if (simRef.current === null) {
@@ -375,8 +377,7 @@ export function PulseOpsProvider({
 
   const shouldWsPlay =
     isLiveTicking &&
-    !settings.reducedMotion &&
-    activeSection !== "simulation-lab";
+    (runtimeMode === "HYBRID" || (!settings.reducedMotion && activeSection !== "simulation-lab"));
   const shouldWsPlayRef = useRef(shouldWsPlay);
   shouldWsPlayRef.current = shouldWsPlay;
 
@@ -420,6 +421,7 @@ export function PulseOpsProvider({
 
   const bootstrapBackendSession = useCallback(
     async (opts?: {
+      attach?: string;
       scenarioId?: ScenarioId;
       mode?: RuntimeMode;
       seed?: number;
@@ -480,7 +482,7 @@ export function PulseOpsProvider({
         setGatewayHealth(gwHealth);
         if (dbStat) setDbHealth(dbStat);
 
-        const created = await pulseApi.createSession(
+        const created = opts?.attach ? await pulseApi.getSession(opts.attach, controller.signal) : await pulseApi.createSession(
           {
             mode: targetMode,
             scenario_id: targetScenario,
@@ -491,6 +493,8 @@ export function PulseOpsProvider({
         );
         if (gen !== sessionGenRef.current) return;
 
+        setRuntimeMode(created.mode);
+        setScenarioId(created.scenario_id as ScenarioId);
         setSessionId(created.session_id);
         setConnectionMode("backend");
         setRawRegime(created.regime);
@@ -507,8 +511,9 @@ export function PulseOpsProvider({
           },
           onSessionNotFound: () => {
             if (gen !== sessionGenRef.current) return;
-            // Gateway restarted or session expired: re-bootstrap cleanly
+            // A shared order link must never reconnect to an unrelated world.
             void bootstrapBackendSession({
+              attach: opts?.attach,
               scenarioId: scenarioIdRef.current,
               mode: runtimeModeRef.current,
             });
@@ -522,7 +527,7 @@ export function PulseOpsProvider({
         wsClientRef.current = client;
         client.connect();
         client.setSpeed(playbackSpeedRef.current);
-        if (targetInitialMin === 0) {
+        if (!opts?.attach && targetInitialMin === 0) {
           client.step(4);
         }
         if (shouldWsPlayRef.current) {
@@ -542,6 +547,8 @@ export function PulseOpsProvider({
         setSessionId(null);
         setConnectionMode("local-fallback");
         setWsStatus("disconnected");
+
+        if (opts?.attach) return;
 
         // Sync local fallback simulator to requested scenario/minute
         const localSim = createSeededOperationalSim(
@@ -563,8 +570,9 @@ export function PulseOpsProvider({
   // Initial backend connection on mount
   useEffect(() => {
     void bootstrapBackendSession({
+      attach: initialSession,
       scenarioId: env.defaultScenarioId,
-      mode: env.defaultRuntimeMode,
+      mode: initialSession ? "HYBRID" : env.defaultRuntimeMode,
       initialSimMin: env.initialDemoMinute,
     });
 
@@ -576,7 +584,7 @@ export function PulseOpsProvider({
         wsClientRef.current = null;
       }
     };
-  }, [bootstrapBackendSession]);
+  }, [bootstrapBackendSession, initialSession]);
 
   // Sync play/pause & playback speed over WebSocket when backend is active
   useEffect(() => {
@@ -710,6 +718,7 @@ export function PulseOpsProvider({
       // Auto-upgrade from local-fallback if backend comes back online
       if (connectionModeRef.current === "local-fallback") {
         await bootstrapBackendSession({
+          attach: initialSession,
           scenarioId: scenarioIdRef.current,
           mode: runtimeModeRef.current,
         });
@@ -720,7 +729,7 @@ export function PulseOpsProvider({
       setBackendError(msg);
       setGatewayHealth(null);
     }
-  }, [bootstrapBackendSession]);
+  }, [bootstrapBackendSession, initialSession]);
 
   // Gently auto-reconnect from local-fallback if Render free tier finishes waking up
   useEffect(() => {

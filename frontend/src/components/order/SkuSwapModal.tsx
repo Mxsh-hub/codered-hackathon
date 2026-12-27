@@ -157,7 +157,7 @@ export function SkuSwapModal({
                           {swap.substitute_name || swap.substitute_sku_id}
                         </p>
                         <p className="truncate font-mono text-[10px] text-soft-dark">
-                          {swap.substitute_sku_id}
+                          {swap.substitute_price_inr != null ? `₹${swap.substitute_price_inr} each` : swap.substitute_sku_id}
                         </p>
                       </div>
                     </div>

@@ -14,15 +14,12 @@ import {
 } from "framer-motion";
 import {
   ArrowLeft,
-  Bike,
   Check,
-  ChevronDown,
   CloudRain,
   Coffee,
   Cookie,
   Croissant,
   Home,
-  KeyRound,
   Leaf,
   Lock,
   MapPin,
@@ -39,13 +36,9 @@ import {
   WifiOff,
   Zap,
 } from "lucide-react";
-import { ProvenanceBadge } from "@/components/ui/ProvenanceBadge";
 import { EtaBreakdownCard } from "@/components/order/EtaBreakdownCard";
-import { OrderConfirmationCard } from "@/components/order/OrderConfirmationCard";
 import { SkuSwapModal } from "@/components/order/SkuSwapModal";
 import {
-  buildOfflineFallbackOrder,
-  buildOfflineFallbackQuote,
   buildSubstituteMetaFromSwap,
   DEFAULT_PROMISED_SLA_MIN,
   formatInr,
@@ -58,16 +51,14 @@ import {
   type CatalogSubstituteMeta,
   type QuoteProvenanceSource,
 } from "@/components/order/catalog";
-import { resolveApiBaseUrl } from "@/config/env";
 import { cn } from "@/lib";
-import { ApiError, localKmToLatlon, pulseApi } from "@/services/api";
+import { ApiError, pulseApi } from "@/services/api";
 import {
   CUSTOMER_PRESET_PINS,
   SKU_CATALOG,
 } from "@/services/simulation/scenarios";
 import type {
   CheckoutQuoteResult,
-  PlaceOrderResult,
   StockoutSwapItem,
 } from "@/types";
 
@@ -136,16 +127,13 @@ function getCategoryTheme(category: string): {
 function CustomerOrderContent() {
   const prefersReduced = useReducedMotion();
   const searchParams = useSearchParams();
-  const initialSession = searchParams.get("session_id") ?? "";
+  const sessionId = searchParams.get("journey") === "1" ? searchParams.get("session_id") ?? "" : "";
   const router = useRouter();
-  const [connected, setConnected] = useState(searchParams.get("journey") === "1" || !initialSession);
   const initialPin = useMemo(
     () => getInitialPin(searchParams.get("pin")),
     [searchParams],
   );
 
-  const [sessionId, setSessionId] = useState<string>(initialSession);
-  const [sessionOpen, setSessionOpen] = useState<boolean>(Boolean(initialSession));
   const [selectedPinId, setSelectedPinId] = useState<string>(initialPin.id);
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
   const [cart, setCart] = useState<Record<string, number>>({
@@ -169,15 +157,6 @@ function CustomerOrderContent() {
 
   const [placingOrder, setPlacingOrder] = useState<boolean>(false);
   const [orderError, setOrderError] = useState<string | null>(null);
-  const [confirmedOrder, setConfirmedOrder] = useState<{
-    result: PlaceOrderResult;
-    source: QuoteProvenanceSource;
-    flexExtraMin: number;
-    subtotalInr: number;
-    customerLabel: string;
-    swaps: AcceptedSwapRecord[];
-  } | null>(null);
-
   const [popToasts, setPopToasts] = useState<Array<{ id: number; skuId: string }>>([]);
   const quoteReqGenRef = useRef(0);
   const quoteAbortRef = useRef<AbortController | null>(null);
@@ -285,7 +264,7 @@ function CustomerOrderContent() {
   }, [checkHealth]);
 
   const runQuote = useCallback(
-    async (opts?: { forceOfflineNotice?: boolean }) => {
+    async () => {
       if (cartSummary.itemCount === 0) {
         setQuote(null);
         setQuoteError(null);
@@ -301,40 +280,15 @@ function CustomerOrderContent() {
       setQuoteLoading(true);
       setQuoteError(null);
 
-      const { lat, lon } = localKmToLatlon(selectedPin.pos.x, selectedPin.pos.z);
-
       try {
-        const res = connected
-          ? await journeyQuote(journeyBasket, controller.signal)
-          : await pulseApi.quoteCheckout(
-          {
-            session_id: sessionId.trim() || undefined,
-            lat,
-            lon,
-            x_km: selectedPin.pos.x,
-            z_km: selectedPin.pos.z,
-            sku_ids: cartSummary.skuIds,
-            item_count: cartSummary.itemCount,
-            basket_value_inr: cartSummary.subtotalInr,
-            basket_weight_kg: cartSummary.weightKg,
-            is_gated_society: selectedPin.isGatedSociety,
-            accepts_substitution: true,
-            promised_sla_min: DEFAULT_PROMISED_SLA_MIN,
-          },
-          controller.signal,
-        );
-
+        const res = await journeyQuote(journeyBasket, controller.signal);
         if (gen !== quoteReqGenRef.current) return;
 
         setQuote(res);
-        setQuotedBasket(connected ? journeyBasket : null);
+        setQuotedBasket(journeyBasket);
         setQuoteSource("live");
         setGatewayOnline(true);
-        setGatewayNote(
-          connected ? "Connected demo · inventory checked" : res.session_id
-            ? `Connected · session ${res.session_id.slice(0, 8)}`
-            : "Connected · stateless checkout quote",
-        );
+        setGatewayNote("Inventory checked · Shared city simulation");
 
         // Reset flex opt-in if the new quote does not genuinely offer one
         if (!getEligibleFlexNudge(res, DEFAULT_PROMISED_SLA_MIN)) {
@@ -355,44 +309,21 @@ function CustomerOrderContent() {
       } catch (err) {
         if (controller.signal.aborted || gen !== quoteReqGenRef.current) return;
 
-        if (connected) {
-          setQuotedBasket(null);
-          setQuote(null);
-          setQuoteError(err instanceof ApiError && err.status === 404 && !sessionId
-            ? "This gateway does not have connected orders. Restart the gateway with the updated code."
-            : err instanceof Error ? err.message : "Unable to check stock.");
-          setGatewayNote("Connected checkout unavailable");
-          return;
-        }
-        if (err instanceof ApiError && !err.isNetworkError) {
-          setQuoteError(err.message);
-          setQuoteLoading(false);
-          return;
-        }
-
-        const offlineQuote = buildOfflineFallbackQuote({
-          pin: selectedPin,
-          itemCount: cartSummary.itemCount,
-        });
-        setQuote(offlineQuote);
-        setQuoteSource("offline");
-        setAcceptFlexNudge(false);
-        setGatewayOnline(false);
-        if (opts?.forceOfflineNotice !== false) {
-          setGatewayNote("Gateway unavailable");
-        }
+        setQuotedBasket(null);
+        setQuote(null);
+        setQuoteError(err instanceof Error ? err.message : "Unable to check stock.");
+        setGatewayNote("Checkout unavailable");
       } finally {
         if (gen === quoteReqGenRef.current) {
           setQuoteLoading(false);
         }
       }
     },
-    [cart, cartSummary, selectedPin, sessionId, connected, journeyBasket],
+    [cart, cartSummary, journeyBasket],
   );
 
   // Debounced auto-quote whenever cart, pin, or session changes
   useEffect(() => {
-    if (confirmedOrder) return;
     if (cartSummary.itemCount === 0) {
       return;
     }
@@ -403,7 +334,7 @@ function CustomerOrderContent() {
       window.clearTimeout(timer);
       quoteAbortRef.current?.abort();
     };
-  }, [cartSummary.itemCount, confirmedOrder, runQuote]);
+  }, [cartSummary.itemCount, runQuote]);
 
   const adjustQty = (skuId: string, delta: number) => {
     setOrderError(null);
@@ -525,107 +456,24 @@ function CustomerOrderContent() {
     setPlacingOrder(true);
     setOrderError(null);
 
-    if (connected) {
-      if (!quote || quotedBasket !== journeyBasket) {
-        setPlacingOrder(false);
-        return;
-      }
-      try {
-        const order = await placeJourney(journeyBasket, quote, cartSummary.subtotalInr);
-        router.push(journeyLink("customer", order));
-      } catch (err) {
-        setOrderError(err instanceof ApiError && !err.isNetworkError
-          ? err.message
-          : "Placement not confirmed. Retry the same basket to recover your order.");
-        setPlacingOrder(false);
-        if (err instanceof ApiError && err.status === 409) void runQuote();
-      }
+    if (!quote || quotedBasket !== journeyBasket || pendingSwaps.length) {
+      setPlacingOrder(false);
       return;
     }
-    const { lat, lon } = localKmToLatlon(selectedPin.pos.x, selectedPin.pos.z);
-    const shouldFlexNudge = Boolean(acceptFlexNudge && eligibleFlexNudge);
-    const capturedFlexExtra =
-      shouldFlexNudge && eligibleFlexNudge ? eligibleFlexNudge.extra_min : 0;
-    const capturedSubtotal = cartSummary.subtotalInr;
-    const capturedSwaps = [...acceptedSwaps];
-
     try {
-      const result = await pulseApi.placeOrder({
-        session_id: sessionId.trim() || quote?.session_id || undefined,
-        lat,
-        lon,
-        x_km: selectedPin.pos.x,
-        z_km: selectedPin.pos.z,
-        sku_ids: cartSummary.skuIds,
-        item_count: cartSummary.itemCount,
-        basket_value_inr: capturedSubtotal,
-        basket_weight_kg: cartSummary.weightKg,
-        is_gated_society: selectedPin.isGatedSociety,
-        accepts_substitution: true,
-        accepts_flex_nudge: shouldFlexNudge,
-        promised_sla_min: DEFAULT_PROMISED_SLA_MIN,
-        customer_label: selectedPin.label,
-      });
-
-      setGatewayOnline(true);
-      setSessionId(result.session_id);
-      setConfirmedOrder({
-        result,
-        source: "live",
-        flexExtraMin: capturedFlexExtra,
-        subtotalInr: capturedSubtotal,
-        customerLabel: selectedPin.label,
-        swaps: capturedSwaps,
-      });
+      const replacements = Object.fromEntries(acceptedSwaps
+        .filter(swap => cart[swap.substituteSkuId] > 0)
+        .map(swap => [swap.originalSkuId, swap.substituteSkuId]));
+      const order = await placeJourney(journeyBasket, quote, cartSummary.subtotalInr, replacements);
+      router.push(journeyLink(order));
     } catch (err) {
-      if (err instanceof ApiError && !err.isNetworkError) {
-        setOrderError(err.message);
-        setPlacingOrder(false);
-        return;
-      }
-
-      const fallbackQuote =
-        quote ??
-        buildOfflineFallbackQuote({
-          pin: selectedPin,
-          itemCount: cartSummary.itemCount,
-        });
-      const fallbackOrder = buildOfflineFallbackOrder({
-        quote: fallbackQuote,
-        acceptedSwaps: capturedSwaps,
-        promisedSlaMin: DEFAULT_PROMISED_SLA_MIN,
-      });
-      setGatewayOnline(false);
-      setGatewayNote("Offline — simulated order preview");
-      setConfirmedOrder({
-        result: fallbackOrder,
-        source: "offline",
-        flexExtraMin: 0,
-        subtotalInr: capturedSubtotal,
-        customerLabel: selectedPin.label,
-        swaps: capturedSwaps,
-      });
-    } finally {
+      setOrderError(err instanceof ApiError && !err.isNetworkError
+        ? err.message
+        : "Placement not confirmed. Retry the same basket to recover your order.");
       setPlacingOrder(false);
+      if (err instanceof ApiError && err.status === 409) void runQuote();
     }
   };
-
-  const handlePlaceAnotherOrder = () => {
-    setConfirmedOrder(null);
-    setOrderError(null);
-    setAcceptFlexNudge(false);
-    setAcceptedSwaps([]);
-    autoDismissedSwapsRef.current.clear();
-    setSubMetaMap({});
-    setCart({ "sku-milk": 1, "sku-bread": 1 });
-  };
-
-  const navSessionQuery = !connected && sessionId.trim()
-    ? `?session_id=${encodeURIComponent(sessionId.trim())}`
-    : "";
-
-  const apiBase =
-    typeof window !== "undefined" ? resolveApiBaseUrl() : "http://localhost:8000";
 
   return (
     <MotionConfig reducedMotion="user">
@@ -636,25 +484,11 @@ function CustomerOrderContent() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <nav aria-label="Quick navigation" className="flex flex-wrap items-center gap-1.5">
                 <Link
-                  href="/ops"
+                  href={quote?.session_id ? `/ops?session_id=${encodeURIComponent(quote.session_id)}` : "/ops"}
                   className="inline-flex items-center gap-1.5 rounded-[9px] bg-white/10 px-2.5 py-1.5 text-[12px] font-medium text-sidebar-ink transition-colors hover:bg-white/20"
                 >
                   <ArrowLeft className="h-3.5 w-3.5" />
                   /ops
-                </Link>
-                <Link
-                  href={`/picker${navSessionQuery}`}
-                  className="inline-flex items-center gap-1.5 rounded-[9px] bg-white/10 px-2.5 py-1.5 text-[12px] font-medium text-sidebar-ink transition-colors hover:bg-white/20"
-                >
-                  <PackageCheck className="h-3.5 w-3.5 text-pulse" />
-                  /picker
-                </Link>
-                <Link
-                  href={`/rider${navSessionQuery}`}
-                  className="inline-flex items-center gap-1.5 rounded-[9px] bg-white/10 px-2.5 py-1.5 text-[12px] font-medium text-sidebar-ink transition-colors hover:bg-white/20"
-                >
-                  <Bike className="h-3.5 w-3.5 text-pulse" />
-                  /rider
                 </Link>
               </nav>
 
@@ -662,7 +496,7 @@ function CustomerOrderContent() {
                 type="button"
                 onClick={() => {
                   void checkHealth();
-                  if (!confirmedOrder && cartSummary.itemCount > 0) {
+                  if (cartSummary.itemCount > 0) {
                     void runQuote();
                   }
                 }}
@@ -698,7 +532,7 @@ function CustomerOrderContent() {
                     Rapid Flow Order
                   </h1>
                   <p className="text-[12px] text-sidebar-ink/75 sm:text-[13px]">
-                    {connected ? "Reserve your basket and follow it from shelf to doorstep" : "Queue-aware checkout with 80% conformal ETA & O(1) SKU swap"}
+                    Reserve your basket and follow it from shelf to doorstep
                   </p>
                 </div>
               </div>
@@ -725,52 +559,10 @@ function CustomerOrderContent() {
                 />
                 <span className="truncate">{gatewayNote}</span>
               </span>
-              {!connected && quoteSource === "offline" && (
-                <span className="shrink-0 whitespace-nowrap rounded-full bg-pulse/25 px-2.5 py-0.5 font-medium text-[#f7e8ca]">
-                  Offline estimate
-                </span>
-              )}
             </div>
           </header>
           <ResumeJourney role="customer" />
 
-          {/* Offline Fallback Notice */}
-          <AnimatePresence>
-            {!connected && gatewayOnline === false && !confirmedOrder && (
-              <motion.div
-                initial={prefersReduced ? false : { opacity: 0, y: -8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={prefersReduced ? undefined : { opacity: 0, y: -6 }}
-                className="flex flex-wrap items-start justify-between gap-3 rounded-[14px] border border-pulse/50 bg-pulse-wash p-3.5 text-[12px] text-amber-text"
-              >
-                <div className="flex items-start gap-2.5">
-                  <WifiOff className="mt-0.5 h-4 w-4 shrink-0" />
-                  <div>
-                    <p className="font-semibold">Simulated offline quote active</p>
-                    <p className="mt-0.5">
-                      Could not reach <code className="font-mono">{apiBase}</code>. Showing a
-                      dry-normal haversine 1.32x estimate with zero simulated discounts.
-                    </p>
-                  </div>
-                </div>
-                <ProvenanceBadge provenance="synthetic_twin" compact />
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          {confirmedOrder ? (
-            <div className="mx-auto max-w-2xl">
-              <OrderConfirmationCard
-                order={confirmedOrder.result}
-                orderSource={confirmedOrder.source}
-                acceptedSwaps={confirmedOrder.swaps}
-                flexExtraMin={confirmedOrder.flexExtraMin}
-                customerLabel={confirmedOrder.customerLabel}
-                basketSubtotalInr={confirmedOrder.subtotalInr}
-                onPlaceAnother={handlePlaceAnotherOrder}
-              />
-            </div>
-          ) : (
             <div className="grid grid-cols-1 gap-5 min-[880px]:grid-cols-[minmax(0,1fr)_330px] min-[880px]:items-start lg:grid-cols-[minmax(0,1fr)_390px] lg:gap-6">
               {/* Left Column: Delivery Pin + Catalog */}
               <div className="min-w-0 space-y-5">
@@ -850,92 +642,7 @@ function CustomerOrderContent() {
                     })}
                   </div>
 
-                  <label className="flex cursor-pointer items-start gap-3 rounded-xl bg-mint px-4 py-3">
-                    <input type="checkbox" checked={connected} disabled={placingOrder}
-                      className="mt-1 size-4 shrink-0 accent-forest"
-                      onChange={event => {
-                        setConnected(event.target.checked);
-                        setSessionId("");
-                        setSessionOpen(false);
-                        setQuote(null);
-                        setQuoteError(null);
-                        setQuotedBasket(null);
-                        setOrderError(null);
-                        setAcceptFlexNudge(false);
-                        setCart(current => {
-                          const restored = { ...current };
-                          for (const swap of acceptedSwaps) {
-                            const qty = restored[swap.substituteSkuId] ?? 0;
-                            delete restored[swap.substituteSkuId];
-                            if (qty) restored[swap.originalSkuId] = Math.min(MAX_ITEM_QTY, (restored[swap.originalSkuId] ?? 0) + qty);
-                          }
-                          return restored;
-                        });
-                        setAcceptedSwaps([]);
-                        setSubMetaMap({});
-                      }}
-                    />
-                    <span>
-                      <span className="block text-sm font-semibold">Connected order demo</span>
-                      <span className="block text-xs">Reserve stock, approve replacements and complete delivery across four roles. Turn off for automatic simulation.</span>
-                    </span>
-                  </label>
-                  {connected && sessionId && <p className="text-xs">Reusing connected inventory · {sessionId.slice(0, 8)}</p>}
-                  {/* Clean Collapsible Session ID Field */}
-                  {!connected && (
-                  <div className="border-t border-rule-dark/80 pt-3">
-                    <button
-                      type="button"
-                      onClick={() => setSessionOpen((prev) => !prev)}
-                      aria-expanded={sessionOpen}
-                      className="flex w-full items-center justify-between gap-2 rounded-[9px] px-1 py-1 text-left text-[12px] font-medium text-soft-dark transition-colors hover:text-surface"
-                    >
-                      <span className="inline-flex items-center gap-1.5">
-                        <KeyRound className="h-3.5 w-3.5 text-teal-text" />
-                        <span>Session binding</span>
-                        <span className="rounded-full bg-track-dark px-2 py-0.5 font-mono text-[10px] text-surface">
-                          {sessionId.trim() ? sessionId.trim().slice(0, 10) : "Auto"}
-                        </span>
-                      </span>
-                      <ChevronDown
-                        className={cn(
-                          "h-4 w-4 transition-transform duration-200",
-                          sessionOpen && "rotate-180",
-                        )}
-                      />
-                    </button>
-
-                    <AnimatePresence initial={false}>
-                      {sessionOpen && (
-                        <motion.div
-                          initial={prefersReduced ? false : { opacity: 0, height: 0 }}
-                          animate={{ opacity: 1, height: "auto" }}
-                          exit={prefersReduced ? undefined : { opacity: 0, height: 0 }}
-                          transition={
-                            prefersReduced
-                              ? { duration: 0 }
-                              : { duration: 0.22, ease: [0.22, 1, 0.36, 1] }
-                          }
-                          className="overflow-hidden"
-                        >
-                          <div className="pt-2">
-                            <label htmlFor="order-session-id" className="sr-only">
-                              Session ID (optional)
-                            </label>
-                            <input
-                              id="order-session-id"
-                              type="text"
-                              value={sessionId}
-                              onChange={(e) => setSessionId(e.target.value)}
-                              placeholder="Optional — auto-uses active /ops session or stateless quote"
-                              className="h-9 w-full rounded-[9px] border border-rule-dark bg-track-dark px-3 font-mono text-[11px] text-surface placeholder:font-sans placeholder:text-soft-dark focus:border-forest focus:outline-none"
-                            />
-                          </div>
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
-                  </div>
-                  )}
+                  {sessionId && <p className="text-xs">Simulation session · {sessionId.slice(0, 8)}</p>}
                 </section>
 
                 {/* Active Substitute Banner inside Catalog */}
@@ -1314,9 +1021,9 @@ function CustomerOrderContent() {
                   <EtaBreakdownCard
                     quote={quote}
                     quoteSource={quoteSource}
-                    connected={connected}
+                    connected
                     loading={quoteLoading}
-                    promisedSlaMin={DEFAULT_PROMISED_SLA_MIN}
+                    promisedSlaMin={quote.promised_sla_min ?? DEFAULT_PROMISED_SLA_MIN}
                     acceptedFlexExtraMin={
                       acceptFlexNudge && eligibleFlexNudge
                         ? eligibleFlexNudge.extra_min
@@ -1449,7 +1156,7 @@ function CustomerOrderContent() {
                         ? undefined
                         : { scale: 0.98 }
                     }
-                    disabled={cartSummary.itemCount === 0 || placingOrder || (connected && (quoteLoading || !quote || quotedBasket !== journeyBasket))}
+                    disabled={cartSummary.itemCount === 0 || placingOrder || quoteLoading || !quote || quotedBasket !== journeyBasket || pendingSwaps.length > 0}
                     onClick={() => void handlePlaceOrder()}
                     className="rf-cta-sheen group relative flex min-h-[52px] w-full items-center justify-center gap-2 overflow-hidden rounded-[12px] bg-pulse px-4 py-3 text-[15px] font-semibold text-ink shadow-[0_8px_22px_rgba(229,173,72,0.38)] transition-all hover:bg-pulse-deep hover:text-[#F7F9F8] hover:shadow-[0_10px_28px_rgba(229,173,72,0.5)] disabled:cursor-not-allowed disabled:opacity-45 disabled:shadow-none"
                   >
@@ -1473,18 +1180,15 @@ function CustomerOrderContent() {
                   <div className="flex items-center justify-center">
                     <span className="inline-flex items-center gap-1.5 rounded-full border border-rule-dark/80 bg-track-dark px-3 py-1 text-[11px] font-medium text-soft-dark">
                       <ShieldCheck className="h-3.5 w-3.5 text-ok-text" />
-                      {connected ? "Connected demo · reserves the full basket" : quoteSource === "live"
-                        ? "Live inventory & conformal 80% SLA"
-                        : "Dry-normal offline estimate"}
+                      Stock reserved on placement · Automatic dispatch
                     </span>
                   </div>
                 </section>
               </aside>
             </div>
-          )}
 
           <p className="pb-2 text-center text-[11px] text-soft-dark">
-            {connected ? "Connected demo · Simulated stock and riders · Manual handoffs" : "Rapid Flow customer checkout · honest overload-only flex credits · real-time conformal ETA."}
+            Rapid Flow · Delivery times follow the accelerated simulation clock.
           </p>
         </div>
 
@@ -1511,7 +1215,7 @@ export default function CustomerOrderPage() {
         </div>
       }
     >
-      <JourneyRoute role="customer"><CustomerOrderContent /></JourneyRoute>
+      <JourneyRoute><CustomerOrderContent /></JourneyRoute>
     </Suspense>
   );
 }

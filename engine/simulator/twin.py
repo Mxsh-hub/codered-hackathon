@@ -421,6 +421,7 @@ class SimPyWorldTwin:
         self.riders: List[RiderState] = []
         self._rider_by_id: Dict[int, RiderState] = {}
         self._rider_rt: Dict[int, _RiderRuntime] = {}
+        self.customer_arrivals: Dict[int, float] = {}
         self._init_fleet(login_jitter_min=float(ops_cfg.get("rider_login_jitter_min", 8.0)))
 
         self.active_orders: List[OrderEvent] = []
@@ -1365,6 +1366,8 @@ class SimPyWorldTwin:
                 d_km = road_distance_km(cur_x, cur_z, ord_obj.x_km, ord_obj.z_km, self.detour_factor)
                 rem_min += (d_km / max(4.0, v_est)) * 60.0 + ord_obj.handover_min
             cur_x, cur_z = ord_obj.x_km, ord_obj.z_km
+            if ord_obj.is_customer_injected:
+                self.customer_arrivals[ord_obj.order_id] = self.sim_min + rem_min
 
         rider.busy_until_min = round(self.sim_min + rem_min, 3)
         rider.next_free_x_km = cur_x
@@ -1708,7 +1711,7 @@ class SimPyWorldTwin:
             self._onboard_order(order, cached_snap=cached_snap)
 
     def _onboard_order(
-        self, order: OrderEvent, cached_snap: Optional[WorldSnapshot] = None
+        self, order: OrderEvent, cached_snap: Optional[WorldSnapshot] = None, checkout_quote: Any = None
     ) -> OrderEvent:
         """Route, quote ETA, decrement inventory, and enqueue order into active or cancelled."""
         self.total_placed += 1
@@ -1731,8 +1734,8 @@ class SimPyWorldTwin:
         flex_extra_min: int = 0
         is_pulse_intake: bool = False
 
-        if self.intake_callback is not None:
-            res = self.intake_callback(order, snap, self.store_stocks)
+        if checkout_quote is not None or self.intake_callback is not None:
+            res = checkout_quote if checkout_quote is not None else self.intake_callback(order, snap, self.store_stocks)
             if isinstance(res, OrderEvent):
                 order = res
                 assigned_store_id = (
@@ -1885,6 +1888,7 @@ class SimPyWorldTwin:
         label: Optional[str] = None,
         has_high_vel_sku: bool = False,
         order_id: Optional[int] = None,
+        checkout_quote: Any = None,
     ) -> OrderEvent:
         """Inject a live customer order directly into the running Twin at current sim_min."""
         if x_km is not None and z_km is not None:
@@ -1940,7 +1944,7 @@ class SimPyWorldTwin:
             is_customer_injected=True,
             customer_label=customer_label or label,
         )
-        return self._onboard_order(order)
+        return self._onboard_order(order, checkout_quote=checkout_quote)
 
     def _update_picking_and_order_counts(self) -> None:
         """Advance dark-store pickers according to pick_priorities and refresh store counts."""

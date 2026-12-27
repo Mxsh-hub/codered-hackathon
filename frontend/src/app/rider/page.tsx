@@ -1,6 +1,5 @@
 "use client";
 
-import { JourneyRoute, ResumeJourney } from "@/components/order/ConnectedOrder";
 
 import Link from "next/link";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
@@ -407,7 +406,6 @@ function RiderDemoContent() {
               <span className="truncate">{gatewayNote}</span>
             </div>
           </header>
-          <ResumeJourney role="rider" />
 
           {/* Connection Warning if Offline */}
           <AnimatePresence>
@@ -1055,7 +1053,7 @@ export default function RiderDemoPage() {
         </div>
       }
     >
-      <JourneyRoute role="rider"><RiderDemoContent /></JourneyRoute>
+      <RiderDemoContent />
     </Suspense>
   );
 }

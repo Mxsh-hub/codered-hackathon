@@ -35,8 +35,9 @@ const VALID_SECTIONS: OpsNavSection[] = [
   "settings",
 ];
 
-function OpsShellContent({ initialTab }: { initialTab?: string }) {
+function OpsShellContent({ initialTab, initialSession }: { initialTab?: string; initialSession?: string }) {
   const {
+    connectionMode,
     activeSection,
     setActiveSection,
     activeIncidentCount,
@@ -82,6 +83,22 @@ function OpsShellContent({ initialTab }: { initialTab?: string }) {
   }, [activeSection, shouldReduceMotion]);
 
   const badgeCount = settings.enableIncidentAlerts ? activeIncidentCount : 0;
+
+  if (initialSession && connectionMode !== "backend") {
+    return (
+      <main className="grid min-h-screen place-content-center gap-4 bg-graphite p-6 text-surface">
+        <h1 className="text-xl font-semibold">
+          {connectionMode === "connecting" ? "Connecting to your order…" : "Order simulation unavailable"}
+        </h1>
+        {connectionMode === "local-fallback" && (
+          <>
+            <p>The gateway may be offline or the session may have expired.</p>
+            <a className="underline" href="/order">Return to checkout</a>
+          </>
+        )}
+      </main>
+    );
+  }
 
   return (
     <div
@@ -183,15 +200,15 @@ function OpsShellContent({ initialTab }: { initialTab?: string }) {
   );
 }
 
-export function OpsControlTowerClient({ initialTab }: { initialTab?: string }) {
+export function OpsControlTowerClient({ initialTab, initialSession }: { initialTab?: string; initialSession?: string }) {
   const resolvedInitial: OpsNavSection =
     initialTab && VALID_SECTIONS.includes(initialTab as OpsNavSection)
       ? (initialTab as OpsNavSection)
       : "overview";
 
   return (
-    <PulseOpsProvider initialSection={resolvedInitial}>
-      <OpsShellContent initialTab={initialTab} />
+    <PulseOpsProvider initialSection={resolvedInitial} initialSession={initialSession}>
+      <OpsShellContent initialTab={initialTab} initialSession={initialSession} />
     </PulseOpsProvider>
   );
 }
