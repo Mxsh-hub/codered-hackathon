@@ -8,7 +8,7 @@ export const OPS_NAV_ITEMS: NavItem[] = [
   {
     id: "overview",
     label: "Overview",
-    description: "3D city status & priority incidents",
+    description: "Street map & priority incidents",
     group: "OPERATIONS",
   },
   {

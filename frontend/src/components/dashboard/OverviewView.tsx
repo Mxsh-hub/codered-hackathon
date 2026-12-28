@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AnimatePresence,
@@ -32,7 +33,12 @@ import {
   resolveLocalityForPos,
 } from "@/services/simulation/operationalAdapter";
 import { usePulseOps } from "@/stores/PulseOpsContext";
-import { BengaluruCity3D, type CameraPresetId } from "@/three/BengaluruCity3D";
+import type { StreetMapLayers } from "@/services/simulation/streetMapOverlay";
+
+const StreetMapCanvas = dynamic(() => import("@/components/maps/StreetMapCanvas"), {
+  ssr: false,
+  loading: () => <div role="status" className="absolute inset-0 grid place-content-center bg-track-dark text-sm">Loading map…</div>,
+});
 
 function AnimatedMetricValue({
   value,
@@ -194,7 +200,6 @@ export function OverviewView({
 }) {
   const {
     snapshot,
-    snapshotRef,
     selectedLocality,
     selectedMapEntity,
     setSelectedMapEntity,
@@ -214,8 +219,19 @@ export function OverviewView({
     activeObstacles,
   } = usePulseOps();
 
-  const [cameraPreset, setCameraPreset] = useState<CameraPresetId>("overview");
-  const [cameraPresetTrigger, setCameraPresetTrigger] = useState(0);
+  const [resetTrigger, setResetTrigger] = useState(0);
+  const layers = useMemo<StreetMapLayers>(() => ({
+    showStores: true,
+    showRiders: true,
+    showDestinations: true,
+    showRoutes: settings.showRoutesByDefault,
+    showBatchedOnly: false,
+    showDelayedOnly: false,
+    showDisruptions: true,
+    showLabels: settings.showMapLabels,
+    showBatchArcs: true,
+    showH3Heatmap: false,
+  }), [settings.showRoutesByDefault, settings.showMapLabels]);
   const [zoomStepTrigger, setZoomStepTrigger] = useState<{
     dir: "in" | "out";
     seq: number;
@@ -344,11 +360,6 @@ export function OverviewView({
     setSelectedOrderId,
     setActiveSection,
   ]);
-
-  const handleCameraPreset = (preset: CameraPresetId) => {
-    setCameraPreset(preset);
-    setCameraPresetTrigger((n) => n + 1);
-  };
 
   const dataProvenance = resolveRuntimeProvenance({
     connectionMode,
@@ -522,9 +533,8 @@ export function OverviewView({
         </div>
       </motion.section>
 
-      {/* 2. Large Soft Ivory City Operations Container wrapping interactive 3D City */}
       <motion.section
-        aria-label="City operations 3D twin"
+        aria-label="City operations street map"
         initial={shouldReduceMotion ? { opacity: 1 } : { opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{
@@ -537,11 +547,8 @@ export function OverviewView({
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2 xl:flex-nowrap">
             <div className="flex min-w-0 flex-wrap items-center gap-2 xl:flex-nowrap">
               <h2 className="shrink-0 whitespace-nowrap font-display text-[17px] font-semibold text-surface">
-                City operations
+                Street Map
               </h2>
-              <span className="shrink-0 whitespace-nowrap rounded-full bg-mint px-2.5 py-0.5 text-[11px] font-medium text-surface">
-                {cameraPreset === "topdown" ? "Top-down view" : "3D view"}
-              </span>
               <span className="truncate whitespace-nowrap rounded-full border border-rule-dark bg-track-dark px-2.5 py-0.5 text-[11px] font-medium text-soft-dark tabular-nums">
                 {connectionMode === "backend" && sessionId
                   ? `Session ${sessionId.slice(0, 8)} · ${wsStatus}`
@@ -553,35 +560,11 @@ export function OverviewView({
                   : ""}
               </span>
               <span className="hidden shrink-0 whitespace-nowrap text-[12px] text-soft-dark 2xl:inline">
-                · Click any dark store, scooter, or route
+                · Select a dark store, rider or route
               </span>
             </div>
 
             <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => handleCameraPreset("overview")}
-                className={cn(
-                  "h-8 whitespace-nowrap rounded-[9px] border px-2.5 text-[12px] font-medium transition-colors",
-                  cameraPreset === "overview"
-                    ? "border-forest bg-forest text-sidebar-ink"
-                    : "border-rule-dark bg-track-dark text-soft-dark hover:text-surface",
-                )}
-              >
-                3D view
-              </button>
-              <button
-                type="button"
-                onClick={() => handleCameraPreset("topdown")}
-                className={cn(
-                  "h-8 whitespace-nowrap rounded-[9px] border px-2.5 text-[12px] font-medium transition-colors",
-                  cameraPreset === "topdown"
-                    ? "border-forest bg-forest text-sidebar-ink"
-                    : "border-rule-dark bg-track-dark text-soft-dark hover:text-surface",
-                )}
-              >
-                Top-down
-              </button>
               <button
                 type="button"
                 onClick={() =>
@@ -612,7 +595,7 @@ export function OverviewView({
                 type="button"
                 onClick={() => {
                   setSelectedMapEntity(null);
-                  handleCameraPreset("overview");
+                  setResetTrigger((n) => n + 1);
                 }}
                 aria-label="Reset camera"
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] border border-rule-dark bg-track-dark text-soft-dark transition-colors hover:border-forest/40 hover:text-surface"
@@ -627,25 +610,23 @@ export function OverviewView({
                 className="rf-cta-sheen inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[9px] bg-pulse px-3 text-[12px] font-semibold text-ink shadow-[0_3px_10px_rgba(229,173,72,0.34)] transition-colors hover:bg-pulse-deep hover:text-[#F4F5F0]"
               >
                 <Compass className="h-3.5 w-3.5" />
-                Street Map
+                Open full map
               </motion.button>
             </div>
           </div>
 
-          <div className="relative h-[430px] w-full overflow-hidden rounded-[10px] border border-rule-dark sm:h-[500px]">
-            <BengaluruCity3D
-              snapshotRef={snapshotRef}
+          <div className="rf-map-card relative h-[430px] w-full overflow-hidden rounded-[10px] border border-rule-dark sm:h-[500px]">
+            <StreetMapCanvas
+              sessionId={sessionId}
               snapshot={snapshot}
-              cameraPreset={cameraPreset}
-              cameraPresetTrigger={cameraPresetTrigger}
-              zoomStepTrigger={zoomStepTrigger}
-              selectedEntity={selectedMapEntity}
-              onSelectEntity={setSelectedMapEntity}
-              showLabels={settings.showMapLabels}
-              showRoutes={settings.showRoutesByDefault}
-              filterLocality={selectedLocality}
-              reducedMotion={settings.reducedMotion}
-              interactive
+              obstacles={activeObstacles}
+              locality={selectedLocality}
+              layers={layers}
+              selected={selectedMapEntity}
+              onSelect={setSelectedMapEntity}
+              resetTrigger={resetTrigger}
+              zoomStep={zoomStepTrigger}
+              reducedMotion={shouldReduceMotion}
             />
 
             <AnimatePresence>
@@ -667,7 +648,7 @@ export function OverviewView({
                     duration: shouldReduceMotion ? 0 : 0.2,
                     ease: [0.22, 1, 0.36, 1],
                   }}
-                  className="absolute right-3 bottom-3 left-3 z-20 flex flex-wrap items-center justify-between gap-3 rounded-[12px] border border-forest/30 bg-panel-dark/95 px-4 py-3 shadow-[0_10px_28px_rgba(25,44,38,0.16)] backdrop-blur-sm sm:left-auto sm:min-w-[320px]"
+                  className="absolute right-3 bottom-8 left-3 z-20 flex flex-wrap items-center justify-between gap-3 rounded-[12px] border border-forest/30 bg-panel-dark/95 px-4 py-3 shadow-[0_10px_28px_rgba(25,44,38,0.16)] backdrop-blur-sm sm:left-auto sm:min-w-[320px]"
                 >
                   <div className="min-w-0">
                     <span className="text-[12px] font-medium text-amber-text">
