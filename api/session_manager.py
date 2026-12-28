@@ -54,6 +54,7 @@ from api.schemas import (
     WsHourlyBucket,
     WsKpiSummary,
     WsOrderSummary,
+    WsRiderLeg,
     WsRiderSummary,
     WsStoreSummary,
 )
@@ -2211,9 +2212,28 @@ class GatewaySessionManager:
                 )
                 for s in snap.stores
             ]
+
+            def current_leg(rider_id: int) -> Optional[WsRiderLeg]:
+                """Report progress along the current trip segment for street map playback."""
+                if ctrl.pulse_twin is None:
+                    return None
+                runtime = ctrl.pulse_twin._rider_rt.get(rider_id)
+                if runtime is None or runtime.leg_kind == "NONE":
+                    return None
+                trip = runtime.active_trip
+                remaining = trip.stop_order_ids[runtime.active_drop_idx:] if trip else []
+                fraction = runtime.leg_remaining_km / runtime.leg_total_km if runtime.leg_total_km else 0
+                return WsRiderLeg(
+                    origin=(runtime.leg_from_x, runtime.leg_from_z),
+                    destination=(runtime.leg_to_x, runtime.leg_to_z),
+                    progress=round(max(0.0, min(1.0, 1.0 - fraction)), 6),
+                    remaining_drop_ids=remaining,
+                )
+
             riders = [
                 WsRiderSummary(
                     id=r.rider_id,
+                    leg=current_leg(r.rider_id),
                     name=r.name,
                     lat=r.lat,
                     lon=r.lon,

@@ -194,7 +194,7 @@ export function PitchStorybar({
         }
         setActionStatus("Jumped to 18:00 peak");
       } else if (currentAct.act_number === 2) {
-        onSelectSection?.("live-operations");
+        onSelectSection?.("street-map");
         if (onJumpToMinute) {
           await onJumpToMinute(705, true);
         }

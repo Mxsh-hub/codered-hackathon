@@ -907,7 +907,7 @@ export function RidersModule() {
               className="flex h-10 w-full items-center justify-center gap-2 rounded-[10px] bg-pulse text-[14px] font-semibold text-ink transition-colors hover:bg-pulse-deep hover:text-[#F4F5F0] active:scale-[0.99]"
             >
               <Compass className="h-4 w-4" />
-              Locate rider on live map
+              Locate rider on Street Map
             </button>
           </motion.aside>
           )}

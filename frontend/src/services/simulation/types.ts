@@ -64,6 +64,12 @@ export interface DarkStoreState {
 }
 
 export interface RiderState {
+  leg?: {
+    origin: Vec2Km;
+    destination: Vec2Km;
+    progress: number;
+    remainingDropIds: number[];
+  };
   id: number;
   name: string;
   homeStoreId: number;

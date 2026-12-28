@@ -882,7 +882,7 @@ export function PulseOpsProvider({
 
   const viewEntityOnMap = useCallback((entity: SelectedMapEntity) => {
     setSelectedMapEntity(entity);
-    setActiveSection("live-operations");
+    setActiveSection("street-map");
   }, []);
 
   const estimateCustomerQuote = useCallback(

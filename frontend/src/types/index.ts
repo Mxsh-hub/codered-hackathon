@@ -17,7 +17,8 @@ export type EntityId = string;
 
 export type OpsNavSection =
   | "overview"
-  | "live-operations"
+  | "city-map"
+  | "street-map"
   | "orders"
   | "riders"
   | "dark-stores"
@@ -329,6 +330,12 @@ export interface BackendWsStoreSummary {
 }
 
 export interface BackendWsRiderSummary {
+  leg?: {
+    origin: [number, number];
+    destination: [number, number];
+    progress: number;
+    remaining_drop_ids: number[];
+  } | null;
   id: number;
   name: string;
   lat: number;

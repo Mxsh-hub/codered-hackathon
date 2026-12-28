@@ -609,11 +609,11 @@ export function OverviewView({
                 type="button"
                 whileHover={shouldReduceMotion ? undefined : { y: -1.5, scale: 1.02 }}
                 whileTap={shouldReduceMotion ? undefined : { scale: 0.96 }}
-                onClick={() => setActiveSection("live-operations")}
+                onClick={() => setActiveSection("street-map")}
                 className="rf-cta-sheen inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[9px] bg-pulse px-3 text-[12px] font-semibold text-ink shadow-[0_3px_10px_rgba(229,173,72,0.34)] transition-colors hover:bg-pulse-deep hover:text-[#F4F5F0]"
               >
                 <Compass className="h-3.5 w-3.5" />
-                Live map
+                Street Map
               </motion.button>
             </div>
           </div>
@@ -669,7 +669,7 @@ export function OverviewView({
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => setActiveSection("live-operations")}
+                      onClick={() => setActiveSection("street-map")}
                       className="h-8 rounded-[8px] border border-rule-dark bg-track-dark px-3 text-[12px] font-medium text-surface transition-colors hover:border-surface"
                     >
                       Investigate

@@ -26,7 +26,8 @@ import type { CityConfigItem, OpsNavSection } from "@/types";
 
 const VALID_SECTIONS: OpsNavSection[] = [
   "overview",
-  "live-operations",
+  "city-map",
+  "street-map",
   "orders",
   "riders",
   "dark-stores",
@@ -72,6 +73,16 @@ function OpsShellContent({ initialTab, initialSession }: { initialTab?: string; 
       setActiveSection(initialTab as OpsNavSection);
     }
   }, [initialTab, setActiveSection]);
+
+  // Keep map links shareable without reloading the active simulation session.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const tab = url.searchParams.get("tab");
+    const isMap = (value: string | null) => value === "street-map" || value === "city-map";
+    if (tab === activeSection || (!isMap(activeSection) && !isMap(tab))) return;
+    url.searchParams.set("tab", activeSection);
+    window.history.replaceState(null, "", url);
+  }, [activeSection]);
 
   // Smoothly reset main scroll position whenever active tab switches
   useEffect(() => {
@@ -209,7 +220,8 @@ function OpsShellContent({ initialTab, initialSession }: { initialTab?: string; 
                     onOpenNotifications={openNotifications}
                   />
                 )}
-                {activeSection === "live-operations" && <LiveMapView />}
+                {activeSection === "city-map" && <LiveMapView />}
+                {activeSection === "street-map" && <LiveMapView street />}
                 {activeSection === "orders" && <OrdersModule />}
                 {activeSection === "riders" && <RidersModule />}
                 {activeSection === "dark-stores" && (
@@ -246,14 +258,16 @@ function OpsShellContent({ initialTab, initialSession }: { initialTab?: string; 
 }
 
 export function OpsControlTowerClient({ initialTab, initialSession }: { initialTab?: string; initialSession?: string }) {
+  // Existing bookmarks and links from older dashboards should open Street Map.
+  const tab = initialTab === "live-operations" || initialTab === "live-map" ? "street-map" : initialTab;
   const resolvedInitial: OpsNavSection =
-    initialTab && VALID_SECTIONS.includes(initialTab as OpsNavSection)
-      ? (initialTab as OpsNavSection)
+    tab && VALID_SECTIONS.includes(tab as OpsNavSection)
+      ? (tab as OpsNavSection)
       : "overview";
 
   return (
     <PulseOpsProvider initialSection={resolvedInitial} initialSession={initialSession}>
-      <OpsShellContent initialTab={initialTab} initialSession={initialSession} />
+      <OpsShellContent initialTab={tab} initialSession={initialSession} />
     </PulseOpsProvider>
   );
 }

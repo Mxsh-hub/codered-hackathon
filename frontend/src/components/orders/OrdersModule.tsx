@@ -901,7 +901,7 @@ export function OrdersModule() {
               className="flex h-9 w-full items-center justify-center gap-1.5 rounded-[9px] border border-rule-dark bg-track-dark text-[13px] font-medium text-surface transition-colors hover:border-forest active:scale-[0.99]"
             >
               <Compass className="h-3.5 w-3.5 text-teal-text" />
-              View route context on live map
+              View route on Street Map
             </button>
           </motion.aside>
           )}

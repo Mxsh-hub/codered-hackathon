@@ -10,6 +10,7 @@ import {
   Cpu,
   FlaskConical,
   LayoutDashboard,
+  Map,
   Package,
   Settings,
   Store,
@@ -30,7 +31,8 @@ interface OpsSidebarProps {
 
 const SECTION_ICON: Record<OpsNavSection, typeof LayoutDashboard> = {
   overview: LayoutDashboard,
-  "live-operations": Compass,
+  "city-map": Compass,
+  "street-map": Map,
   orders: Package,
   riders: Bike,
   "dark-stores": Store,

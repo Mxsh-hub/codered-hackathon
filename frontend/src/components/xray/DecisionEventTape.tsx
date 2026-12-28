@@ -131,7 +131,7 @@ export function DecisionEventTape({
             </h2>
           </div>
           <p className="mt-0.5 text-[12px] text-soft-dark">
-            Click any decision card to jump straight to that rider, order, or store on the 3D Live Map.
+            Select a decision card to see its rider, order, or store on Street Map.
           </p>
         </div>
 
@@ -234,7 +234,7 @@ export function DecisionEventTape({
                     {hasTarget && ev.target_type && ev.target_id !== null && (
                       <div className="mt-1.5 inline-flex items-center gap-1 rounded-[6px] border border-rule-dark bg-panel-dark px-2 py-0.5 text-[10.5px] font-semibold text-forest transition-colors group-hover:border-forest group-hover:bg-forest group-hover:text-sidebar-ink">
                         <MapPin className="h-2.5 w-2.5" aria-hidden="true" />
-                        Inspect {ev.target_type} #{ev.target_id} on 3D Map
+                        Inspect {ev.target_type} #{ev.target_id} on Street Map
                       </div>
                     )}
                   </div>

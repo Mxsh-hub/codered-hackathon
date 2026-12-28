@@ -480,7 +480,7 @@ export function OpsHeader({
                             onClick={() => {
                               setSelectedLocality(loc);
                               setSelectedMapEntity(null);
-                              setActiveSection("live-operations");
+                              setActiveSection("street-map");
                               setSearchOpen(false);
                             }}
                             className="flex w-full items-center justify-between rounded-[8px] px-2 py-1.5 text-left text-[13px] hover:bg-track-dark"
@@ -489,7 +489,7 @@ export function OpsHeader({
                               {loc}
                             </span>
                             <span className="text-[12px] text-soft-dark">
-                              Focus on map
+                              Focus on Street Map
                             </span>
                           </button>
                         ))}

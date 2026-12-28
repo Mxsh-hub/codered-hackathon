@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
@@ -25,13 +26,20 @@ import {
   resolveLocalityForPos,
 } from "@/services/simulation/operationalAdapter";
 import { LOCALITY_FILTERS } from "@/services/simulation/scenarios";
+import type { SelectedMapEntity } from "@/types";
 import { usePulseOps } from "@/stores/PulseOpsContext";
 import { BengaluruCity3D, type CameraPresetId } from "@/three/BengaluruCity3D";
 
-export function LiveMapView() {
+const StreetMapCanvas = dynamic(() => import("./StreetMapCanvas"), {
+  ssr: false,
+  loading: () => <div role="status" className="absolute inset-0 grid place-content-center bg-track-dark text-sm">Loading map…</div>,
+});
+
+export function LiveMapView({ street = false }: { street?: boolean }) {
   const {
     snapshot,
     snapshotRef,
+    sessionId,
     selectedLocality,
     setSelectedLocality,
     selectedMapEntity,
@@ -41,6 +49,7 @@ export function LiveMapView() {
     setSelectedOrderId,
     setActiveSection,
     incidents,
+    activeObstacles,
     settings,
   } = usePulseOps();
 
@@ -69,6 +78,18 @@ export function LiveMapView() {
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+
+  const layers = useMemo(() => ({
+    showStores, showRiders, showDestinations, showRoutes, showBatchedOnly,
+    showDelayedOnly, showDisruptions, showLabels, showBatchArcs, showH3Heatmap,
+  }), [showStores, showRiders, showDestinations, showRoutes, showBatchedOnly,
+    showDelayedOnly, showDisruptions, showLabels, showBatchArcs, showH3Heatmap,
+  ]);
+
+  const selectEntity = (entity: SelectedMapEntity | null) => {
+    setSelectedMapEntity(entity);
+    if (entity) setInspectorOpen(true);
+  };
 
   const wrapperRef = useRef<HTMLDivElement>(null);
   const prefersReducedMotion = useReducedMotion();
@@ -146,11 +167,11 @@ export function LiveMapView() {
 
   const inspectedOrder = useMemo(() => {
     if (selectedMapEntity?.type !== "order") return null;
-    const ord = snapshot.activeOrders.find(
-      (o) => o.id === selectedMapEntity.id,
-    );
+    const ord = snapshot.activeOrders.find((o) => o.id === selectedMapEntity.id)
+      ?? snapshot.recentDelivered.find((o) => o.id === selectedMapEntity.id);
     if (!ord) return null;
-    const delay = deriveOrderDelayInfo(ord, snapshot);
+    const completed = ord.status === "DELIVERED" && ord.deliveredMin > 0;
+    const delay = deriveOrderDelayInfo(ord, completed ? { ...snapshot, simMin: ord.deliveredMin } : snapshot);
     const assignedRider = snapshot.riders.find((r) => r.id === ord.riderId);
     return {
       ord,
@@ -184,7 +205,7 @@ export function LiveMapView() {
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-[14px] border border-rule-dark bg-panel-dark px-3.5 py-2.5 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <span className="shrink-0 whitespace-nowrap rounded-full bg-mint px-2.5 py-0.5 text-[11px] font-medium text-surface">
-            Simulated operations map
+            {street ? "OpenFreeMap · Simulation overlays" : "Simulated operations map"}
           </span>
 
           <select
@@ -200,39 +221,67 @@ export function LiveMapView() {
             ))}
           </select>
 
-          <select
-            aria-label="Focus dark store camera"
-            value={cameraPreset}
-            onChange={(e) => focusPreset(e.target.value as CameraPresetId)}
-            className="h-8 max-w-[185px] rounded-[9px] border border-rule-dark bg-track-dark px-2.5 text-[12.5px] text-surface transition-colors hover:border-forest/40 focus:outline-none"
-          >
-            <option value="overview">City overview (3D)</option>
-            <option value="topdown">2D top-down plan</option>
-            <option value="street">Street elevation</option>
-            <option value="ds0">DS-1 · Koramangala</option>
-            <option value="ds1">DS-2 · HSR Layout</option>
-            <option value="ds2">DS-3 · Indiranagar</option>
-            <option value="ds3">DS-4 · BTM Layout</option>
-            <option value="ds4">DS-5 · Bellandur</option>
-          </select>
-
-          <div className="inline-flex h-8 shrink-0 items-center rounded-[9px] border border-rule-dark bg-track-dark p-0.5">
-            {(["3D", "2D"] as const).map((m) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => applyViewMode(m)}
-                className={cn(
-                  "h-full whitespace-nowrap rounded-[7px] px-2.5 text-[12px] font-medium transition-colors",
-                  viewMode === m
-                    ? "bg-forest text-sidebar-ink"
-                    : "text-soft-dark hover:text-surface",
-                )}
+          {street ? (
+            <>
+              <select
+                aria-label="Focus dark store"
+                value={selectedMapEntity?.type === "store" ? selectedMapEntity.id : ""}
+                onChange={(event) => {
+                  const id = event.target.value;
+                  selectEntity(id === "" ? null : { type: "store", id: Number(id) });
+                  if (id === "") setCameraPresetTrigger((value) => value + 1);
+                }}
+                className="h-8 max-w-[185px] rounded-control border border-rule-dark bg-track-dark px-2.5 text-[12.5px] text-surface"
               >
-                {m}
-              </button>
-            ))}
-          </div>
+                <option value="">City overview</option>
+                {snapshot.stores.map((store) => (
+                  <option key={store.id} value={store.id}>{store.code} · {store.zone}</option>
+                ))}
+              </select>
+              {showDisruptions && snapshot.isRaining && (
+                <span className="rounded-full bg-rain-wash px-2 py-0.5 text-xs font-medium text-teal-text">Rain active</span>
+              )}
+              {showDisruptions && snapshot.fleetDropActive && (
+                <span className="rounded-full bg-alarm-wash px-2 py-0.5 text-xs font-medium text-alarm-text">Fleet shortage</span>
+              )}
+            </>
+          ) : (
+            <>
+              <select
+                aria-label="Focus dark store camera"
+                value={cameraPreset}
+                onChange={(e) => focusPreset(e.target.value as CameraPresetId)}
+                className="h-8 max-w-[185px] rounded-[9px] border border-rule-dark bg-track-dark px-2.5 text-[12.5px] text-surface transition-colors hover:border-forest/40 focus:outline-none"
+              >
+                <option value="overview">City overview (3D)</option>
+                <option value="topdown">2D top-down plan</option>
+                <option value="street">Street elevation</option>
+                <option value="ds0">DS-1 · Koramangala</option>
+                <option value="ds1">DS-2 · HSR Layout</option>
+                <option value="ds2">DS-3 · Indiranagar</option>
+                <option value="ds3">DS-4 · BTM Layout</option>
+                <option value="ds4">DS-5 · Bellandur</option>
+              </select>
+
+              <div className="inline-flex h-8 shrink-0 items-center rounded-[9px] border border-rule-dark bg-track-dark p-0.5">
+                {(["3D", "2D"] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => applyViewMode(m)}
+                    className={cn(
+                      "h-full whitespace-nowrap rounded-[7px] px-2.5 text-[12px] font-medium transition-colors",
+                      viewMode === m
+                        ? "bg-forest text-sidebar-ink"
+                        : "text-soft-dark hover:text-surface",
+                    )}
+                  >
+                    {m}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
 
           <button
             type="button"
@@ -277,7 +326,8 @@ export function LiveMapView() {
             type="button"
             onClick={() => {
               setSelectedMapEntity(null);
-              focusPreset(viewMode === "2D" ? "topdown" : "overview");
+              if (street) setCameraPresetTrigger((value) => value + 1);
+              else focusPreset(viewMode === "2D" ? "topdown" : "overview");
             }}
             aria-label="Reset camera"
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] border border-rule-dark bg-track-dark text-soft-dark transition-colors hover:border-forest/40 hover:text-surface"
@@ -368,7 +418,7 @@ export function LiveMapView() {
               },
               { label: "Labels", state: showLabels, set: setShowLabels },
               {
-                label: "Batch arcs",
+                label: street ? "Batch routes" : "Batch arcs",
                 state: showBatchArcs,
                 set: setShowBatchArcs,
               },
@@ -411,31 +461,34 @@ export function LiveMapView() {
               : "h-[460px] sm:h-[520px] min-[900px]:h-[min(calc(100vh-228px),640px)] min-[900px]:min-h-[440px] xl:min-h-[500px]",
           )}
         >
-          <BengaluruCity3D
-            snapshotRef={snapshotRef}
-            snapshot={snapshot}
-            cameraPreset={cameraPreset}
-            cameraPresetTrigger={cameraPresetTrigger}
-            zoomStepTrigger={zoomStepTrigger}
-            selectedEntity={selectedMapEntity}
-            onSelectEntity={(ent) => {
-              setSelectedMapEntity(ent);
-              if (ent) setInspectorOpen(true);
-            }}
-            showStores={showStores}
-            showRiders={showRiders}
-            showDestinations={showDestinations}
-            showRoutes={showRoutes}
-            showBatchedOnly={showBatchedOnly}
-            showDelayedOnly={showDelayedOnly}
-            showDisruptions={showDisruptions}
-            showLabels={showLabels}
-            showBatchArcs={showBatchArcs}
-            showH3Heatmap={showH3Heatmap}
-            filterLocality={selectedLocality}
-            reducedMotion={settings.reducedMotion}
-            interactive
-          />
+          {street ? (
+            <StreetMapCanvas
+              sessionId={sessionId}
+              snapshot={snapshot}
+              obstacles={activeObstacles}
+              locality={selectedLocality}
+              layers={layers}
+              selected={selectedMapEntity}
+              onSelect={selectEntity}
+              resetTrigger={cameraPresetTrigger}
+              zoomStep={zoomStepTrigger}
+              reducedMotion={shouldReduceMotion}
+            />
+          ) : (
+            <BengaluruCity3D
+              snapshotRef={snapshotRef}
+              snapshot={snapshot}
+              cameraPreset={cameraPreset}
+              cameraPresetTrigger={cameraPresetTrigger}
+              zoomStepTrigger={zoomStepTrigger}
+              selectedEntity={selectedMapEntity}
+              onSelectEntity={selectEntity}
+              {...layers}
+              filterLocality={selectedLocality}
+              reducedMotion={settings.reducedMotion}
+              interactive
+            />
+          )}
 
           {/* Compact X-Ray Overlay Toggle Chips */}
           <div className="absolute top-3 right-3 z-20 flex flex-nowrap items-center gap-1.5 rounded-[10px] border border-rule-dark bg-panel-dark/92 p-1 shadow-[0_4px_12px_rgba(25,44,38,0.08)] backdrop-blur-sm">
@@ -451,7 +504,7 @@ export function LiveMapView() {
               )}
             >
               <Waypoints className="h-3.5 w-3.5" />
-              Batch arcs
+              {street ? "Batch routes" : "Batch arcs"}
             </button>
             <button
               type="button"
@@ -470,7 +523,10 @@ export function LiveMapView() {
           </div>
 
           {/* Rapid Flow Map Legend */}
-          <div className="pointer-events-none absolute bottom-3 left-3 z-20 flex flex-wrap items-center gap-3.5 rounded-[10px] border border-rule-dark bg-panel-dark/92 px-3.5 py-2 text-[12px] font-medium text-surface shadow-[0_4px_12px_rgba(25,44,38,0.08)] backdrop-blur-sm">
+          <div className={cn(
+            "pointer-events-none absolute left-3 right-3 z-20 flex w-fit max-w-[calc(100%-24px)] flex-wrap items-center gap-x-3.5 gap-y-1 rounded-[10px] border border-rule-dark bg-panel-dark/92 px-3.5 py-2 text-[12px] font-medium text-surface shadow-[0_4px_12px_rgba(25,44,38,0.08)] backdrop-blur-sm",
+            street ? "bottom-9" : "bottom-3",
+          )}>
             <span className="inline-flex items-center gap-1.5">
               <i className="h-2.5 w-2.5 rounded-full border border-panel-dark bg-pulse shadow-[0_0_0_1px_#becbc3]" />
               Rapid Flow rider
@@ -487,6 +543,12 @@ export function LiveMapView() {
               <i className="h-3 w-3 rounded-full border-2 border-panel-dark bg-alarm shadow-[0_0_0_1px_#becbc3]" />
               Store stock-out
             </span>
+            {street && (
+              <span className="inline-flex items-center gap-1.5">
+                <i className="h-2.5 w-2.5 rounded-full border border-panel-dark bg-rain shadow-[0_0_0_1px_#becbc3]" />
+                Order destination
+              </span>
+            )}
             {showBatchArcs && (
               <span className="inline-flex items-center gap-1.5">
                 <i
@@ -496,7 +558,7 @@ export function LiveMapView() {
                       "linear-gradient(90deg, #e5ad48 0%, #439784 65%, #bf6852 100%)",
                   }}
                 />
-                Batch arcs
+                {street ? "Batch routes" : "Batch arcs"}
               </span>
             )}
             {showH3Heatmap && (

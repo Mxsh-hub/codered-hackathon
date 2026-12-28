@@ -227,7 +227,7 @@ export function StoreRouterInspector({
                     className="inline-flex items-center gap-1 rounded-[8px] border border-forest/25 bg-forest px-2.5 py-1 text-[11.5px] font-medium text-sidebar-ink transition-colors hover:bg-surface"
                   >
                     <MapPin className="h-3 w-3 text-pulse" aria-hidden="true" />
-                    Inspect on map
+                    Inspect on Street Map
                   </button>
                 )}
               </div>

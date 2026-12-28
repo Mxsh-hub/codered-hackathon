@@ -55,7 +55,7 @@ export function OpsNotificationCenter({
     } else if (targetId !== undefined) {
       viewEntityOnMap({ type: "store", id: targetId });
     } else {
-      setActiveSection("live-operations");
+      setActiveSection("street-map");
     }
     onClose();
   }
