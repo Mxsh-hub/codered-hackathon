@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./workspace.css";
 
 :root {
   /* Mixed-Tone Rapid Flow Palette — Deep Forest, Mineral Sage, Soft Ivory, Muted Mint & Marigold */

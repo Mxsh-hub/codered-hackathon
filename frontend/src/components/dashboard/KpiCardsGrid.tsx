@@ -1,6 +1,7 @@
 "use client";
 
-import { motion, useReducedMotion } from "framer-motion";
+import { motion } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { TONE_BADGE_CLASSES, TONE_DOT_CLASSES } from "@/constants";
 import { cn } from "@/lib";
 import type { KpiMetric } from "@/types";

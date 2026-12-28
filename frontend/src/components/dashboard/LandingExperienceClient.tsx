@@ -5,11 +5,11 @@ import Link from "next/link";
 import {
   MotionConfig,
   motion,
-  useReducedMotion,
   useScroll,
   useSpring,
   useTransform,
 } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { ArrowRight } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { LandingHeader } from "@/components/layout/LandingHeader";

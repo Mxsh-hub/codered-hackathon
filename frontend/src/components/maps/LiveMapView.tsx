@@ -2,8 +2,10 @@
 
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import {
+  ArrowLeft,
   ChevronRight,
   Cpu,
   Hexagon,
@@ -17,6 +19,7 @@ import {
   RotateCcw,
   Waypoints,
 } from "lucide-react";
+import { NetworkSummary } from "./NetworkSummary";
 import { TELEMETRY_TONE_BADGE } from "@/constants";
 import { cn } from "@/lib";
 import {
@@ -35,7 +38,7 @@ const StreetMapCanvas = dynamic(() => import("./StreetMapCanvas"), {
   loading: () => <div role="status" className="absolute inset-0 grid place-content-center bg-track-dark text-sm">Loading map…</div>,
 });
 
-export function LiveMapView({ street = false }: { street?: boolean }) {
+export function LiveMapView({ street = false, notifications }: { street?: boolean; notifications?: React.ReactNode }) {
   const {
     snapshot,
     snapshotRef,
@@ -92,6 +95,7 @@ export function LiveMapView({ street = false }: { street?: boolean }) {
   };
 
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const inspectorRef = useRef<HTMLElement>(null);
   const prefersReducedMotion = useReducedMotion();
   const shouldReduceMotion = Boolean(
     prefersReducedMotion || settings.reducedMotion,
@@ -185,8 +189,7 @@ export function LiveMapView({ street = false }: { street?: boolean }) {
     () =>
       snapshot.activeOrders
         .map((o) => ({ o, d: deriveOrderDelayInfo(o, snapshot) }))
-        .filter((x) => x.d.isDelayed)
-        .slice(0, 6),
+        .filter((x) => x.d.isDelayed),
     [snapshot],
   );
 
@@ -194,29 +197,32 @@ export function LiveMapView({ street = false }: { street?: boolean }) {
     ? `${selectedMapEntity.type}-${selectedMapEntity.id}`
     : "empty";
 
+  // On narrow screens the inspector sits below the map. Reveal it when a
+  // pin is selected while keeping the map in view whenever space permits.
+  useEffect(() => {
+    if (entityKey === "empty" || !inspectorOpen || window.matchMedia("(min-width: 64rem)").matches) return;
+    inspectorRef.current?.scrollIntoView({ block: "nearest", behavior: shouldReduceMotion ? "auto" : "smooth" });
+  }, [entityKey, inspectorOpen, shouldReduceMotion]);
+
   return (
     <div
       ref={wrapperRef}
       className={cn(
-        "flex flex-col gap-3",
+        "rf-map flex h-full flex-col gap-3",
         isFullscreen && "h-screen bg-graphite p-4",
       )}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-[14px] border border-rule-dark bg-panel-dark px-3.5 py-2.5 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          <span className="shrink-0 whitespace-nowrap rounded-full bg-mint px-2.5 py-0.5 text-[11px] font-medium text-surface">
-            {street ? "OpenFreeMap · Simulation overlays" : "Simulated operations map"}
-          </span>
-
+      <div className="rf-map-toolbar flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-rule-dark bg-panel-dark p-3">
+        <div className="rf-map-filters flex min-w-0 flex-wrap items-center gap-2">
           <select
             aria-label="Filter map locality"
             value={selectedLocality}
-            onChange={(e) => setSelectedLocality(e.target.value)}
+            onChange={(e) => { setSelectedLocality(e.target.value); selectEntity(null); }}
             className="h-8 max-w-[190px] rounded-[9px] border border-rule-dark bg-track-dark px-2.5 text-[12.5px] text-surface transition-colors hover:border-forest/40 focus:outline-none"
           >
             {LOCALITY_FILTERS.map((loc) => (
               <option key={loc} value={loc}>
-                {loc === "All locations" ? "All localities (5 stores)" : loc}
+                {loc === "All locations" ? "All localities" : loc}
               </option>
             ))}
           </select>
@@ -263,7 +269,7 @@ export function LiveMapView({ street = false }: { street?: boolean }) {
                 <option value="ds4">DS-5 · Bellandur</option>
               </select>
 
-              <div className="inline-flex h-8 shrink-0 items-center rounded-[9px] border border-rule-dark bg-track-dark p-0.5">
+              <div className="rf-view-toggle inline-flex shrink-0 items-center rounded-[9px] border border-rule-dark bg-track-dark p-0.5">
                 {(["3D", "2D"] as const).map((m) => (
                   <button
                     key={m}
@@ -285,6 +291,8 @@ export function LiveMapView({ street = false }: { street?: boolean }) {
 
           <button
             type="button"
+            title="Layers"
+            aria-expanded={filtersOpen}
             onClick={() => setFiltersOpen((f) => !f)}
             className={cn(
               "inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[9px] border px-2.5 text-[12.5px] font-medium transition-colors",
@@ -294,11 +302,11 @@ export function LiveMapView({ street = false }: { street?: boolean }) {
             )}
           >
             <Layers className="h-3.5 w-3.5" />
-            Layers
+            <span className="max-[440px]:sr-only">Layers</span>
           </button>
         </div>
 
-        <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
+        <div className="rf-map-actions flex shrink-0 flex-nowrap items-center gap-1.5">
           <button
             type="button"
             onClick={() =>
@@ -349,10 +357,12 @@ export function LiveMapView({ street = false }: { street?: boolean }) {
           <button
             type="button"
             onClick={() => setActiveSection("engine-xray")}
-            className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[9px] border border-pulse/55 bg-pulse-wash px-2.5 text-[12px] font-semibold text-ink transition-colors hover:border-pulse hover:bg-pulse"
+            aria-label="Open Engine X-Ray"
+            title="Open Engine X-Ray"
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[9px] border border-stone-100 bg-stone-50 px-2.5 text-[13px] font-semibold text-stone-700 transition-colors hover:bg-stone-100"
           >
             <Cpu className="h-3.5 w-3.5" />
-            <span>Engine X-Ray →</span>
+            <span>Engine X-Ray</span>
           </button>
           <button
             type="button"
@@ -363,7 +373,7 @@ export function LiveMapView({ street = false }: { street?: boolean }) {
             className={cn(
               "inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[9px] border px-2.5 text-[12.5px] font-medium transition-colors",
               inspectorOpen
-                ? "border-forest/40 bg-mint text-surface hover:border-forest"
+                ? "border-[#bd3a19] bg-[#bd3a19] text-white hover:bg-[#95280e]"
                 : "border-rule-dark bg-track-dark text-surface hover:border-forest/40",
             )}
           >
@@ -372,8 +382,9 @@ export function LiveMapView({ street = false }: { street?: boolean }) {
             ) : (
               <PanelRightOpen className="h-3.5 w-3.5" />
             )}
-            <span className="hidden sm:inline">Inspector</span>
+            <span className="hidden xl:inline">Inspector</span>
           </button>
+          {isFullscreen && notifications}
         </div>
       </div>
 
@@ -448,19 +459,12 @@ export function LiveMapView({ street = false }: { street?: boolean }) {
 
       <div
         className={cn(
-          "grid grid-cols-1 gap-4",
-          inspectorOpen &&
-            "min-[900px]:grid-cols-[minmax(0,1fr)_300px] xl:grid-cols-[minmax(0,1fr)_340px]",
+          "rf-map-grid grid flex-1 grid-cols-1 gap-4",
+          inspectorOpen && "lg:grid-cols-[minmax(0,1fr)_294px] xl:grid-cols-[minmax(0,1fr)_324px]",
         )}
       >
-        <div
-          className={cn(
-            "relative min-w-0 overflow-hidden rounded-[14px] border border-rule-dark bg-panel-dark shadow-[0_1px_2px_rgba(25,44,38,0.04)]",
-            isFullscreen
-              ? "h-[calc(100vh-140px)]"
-              : "h-[460px] sm:h-[520px] min-[900px]:h-[min(calc(100vh-228px),640px)] min-[900px]:min-h-[440px] xl:min-h-[500px]",
-          )}
-        >
+        <div className="rf-map-card flex min-w-0 flex-col overflow-hidden rounded-2xl border border-rule-dark bg-panel-dark">
+          <div className="relative min-h-0 flex-1 overflow-hidden">
           {street ? (
             <StreetMapCanvas
               sessionId={sessionId}
@@ -499,7 +503,7 @@ export function LiveMapView({ street = false }: { street?: boolean }) {
               className={cn(
                 "inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-[7px] border px-2.5 text-[11.5px] font-semibold transition-colors",
                 showBatchArcs
-                  ? "border-pulse bg-pulse text-ink shadow-[0_1px_4px_rgba(229,173,72,0.3)]"
+                  ? "border-[#e9bacb] bg-[#f4e1e8] text-[#772748]"
                   : "border-transparent bg-track-dark text-soft-dark hover:text-surface",
               )}
             >
@@ -522,31 +526,28 @@ export function LiveMapView({ street = false }: { street?: boolean }) {
             </button>
           </div>
 
-          {/* Rapid Flow Map Legend */}
-          <div className={cn(
-            "pointer-events-none absolute left-3 right-3 z-20 flex w-fit max-w-[calc(100%-24px)] flex-wrap items-center gap-x-3.5 gap-y-1 rounded-[10px] border border-rule-dark bg-panel-dark/92 px-3.5 py-2 text-[12px] font-medium text-surface shadow-[0_4px_12px_rgba(25,44,38,0.08)] backdrop-blur-sm",
-            street ? "bottom-9" : "bottom-3",
-          )}>
+          </div>
+          {/* Map legend stays outside the interactive viewport. */}
+          <div className="rf-map-legend flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-rule-dark px-4 py-3 text-[12.5px] font-medium">
             <span className="inline-flex items-center gap-1.5">
               <i className="h-2.5 w-2.5 rounded-full border border-panel-dark bg-pulse shadow-[0_0_0_1px_#becbc3]" />
-              Rapid Flow rider
+              Rider
             </span>
             <span className="inline-flex items-center gap-1.5">
               <i className="h-2.5 w-2.5 rounded-full border border-panel-dark bg-rain shadow-[0_0_0_1px_#becbc3]" />
               Batched trip
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <i className="h-3 w-3 rounded-full border-2 border-panel-dark bg-forest shadow-[0_0_0_1px_#becbc3]" />
+              <i className="size-3 rounded-[4px] bg-forest" />
               Dark store
             </span>
-            <span className="inline-flex items-center gap-1.5">
-              <i className="h-3 w-3 rounded-full border-2 border-panel-dark bg-alarm shadow-[0_0_0_1px_#becbc3]" />
-              Store stock-out
-            </span>
+            {snapshot.stores.some((st) => st.stockoutActive) && showDisruptions && (
+              <span className="inline-flex items-center gap-1.5"><i className="size-2.5 rounded-full bg-alarm" />Stock-out</span>
+            )}
             {street && (
               <span className="inline-flex items-center gap-1.5">
-                <i className="h-2.5 w-2.5 rounded-full border border-panel-dark bg-rain shadow-[0_0_0_1px_#becbc3]" />
-                Order destination
+                <i className="size-2.5 rounded-full bg-[#ef4773]" />
+                Drop-off
               </span>
             )}
             {showBatchArcs && (
@@ -555,7 +556,7 @@ export function LiveMapView({ street = false }: { street?: boolean }) {
                   className="h-1.5 w-4 rounded-full"
                   style={{
                     background:
-                      "linear-gradient(90deg, #e5ad48 0%, #439784 65%, #bf6852 100%)",
+                      street ? "repeating-linear-gradient(90deg, #983868 0 5px, transparent 5px 7px)" : "linear-gradient(90deg, #e5ad48, #439784, #bf6852)",
                   }}
                 />
                 {street ? "Batch routes" : "Batch arcs"}
@@ -589,6 +590,7 @@ export function LiveMapView({ street = false }: { street?: boolean }) {
         <AnimatePresence initial={false}>
           {inspectorOpen && (
             <motion.aside
+              ref={inspectorRef}
               key="entity-inspector"
               initial={
                 shouldReduceMotion
@@ -605,34 +607,23 @@ export function LiveMapView({ street = false }: { street?: boolean }) {
                 duration: shouldReduceMotion ? 0 : 0.22,
                 ease: [0.22, 1, 0.36, 1],
               }}
-              className={cn(
-                "flex min-w-0 flex-col rounded-[14px] border border-rule-dark bg-panel-dark p-4 shadow-[0_1px_2px_rgba(25,44,38,0.04)]",
-                isFullscreen
-                  ? "h-[calc(100vh-140px)]"
-                  : "min-[900px]:h-[min(calc(100vh-228px),640px)] min-[900px]:min-h-[440px] xl:min-h-[500px]",
-              )}
+              className="rf-inspector flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-rule-dark bg-panel-dark p-4"
             >
-              <div className="flex items-center justify-between border-b border-rule-dark pb-2.5">
-                <div>
-                  <h2 className="font-display text-[15px] font-semibold text-surface">
-                    Entity inspector
-                  </h2>
-                  <p className="text-[12px] text-soft-dark">
-                    Contextual details for selected item
-                  </p>
-                </div>
-                {selectedMapEntity && (
+              {selectedMapEntity && (
+                <div className="mb-4 border-b border-rule-dark pb-3">
                   <button
                     type="button"
-                    onClick={() => setSelectedMapEntity(null)}
-                    className="rounded-[8px] px-2 py-1 text-[12px] font-medium text-soft-dark transition-colors hover:bg-track-dark hover:text-surface"
+                    onClick={() => {
+                      setSelectedMapEntity(null);
+                      wrapperRef.current?.scrollIntoView({ block: "start", behavior: shouldReduceMotion ? "auto" : "smooth" });
+                    }}
+                    className="inline-flex items-center gap-2 text-[14px] font-semibold text-orange-700 hover:underline"
                   >
-                    Clear
+                    <ArrowLeft size={16} /> Network overview
                   </button>
-                )}
-              </div>
-
-              <div className="mt-3 min-h-0 flex-1 overflow-y-auto pr-0.5">
+                </div>
+              )}
+              <div key={entityKey} className="min-h-0 flex-1 overflow-y-auto">
                 <AnimatePresence mode="wait" initial={false}>
                   <motion.div
                     key={entityKey}
@@ -657,10 +648,10 @@ export function LiveMapView({ street = false }: { street?: boolean }) {
                       <div className="space-y-3">
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
-                            <span className="text-[12px] font-medium text-amber-text">
+                            <span className="text-[12px] font-semibold text-orange-700">
                               Dark store
                             </span>
-                            <h3 className="truncate font-display text-[18px] font-semibold text-surface">
+                            <h3 className="break-words font-display text-[18px] font-semibold leading-tight text-surface">
                               {inspectedStore.st.code} ·{" "}
                               {inspectedStore.st.name}
                             </h3>
@@ -851,7 +842,7 @@ export function LiveMapView({ street = false }: { street?: boolean }) {
                       <div className="space-y-3">
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
-                            <span className="text-[12px] font-medium text-amber-text">
+                            <span className="text-[12px] font-semibold text-orange-700">
                               Order tracking
                             </span>
                             <h3 className="font-display text-[18px] font-semibold tabular-nums text-surface">
@@ -930,43 +921,15 @@ export function LiveMapView({ street = false }: { street?: boolean }) {
                       </div>
                     )}
 
-                    {!selectedMapEntity && (
+                    {!inspectedStore && !inspectedOrder && !inspectedRider && (
                       <div className="space-y-4">
-                        <p className="rounded-[10px] border border-rule-dark bg-track-dark p-3 text-[12.5px] leading-relaxed text-soft-dark">
-                          Click a dark store warehouse, delivery scooter, or
-                          route on the map to isolate its trip and inspect
-                          timing details.
-                        </p>
-
-                        <div>
-                          <p className="mb-2 text-[12px] font-medium text-soft-dark">
-                            Quick store focus
-                          </p>
-                          <div className="space-y-1.5">
-                            {snapshot.stores.map((st, idx) => (
-                              <button
-                                key={st.id}
-                                type="button"
-                                onClick={() => {
-                                  setSelectedMapEntity({
-                                    type: "store",
-                                    id: st.id,
-                                  });
-                                  focusPreset(`ds${idx}` as CameraPresetId);
-                                }}
-                                className="flex w-full items-center justify-between rounded-[10px] border border-rule-dark bg-track-dark px-3 py-2 text-left text-[13px] transition-[transform,border-color,background-color] duration-150 hover:-translate-y-[1px] hover:border-forest/45 hover:bg-panel-dark"
-                              >
-                                <span className="truncate font-medium text-surface">
-                                  {st.code} · {st.name}
-                                </span>
-                                <span className="shrink-0 pl-2 text-[12px] tabular-nums text-soft-dark">
-                                  {st.queueCount} queued
-                                </span>
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-
+                        <NetworkSummary
+                          delayed={delayedOrdersList.length}
+                          onSelect={(entity) => {
+                            selectEntity(entity);
+                            if (!street) focusPreset(`ds${entity.id}` as CameraPresetId);
+                          }}
+                        />
                         {delayedOrdersList.length > 0 && (
                           <div>
                             <p className="mb-2 text-[12px] font-medium text-alarm-text">

@@ -1,7 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { motion, useReducedMotion, useSpring, useTransform } from "framer-motion";
+import { motion, useSpring, useTransform } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { AlertTriangle, CheckCircle2, CloudRain, ShieldCheck } from "lucide-react";
 import { cn } from "@/lib";
 import { RF_EASE } from "@/components/ui/motion-primitives";

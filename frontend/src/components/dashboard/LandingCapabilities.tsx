@@ -1,7 +1,8 @@
 "use client";
 
 import { useRef } from "react";
-import { motion, useInView, useReducedMotion } from "framer-motion";
+import { motion, useInView } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { ChartNoAxesCombined, CloudRain, Route, Warehouse } from "lucide-react";
 import { SpotlightCard } from "@/components/ui/kinetic-primitives";
 import { PulseBeacon } from "@/components/ui/motion-primitives";

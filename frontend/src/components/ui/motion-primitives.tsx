@@ -12,10 +12,10 @@ import {
   useMotionTemplate,
   useMotionValue,
   useMotionValueEvent,
-  useReducedMotion,
   useScroll,
   useSpring,
 } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 
 export const RF_EASE = [0.22, 1, 0.36, 1] as const;
 

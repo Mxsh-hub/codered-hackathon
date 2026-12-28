@@ -91,7 +91,7 @@ export function createRoadTexture(maxAnisotropy: number): THREE.CanvasTexture {
   ctx.fillRect(136, 0, 3, 256);
 
   // Charcoal asphalt carriageway
-  ctx.fillStyle = "#424a50";
+  ctx.fillStyle = "#494441";
   ctx.fillRect(24, 0, 112, 256);
 
   for (let y = 0; y < 256; y += 32) {
@@ -143,7 +143,7 @@ export function createJunctionTexture(
   ctx.fillRect(0, 0, size, size);
 
   // Asphalt cross box
-  ctx.fillStyle = "#424a50";
+  ctx.fillStyle = "#494441";
   ctx.fillRect(24, 0, 112, size);
   ctx.fillRect(0, 24, size, 112);
 
@@ -177,11 +177,11 @@ export function createBuildingFacadeTexture(
   canvas.width = 256;
   canvas.height = floors * 48;
   const ctx = canvas.getContext("2d")!;
-  ctx.fillStyle = office ? "#385968" : "#fffcf5";
+  ctx.fillStyle = office ? "#675442" : "#fffcf5";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   for (let floor = 0; floor < floors; floor++) {
     const y = floor * 48;
-    ctx.fillStyle = office ? "#b3c6c6" : "#b8b6aa";
+    ctx.fillStyle = office ? "#cfc4a5" : "#b8b6aa";
     ctx.fillRect(0, y, 256, 4);
     const cols = office ? 8 : 4;
     for (let col = 0; col < cols; col++) {
@@ -190,8 +190,8 @@ export function createBuildingFacadeTexture(
       const w = 256 / cols - 2 * inset;
       const light = (floor * 23 + col * 7) % 13;
       const pane = ctx.createLinearGradient(0, y + 4, 0, y + 43);
-      pane.addColorStop(0, office ? "#95b7c4" : "#283d45");
-      pane.addColorStop(1, light === 1 ? "#f6dba4" : office ? "#416374" : "#79929b");
+      pane.addColorStop(0, office ? "#dab587" : "#46392f");
+      pane.addColorStop(1, light === 1 ? "#f6dba4" : office ? "#695a4b" : "#9d907a");
       ctx.fillStyle = pane;
       ctx.fillRect(x, y + (office ? 4 : 10), w, office ? 42 : 25);
       if (!office) {

@@ -1,14 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import {
   Bike,
   Database,
   Globe2,
   MapPin,
-  Menu,
   PackageCheck,
   Pause,
   Play,
@@ -25,8 +25,6 @@ import { LOCALITY_FILTERS } from "@/services/simulation/scenarios";
 import { usePulseOps } from "@/stores/PulseOpsContext";
 
 interface OpsHeaderProps {
-  onOpenMobileMenu: () => void;
-  notifications: ReactNode;
   onOpenCopilot?: () => void;
   activeCityLabel?: string;
   activeCityMeta?: string;
@@ -36,8 +34,6 @@ interface OpsHeaderProps {
 }
 
 export function OpsHeader({
-  onOpenMobileMenu,
-  notifications,
   onOpenCopilot,
   activeCityLabel,
   activeCityMeta,
@@ -147,14 +143,14 @@ export function OpsHeader({
 
   const liveBadgeFullText =
     connectionMode === "backend"
-      ? `Live backend · ${wsStatus === "connected" ? "WS" : wsStatus} · ${snapshot.clock}`
+      ? `${wsStatus === "connected" ? (isLiveTicking ? "Live simulation" : "Paused") : wsStatus} · ${snapshot.clock}`
       : connectionMode === "connecting"
         ? `Connecting · ${snapshot.clock}`
         : `Local fallback · ${snapshot.clock}`;
 
   const liveBadgeCompactText =
     connectionMode === "backend"
-      ? `Live · ${wsStatus === "connected" ? "WS" : wsStatus} · ${snapshot.clock}`
+      ? `${wsStatus === "connected" ? (isLiveTicking ? "Live" : "Paused") : wsStatus} · ${snapshot.clock}`
       : connectionMode === "connecting"
         ? `Connecting · ${snapshot.clock}`
         : `Local · ${snapshot.clock}`;
@@ -185,28 +181,15 @@ export function OpsHeader({
     wsStatus === "reconnecting";
 
   return (
-    <header className="sticky top-0 z-30 border-b border-rule-dark/80 bg-graphite/95 backdrop-blur-md">
+    <header className="sticky top-0 z-30 border-b border-rule-dark/80 bg-panel-dark/95 backdrop-blur-md">
       <div className="flex flex-wrap items-center justify-between gap-2.5 px-4 py-3 sm:px-5 lg:px-6 xl:flex-nowrap xl:gap-3">
-        {/* Left: mobile menu + heading + live status + subtitle */}
+        {/* Left: live status + subtitle */}
         <div className="flex min-w-0 shrink items-center gap-2.5">
-          <button
-            type="button"
-            onClick={onOpenMobileMenu}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] border border-rule-dark bg-panel-dark text-surface transition-colors hover:border-surface lg:hidden"
-            aria-label="Open navigation menu"
-          >
-            <Menu className="h-4 w-4" />
-          </button>
-
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2 xl:flex-nowrap">
-              <h1 className="truncate whitespace-nowrap font-display text-[19px] font-semibold leading-tight text-surface xl:text-[20px]">
-                Operations overview
-              </h1>
-
               <span
                 title={liveBadgeFullText}
-                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-forest/15 bg-mint px-2 py-0.5 text-[11px] font-medium text-surface tabular-nums"
+                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-forest/15 bg-ok-wash px-2 py-0.5 text-[11px] font-medium text-ok-text tabular-nums"
               >
                 <span className="relative flex h-2 w-2 shrink-0 items-center justify-center">
                   {showLivePing && (
@@ -618,8 +601,6 @@ export function OpsHeader({
               <span className="relative z-10 hidden sm:inline">Copilot</span>
             </motion.button>
           )}
-
-          {notifications}
         </div>
       </div>
       <HeaderHeartbeat active={heartbeatActive} tone={heartbeatTone} />

@@ -6,6 +6,10 @@ import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertTriangle,
+  Bike,
+  ClipboardList,
+  Package,
+  CircleCheck,
   ArrowRight,
   ChevronRight,
   Clock,
@@ -69,42 +73,48 @@ const PIPELINE_STEPS: Array<{
   filterKey: OrderFilterMode;
   label: string;
   barColor: string;
-  dotColor: string;
+  icon: typeof Package;
+  color: string;
   description: string;
 }> = [
   {
     filterKey: "QUEUED_PICK",
     label: "In queue",
-    barColor: "bg-base",
-    dotColor: "bg-base",
+    barColor: "bg-orange-500",
+    icon: ClipboardList,
+    color: "bg-orange-50 border-orange-100 text-orange-800 hover:border-orange-400",
     description: "Awaiting picker",
   },
   {
     filterKey: "PICKING",
     label: "Picking",
     barColor: "bg-pulse",
-    dotColor: "bg-pulse",
+    icon: ShoppingBag,
+    color: "bg-amber-50 border-amber-100 text-amber-800 hover:border-amber-400",
     description: "In dark-store aisles",
   },
   {
     filterKey: "READY",
     label: "Ready for pickup",
     barColor: "bg-rain",
-    dotColor: "bg-rain",
-    description: "Packed / rider JIT",
+    icon: Package,
+    color: "bg-teal-50 border-teal-100 text-teal-800 hover:border-teal-400",
+    description: "Awaiting pickup",
   },
   {
     filterKey: "OUT_FOR_DELIVERY",
     label: "On the way",
-    barColor: "bg-forest",
-    dotColor: "bg-forest",
+    barColor: "bg-[#a4406b]",
+    icon: Bike,
+    color: "bg-[#f8edf1] border-[#f4e1e8] text-[#772748] hover:border-[#bb658b]",
     description: "Last-mile transit",
   },
   {
     filterKey: "DELIVERED",
     label: "Delivered",
     barColor: "bg-ok",
-    dotColor: "bg-ok",
+    icon: CircleCheck,
+    color: "bg-emerald-50 border-emerald-100 text-emerald-800 hover:border-emerald-400",
     description: "Completed today",
   },
 ];
@@ -294,23 +304,22 @@ export function OrdersModule() {
       {/* 1. Order-Centric Page Header + Customer Demo CTA */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="font-display text-[20px] font-semibold text-surface">
-            Fulfilment pipeline &amp; order exceptions
-          </h2>
           <p className="text-[13px] text-soft-dark">
-            Track progression from dark-store pick queues to doorstep delivery, surface SLA exceptions, and test live customer checkout.
+            Track picking, dispatch and delivery across the store network.
           </p>
         </div>
 
-        <Link
-          href={runtimeMode === "HYBRID" && sessionId
-            ? `/order?journey=1&session_id=${encodeURIComponent(sessionId)}` : "/order"}
-          target="_blank"
-          className="inline-flex h-10 items-center gap-2 rounded-[10px] bg-pulse px-4 text-[14px] font-semibold text-ink transition-colors hover:bg-pulse-deep hover:text-[#F4F5F0]"
-        >
-          <ShoppingBag className="h-4 w-4" />
-          {runtimeMode === "HYBRID" ? "Place order in this simulation" : "Open HYBRID checkout"}
-        </Link>
+        <div className="flex items-center gap-3">
+          <Link
+            href={runtimeMode === "HYBRID" && sessionId
+              ? `/order?journey=1&session_id=${encodeURIComponent(sessionId)}` : "/order"}
+            target="_blank"
+            className="inline-flex h-10 items-center gap-2 rounded-[10px] bg-pulse px-4 text-[14px] font-semibold text-ink transition-colors hover:bg-pulse-deep hover:text-[#F4F5F0]"
+          >
+            <ShoppingBag className="h-4 w-4" />
+            {runtimeMode === "HYBRID" ? "Place order in this simulation" : "Open checkout"}
+          </Link>
+        </div>
       </div>
 
       <ResumeJourney role="ops" sessionId={sessionId} />
@@ -326,7 +335,7 @@ export function OrdersModule() {
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="font-display text-[16px] font-semibold text-surface">
-              End-to-end fulfilment flow
+              Fulfilment pipeline
             </h3>
             <p className="text-[13px] text-soft-dark">
               {snapshot.activeOrders.length} active orders in pipeline ·{" "}
@@ -347,7 +356,7 @@ export function OrdersModule() {
 
         {/* Continuous Stage Proportion Bar across Active Pipeline */}
         <div
-          className="mb-4 flex h-2.5 overflow-hidden rounded-full bg-track-dark"
+          className="mb-4 flex h-1.5 overflow-hidden rounded-full bg-track-dark"
           aria-hidden="true"
         >
           {PIPELINE_STEPS.slice(0, 4).map((step) => {
@@ -368,7 +377,7 @@ export function OrdersModule() {
         </div>
 
         {/* Connected 5-Stage Horizontal Process Cards */}
-        <div className="grid grid-cols-1 gap-2.5 md:grid-cols-5">
+        <div className="grid grid-cols-2 gap-2.5 md:grid-cols-5">
           {PIPELINE_STEPS.map((step, idx) => {
             const count = pipelineMetrics.counts[step.filterKey];
             const isSelected = filterMode === step.filterKey;
@@ -378,7 +387,7 @@ export function OrdersModule() {
               ]?.slice(0, 2) ?? [];
 
             return (
-              <div key={step.filterKey} className="relative flex items-stretch">
+              <div key={step.filterKey} className="relative flex items-stretch last:col-span-2 md:last:col-span-1">
                 <motion.button
                   type="button"
                   initial={{ opacity: 0, y: 8 }}
@@ -386,30 +395,29 @@ export function OrdersModule() {
                   transition={{ duration: 0.22, delay: idx * 0.04, ease: RF_EASE }}
                   whileHover={{ y: -2 }}
                   whileTap={{ scale: 0.985 }}
+                  aria-pressed={isSelected}
                   onClick={() =>
                     setFilterMode(isSelected ? "ALL" : step.filterKey)
                   }
                   className={cn(
                     "flex w-full flex-col justify-between rounded-[12px] border p-3.5 text-left transition-all duration-200",
                     isSelected
-                      ? "border-forest bg-mint/75 shadow-[0_6px_16px_rgba(32,45,41,0.08)] ring-1 ring-forest"
-                      : "border-rule-dark bg-track-dark/65 hover:border-soft-dark hover:bg-track-dark hover:shadow-[0_4px_12px_rgba(25,44,38,0.05)]",
+                      ? "border-forest bg-pulse-wash ring-1 ring-forest"
+                      : step.color,
                   )}
                 >
                   <div>
                     <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-soft-dark">
-                        <span
-                          className={cn("h-2 w-2 rounded-full", step.dotColor)}
-                        />
+                      <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold md:max-xl:min-h-10">
+                        <step.icon size={16} className="shrink-0" aria-hidden="true" />
                         {step.label}
                       </span>
-                      <span className="text-[11px] text-muted-dark">
+                      <span className="hidden font-mono text-[11px] opacity-70 xl:block">
                         0{idx + 1}
                       </span>
                     </div>
 
-                    <p className="mt-2 font-display text-[28px] font-semibold leading-none tabular-nums text-surface">
+                    <p className="mt-2 font-display text-[31px] font-bold leading-none tabular-nums text-surface">
                       {count.toLocaleString("en-IN")}
                     </p>
                     <p className="mt-1 text-[12px] text-soft-dark">
@@ -449,7 +457,7 @@ export function OrdersModule() {
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.24, delay: 0.08, ease: RF_EASE }}
         aria-label="Order exceptions and disruption summary"
-        className="rounded-[14px] border border-rule-dark bg-mint p-4 shadow-[0_1px_2px_rgba(25,44,38,0.04)]"
+        className="rounded-[14px]"
       >
         <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
           <button
@@ -668,23 +676,15 @@ export function OrdersModule() {
                     <span
                       className={cn(
                         "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[12px] font-medium",
-                        ord.status === "DELIVERED"
-                          ? TELEMETRY_TONE_BADGE.healthy
-                          : ord.status === "OUT_FOR_DELIVERY"
-                            ? TELEMETRY_TONE_BADGE.warning
-                            : TELEMETRY_TONE_BADGE.neutral,
+                        ord.status === "DELIVERED" ? TELEMETRY_TONE_BADGE.healthy
+                          : ord.status === "OUT_FOR_DELIVERY" ? "bg-[#f8edf1] text-[#772748]"
+                          : ord.status === "PICKING" ? "bg-amber-50 text-amber-800"
+                          : ord.status === "QUEUED_PICK" ? "bg-orange-50 text-orange-800"
+                          : ord.status === "CANCELLED_STOCKOUT" ? TELEMETRY_TONE_BADGE.critical
+                          : "bg-teal-50 text-teal-800",
                       )}
                     >
-                      <span
-                        className={cn(
-                          "h-1.5 w-1.5 rounded-full",
-                          ord.status === "DELIVERED"
-                            ? "bg-ok"
-                            : ord.status === "OUT_FOR_DELIVERY"
-                              ? "bg-pulse"
-                              : "bg-rain",
-                        )}
-                      />
+                      <span className="size-1.5 shrink-0 rounded-full bg-current" />
                       {STATUS_LABEL[ord.status] ?? ord.status}
                     </span>
                   </td>

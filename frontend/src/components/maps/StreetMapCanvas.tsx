@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Store } from "lucide-react";
 import {
   LngLatBounds,
   Map as MapLibreMap,
@@ -52,8 +54,8 @@ const OVERLAY_LAYERS: LayerSpecification[] = [
     layout: { "line-cap": "round", "line-join": "round" },
     paint: {
       "line-color": ["get", "color"],
-      "line-width": ["case", ["get", "focused"], 4, 2],
-      "line-opacity": 0.82,
+      "line-width": ["case", ["get", "focused"], 5, 3],
+      "line-opacity": 0.9,
     },
   },
   {
@@ -63,7 +65,7 @@ const OVERLAY_LAYERS: LayerSpecification[] = [
     filter: ["==", ["geometry-type"], "Point"],
     layout: { "circle-sort-key": ["case", ["get", "focused"], 3, ["==", ["get", "kind"], "store"], 2, 1] },
     paint: {
-      "circle-radius": ["case", ["get", "focused"], 11, ["==", ["get", "kind"], "store"], 8, 4],
+      "circle-radius": ["case", ["==", ["get", "kind"], "store"], 4, ["get", "focused"], 9, 5],
       "circle-color": ["get", "color"],
       "circle-opacity": ["case", ["all", ["get", "dim"], ["!", ["get", "focused"]]], 0.38, 1],
       "circle-stroke-color": ["case", ["get", "focused"], "#f7bc51", "#ffffff"],
@@ -86,6 +88,36 @@ const OVERLAY_LAYERS: LayerSpecification[] = [
     paint: { "text-color": "#192c26", "text-halo-color": "#fff", "text-halo-width": 1.5 },
   },
 ];
+
+function StorePin({ map, store, focused, showLabels, stockout, onSelect }: {
+  map: MapLibreMap;
+  store: PolicySnapshot["stores"][number];
+  focused: boolean;
+  showLabels: boolean;
+  stockout: boolean;
+  onSelect: StreetMapCanvasProps["onSelect"];
+}) {
+  const [host] = useState(() => document.createElement("div"));
+  const { x, z } = store.pos;
+  useEffect(() => {
+    const pin = new Marker({ element: host, anchor: "bottom", offset: [0, -4] })
+      .setLngLat(geographicPosition({ x, z })).addTo(map);
+    return () => { pin.remove(); };
+  }, [host, map, x, z]);
+
+  return createPortal(
+    <button type="button" aria-label={`Inspect ${store.code} ${store.name}`} aria-pressed={focused}
+      title={store.name} data-stockout={stockout} className="rf-store-pin"
+      onClick={(event) => {
+        event.stopPropagation();
+        onSelect({ type: "store", id: store.id });
+      }}>
+      <Store size={15} strokeWidth={2.25} />
+      {showLabels && <span>{store.code}</span>}
+    </button>,
+    host,
+  );
+}
 
 interface StreetMapCanvasProps {
   sessionId: string | null;
@@ -152,6 +184,12 @@ export default function StreetMapCanvas({
     instance.getCanvas().setAttribute("aria-label", "OpenFreeMap street map of Bengaluru operations");
 
     instance.once("style.load", () => {
+      // Keep water distinct from the warm road network and delivery routes.
+      for (const layer of instance.getStyle().layers) {
+        if (layer.type === "fill" && layer["source-layer"] === "water") {
+          instance.setPaintProperty(layer.id, "fill-color", "#a2cabb");
+        }
+      }
       instance.addSource(SOURCE, { type: "geojson", data: { type: "FeatureCollection", features: [] } });
       for (const layer of OVERLAY_LAYERS) instance.addLayer(layer);
       setMap(instance);
@@ -239,7 +277,7 @@ export default function StreetMapCanvas({
       element.setAttribute("aria-label", "Inspect rider " + label);
       element.title = label;
       element.className = "maplibregl-marker cursor-pointer rounded-full border-2 border-white shadow-md " +
-        (focused ? "size-5 ring-2 ring-forest z-10" : "size-3.5 hover:ring-2 hover:ring-forest");
+        (focused ? "size-5 ring-2 ring-forest z-10" : "size-4 hover:ring-2 hover:ring-forest");
       element.style.backgroundColor = color;
     }
     for (const [id, marker] of markers) {
@@ -268,13 +306,23 @@ export default function StreetMapCanvas({
     const visible = scoped.length > 0 ? scoped : stores;
     const bounds = new LngLatBounds();
     for (const store of visible) bounds.extend(geographicPosition(store.pos));
-    const size = map.getContainer().clientWidth;
+    if (selectedId !== undefined) return;
     if (!bounds.isEmpty()) {
-      map.fitBounds(bounds, { padding: size < 480 ? 55 : 92, maxZoom: visible.length === 1 ? 14.5 : 13.7, duration: 0 });
+      const fit = () => {
+        const padding = map.getContainer().clientWidth < 480 ? 54 : 84;
+        map.fitBounds(bounds, {
+          padding: { top: 100, bottom: 70, left: padding, right: padding },
+          maxZoom: visible.length === 1 ? 14.5 : 13.7,
+          duration: 0,
+        });
+      };
+      fit();
+      map.on("resize", fit);
+      return () => { map.off("resize", fit); };
     } else {
       map.jumpTo({ center: geographicPosition({ x: 0, z: 0 }), zoom: 12 });
     }
-  }, [map, locality, resetTrigger]);
+  }, [map, locality, resetTrigger, selectedId]);
 
   useEffect(() => {
     if (!map || selectedId === undefined) return;
@@ -305,6 +353,11 @@ export default function StreetMapCanvas({
       <div className="absolute inset-0 bg-track-dark">
         <div className="h-full w-full" ref={containerRef} />
       </div>
+      {map && layers.showStores && snapshot.stores.map((store) => (
+        <StorePin key={store.id} map={map} store={store} showLabels={layers.showLabels}
+          focused={selectedType === "store" && selectedId === store.id}
+          stockout={layers.showDisruptions && Boolean(store.stockoutActive)} onSelect={onSelect} />
+      ))}
       {(status !== "ready" || !roads) && (
         <div role="status" className="absolute inset-0 z-10 grid place-content-center bg-track-dark/95 px-6 text-center text-sm text-surface">
           {status !== "error" ? <p>Loading streets and rider routes…</p> : (

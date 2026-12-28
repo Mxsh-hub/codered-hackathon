@@ -5,10 +5,14 @@ import {
   AnimatePresence,
   animate,
   motion,
-  useReducedMotion,
 } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import {
   AlertTriangle,
+  Bike,
+  CircleCheck,
+  Package,
+  ClipboardList,
   ArrowRight,
   Compass,
   Minus,
@@ -113,6 +117,14 @@ function TelemetryKpiCell({
     return () => window.clearTimeout(timer);
   }, [triggerKey, reducedMotion]);
 
+  const { icon: Icon, palette } = [
+    { icon: Package, palette: "text-orange-700" },
+    { icon: Bike, palette: "text-[#87315b]" },
+    { icon: CircleCheck, palette: "text-emerald-700" },
+    { icon: ClipboardList, palette: "text-amber-700" },
+    { icon: AlertTriangle, palette: "text-rose-700" },
+  ][index];
+
   const toneBorderClass =
     tone === "alarm"
       ? "ring-alarm/50 shadow-[0_6px_18px_-10px_rgba(191,104,82,0.45)]"
@@ -145,7 +157,8 @@ function TelemetryKpiCell({
             }
       }
       className={cn(
-        "group relative min-w-0 rounded-[10px] px-2 py-2 transition-[background-color,box-shadow,border-color] duration-300",
+        "rf-kpi group relative min-w-0 rounded-xl px-3 py-3 transition-shadow duration-300",
+        palette,
         !reducedMotion &&
           "hover:bg-track-dark/70 hover:shadow-[0_10px_22px_-16px_rgba(25,44,38,0.3)]",
         highlight && !reducedMotion && cn("bg-pulse-wash/30 ring-1", toneBorderClass),
@@ -166,6 +179,7 @@ function TelemetryKpiCell({
           />
         )}
       </AnimatePresence>
+      <Icon className="absolute right-3 top-3 hidden size-[18px] min-[1300px]:block" />
       {children}
     </motion.div>
   );
@@ -374,9 +388,9 @@ export function OverviewView({
         }}
       >
         <div className="rounded-[14px] border border-rule-dark bg-panel-dark p-5 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-rule-dark/70 pb-2.5">
-            <p className="text-[12px] font-medium text-soft-dark">
-              Telemetry snapshot ·{" "}
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[13px] font-semibold text-soft-dark">
+              Performance ·{" "}
               <span className="text-surface">
                 {connectionMode === "backend"
                   ? runtimeMode.replaceAll("_", " ")
@@ -385,7 +399,7 @@ export function OverviewView({
             </p>
             <ProvenanceBadge provenance={dataProvenance} />
           </div>
-          <div className="grid grid-cols-2 gap-x-4 gap-y-4 sm:grid-cols-3 md:grid-cols-5 md:gap-x-0 md:gap-y-0 md:divide-x md:divide-rule-dark/80">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-5 xl:gap-3">
             <TelemetryKpiCell
               triggerKey={kpis.activeOrdersCount}
               tone="pulse"
@@ -413,7 +427,7 @@ export function OverviewView({
               tone="rain"
               index={1}
               reducedMotion={shouldReduceMotion}
-              className="md:px-3 xl:px-5"
+              className="md:px-3 xl:px-4"
             >
               <p className="text-[12.5px] text-soft-dark xl:text-[13px]">
                 Active riders
@@ -435,7 +449,7 @@ export function OverviewView({
               tone="ok"
               index={2}
               reducedMotion={shouldReduceMotion}
-              className="md:px-3 xl:px-5"
+              className="md:px-3 xl:px-4"
             >
               <p className="text-[12.5px] text-soft-dark xl:text-[13px]">
                 Completed today
@@ -463,10 +477,10 @@ export function OverviewView({
               tone="pulse"
               index={3}
               reducedMotion={shouldReduceMotion}
-              className="md:px-3 xl:px-5"
+              className="md:px-3 xl:px-4"
             >
               <p className="text-[12.5px] text-soft-dark xl:text-[13px]">
-                Pending pick queue
+                Pick queue
               </p>
               <div className="mt-1.5 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 xl:gap-x-2">
                 <AnimatedMetricValue

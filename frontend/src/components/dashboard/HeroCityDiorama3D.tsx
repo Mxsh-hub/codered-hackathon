@@ -1,6 +1,7 @@
 "use client";
 
-import { motion, type MotionValue, useReducedMotion } from "framer-motion";
+import { motion, type MotionValue } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { CloudRain, Compass, MapPin, Store, Sun, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as THREE from "three";

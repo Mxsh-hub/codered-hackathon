@@ -1,7 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { motion, useReducedMotion } from "framer-motion";
+import { motion } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import {
   ChevronLeft,
   ChevronRight,
@@ -381,18 +382,8 @@ export function EngineXrayModule() {
         initial={reduced ? false : { opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: reduced ? 0 : 0.3, ease: RF_EASE }}
-        className="relative overflow-hidden rounded-[16px] border border-forest bg-forest p-4 text-sidebar-ink shadow-[0_18px_40px_-24px_rgba(16,28,24,0.65)] sm:p-5"
+        className="relative overflow-hidden rounded-panel border border-forest bg-forest p-4 text-sidebar-ink sm:p-5"
       >
-        {/* Subtle editorial mineral wash (zero dark-neon slop) */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-24 -right-24 h-64 w-64 rounded-full bg-rain/18 blur-3xl"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -bottom-28 left-1/4 h-56 w-56 rounded-full bg-pulse/12 blur-3xl"
-        />
-
         <div className="relative z-10 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           {/* Left: Brand / Title / Live Source Pill */}
           <div className="min-w-0">
@@ -421,9 +412,6 @@ export function EngineXrayModule() {
             </div>
 
             <div className="mt-1.5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-              <h1 className="font-display text-[26px] leading-tight font-semibold tracking-tight text-sidebar-ink sm:text-[30px]">
-                Engine X-Ray
-              </h1>
               <span className="inline-flex items-center gap-1.5 text-[12.5px] text-sidebar-ink/75 tabular-nums">
                 <Cpu className="h-3.5 w-3.5 text-pulse" aria-hidden="true" />
                 {activeTrace.clock} · {activeTrace.regime.replace(/_/g, " ")} ·{" "}

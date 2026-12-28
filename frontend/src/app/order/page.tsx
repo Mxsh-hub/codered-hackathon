@@ -10,8 +10,8 @@ import {
   AnimatePresence,
   motion,
   MotionConfig,
-  useReducedMotion,
 } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import {
   ArrowLeft,
   Check,
@@ -477,7 +477,7 @@ function CustomerOrderContent() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <main className="min-h-screen bg-graphite px-4 py-5 text-surface sm:px-6 sm:py-8">
+      <main className="rf-workspace min-h-screen bg-graphite px-4 py-5 text-surface sm:px-6 sm:py-8">
         <div className="mx-auto max-w-6xl space-y-5">
           {/* Rapid Flow Forest Header */}
           <header className="rounded-[18px] bg-forest p-4 text-sidebar-ink shadow-[0_8px_24px_rgba(25,44,38,0.12)] sm:p-5">

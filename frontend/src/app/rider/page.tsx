@@ -8,8 +8,8 @@ import {
   AnimatePresence,
   motion,
   MotionConfig,
-  useReducedMotion,
 } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import {
   Activity,
   AlertTriangle,
@@ -359,7 +359,7 @@ function RiderDemoContent() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <main className="min-h-screen bg-graphite px-4 py-5 text-surface sm:px-6 sm:py-8">
+      <main className="rf-workspace min-h-screen bg-graphite px-4 py-5 text-surface sm:px-6 sm:py-8">
         <div className="mx-auto max-w-6xl space-y-5">
           {/* Forest Header */}
           <header className="rounded-[18px] bg-forest p-4 text-sidebar-ink shadow-[0_8px_24px_rgba(25,44,38,0.12)] sm:p-5">
@@ -490,7 +490,7 @@ function RiderDemoContent() {
               </div>
 
               {/* Live Active Trip Banner */}
-              <div className="bg-gradient-to-br from-forest via-[#243933] to-[#2c5b62] px-5 py-4 text-sidebar-ink">
+              <div className="rf-network-hero px-5 py-4 text-sidebar-ink">
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">

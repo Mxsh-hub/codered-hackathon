@@ -1459,6 +1459,7 @@ def _reconcile_decision_tokens(est_tokens: int, resp: Any) -> None:
 
 
 def _cache_get(key: str) -> Optional[Tuple[Any, str]]:
+    """Return the cached decision and model if the entry is still fresh."""
     now_mono = time.monotonic()
     with _RATE_LOCK:
         entry = _RESPONSE_CACHE.get(key)
@@ -1472,6 +1473,7 @@ def _cache_get(key: str) -> Optional[Tuple[Any, str]]:
 
 
 def _cache_put(key: str, resp: Any, model: str) -> None:
+    """Cache a decision, evicting expired entries first when capacity is reached."""
     now_mono = time.monotonic()
     with _RATE_LOCK:
         if len(_RESPONSE_CACHE) >= DECISION_CACHE_MAX_ENTRIES:

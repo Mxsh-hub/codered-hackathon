@@ -185,7 +185,7 @@ export function OpsSettingsPanel() {
   };
 
   return (
-    <div className="mx-auto max-w-3xl space-y-4">
+    <div className="mx-auto max-w-[1100px] space-y-4">
       {/* Backend, WebSocket & Database Telemetry Connectivity */}
       <motion.div
         initial={{ opacity: 0, y: 8 }}
@@ -195,9 +195,9 @@ export function OpsSettingsPanel() {
       >
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-rule-dark pb-4">
           <div className="flex items-start gap-2.5">
-            <Server className="mt-0.5 h-4 w-4 text-teal-text" />
+            <Server className="size-9 shrink-0 rounded-lg bg-mint p-2 text-pulse-deep" />
             <div>
-              <h2 className="font-display text-[15px] font-semibold text-surface">
+              <h2 className="font-display text-[18px] font-semibold text-surface">
                 Backend, WebSocket &amp; database connectivity
               </h2>
               <p className="text-[13px] text-soft-dark">
@@ -236,7 +236,7 @@ export function OpsSettingsPanel() {
                 {connectionMode} · {wsStatus}
               </span>
             </div>
-            <dl className="mt-2 space-y-1 text-[12px] text-soft-dark">
+            <dl className="mt-3 space-y-2 text-[13px] text-soft-dark">
               <div className="flex justify-between gap-2">
                 <dt>Session ID</dt>
                 <dd className="font-mono text-surface">
@@ -282,7 +282,7 @@ export function OpsSettingsPanel() {
                     : "Parquet fallback"}
               </span>
             </div>
-            <dl className="mt-2 space-y-1 text-[12px] text-soft-dark">
+            <dl className="mt-3 space-y-2 text-[13px] text-soft-dark">
               <div className="flex justify-between gap-2">
                 <dt>Schema</dt>
                 <dd className="font-mono text-surface">
@@ -309,7 +309,7 @@ export function OpsSettingsPanel() {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 rounded-[8px] border border-rule-dark bg-track-dark p-3.5 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 rounded-[8px] border border-rule-dark bg-track-dark p-3.5 md:grid-cols-[1.5fr_1fr_0.65fr]">
           <div>
             <label
               htmlFor="settings-scenario"
@@ -323,7 +323,7 @@ export function OpsSettingsPanel() {
               onChange={(e) =>
                 setSelectedScenario(e.target.value as ScenarioId)
               }
-              className="mt-1 h-8 w-full rounded-[6px] border border-rule-dark bg-panel-dark px-2.5 text-[13px] text-surface focus:outline-none"
+              className="mt-1 h-10 w-full rounded-[6px] border border-rule-dark bg-panel-dark px-2.5 text-[13px] text-surface focus:outline-none"
             >
               {(Object.keys(SCENARIOS) as ScenarioId[]).map((id) => (
                 <option key={id} value={id}>
@@ -344,7 +344,7 @@ export function OpsSettingsPanel() {
               id="settings-runtime-mode"
               value={selectedMode}
               onChange={(e) => setSelectedMode(e.target.value as RuntimeMode)}
-              className="mt-1 h-8 w-full rounded-[6px] border border-rule-dark bg-panel-dark px-2.5 text-[13px] text-surface focus:outline-none"
+              className="mt-1 h-10 w-full rounded-[6px] border border-rule-dark bg-panel-dark px-2.5 text-[13px] text-surface focus:outline-none"
             >
               <option value="DUAL_LOCKSTEP_AB">DUAL_LOCKSTEP_AB (A/B)</option>
               <option value="SIMULATION">SIMULATION</option>
@@ -364,7 +364,7 @@ export function OpsSettingsPanel() {
               id="settings-ws-speed"
               value={playbackSpeed}
               onChange={(e) => setPlaybackSpeed(Number(e.target.value))}
-              className="mt-1 h-8 w-full rounded-[6px] border border-rule-dark bg-panel-dark px-2.5 text-[13px] text-surface focus:outline-none"
+              className="mt-1 h-10 w-full rounded-[6px] border border-rule-dark bg-panel-dark px-2.5 text-[13px] text-surface focus:outline-none"
             >
               <option value={1}>1x</option>
               <option value={2}>2x</option>
@@ -409,9 +409,9 @@ export function OpsSettingsPanel() {
       >
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-rule-dark pb-4">
           <div className="flex items-start gap-2.5">
-            <KeyRound className="mt-0.5 h-4 w-4 text-teal-text" />
+            <KeyRound className="size-9 shrink-0 rounded-lg bg-mint p-2 text-pulse-deep" />
             <div>
-              <h2 className="font-display text-[15px] font-semibold text-surface">
+              <h2 className="font-display text-[18px] font-semibold text-surface">
                 Workspace Auth &amp; Tenant Token
               </h2>
               <p className="text-[13px] text-soft-dark">
@@ -599,11 +599,11 @@ export function OpsSettingsPanel() {
         transition={{ duration: 0.24, delay: 0.1, ease: RF_EASE }}
         className="space-y-4 rounded-[14px] border border-rule-dark bg-panel-dark p-5 shadow-[0_1px_2px_rgba(25,44,38,0.04)]"
       >
-        <div className="flex items-start justify-between gap-3 border-b border-rule-dark pb-4">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-rule-dark pb-4">
           <div className="flex items-start gap-2.5">
-            <Settings className="mt-0.5 h-4 w-4 text-pulse" />
+            <Settings className="size-9 shrink-0 rounded-lg bg-mint p-2 text-pulse-deep" />
             <div>
-              <h2 className="font-display text-[15px] font-semibold text-surface">
+              <h2 className="font-display text-[18px] font-semibold text-surface">
                 Workspace preferences
               </h2>
               <p className="text-[13px] text-soft-dark">

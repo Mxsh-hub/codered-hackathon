@@ -60,7 +60,7 @@ function InventoryPanel({ rows }: { rows: StoreSkuHealthRow[] }) {
     <section aria-labelledby={titleId} className={panelClass}>
       <div className="border-b border-rule-dark px-4 pb-3 pt-4 lg:px-5">
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-          <h3 id={titleId} className="flex items-center gap-2 text-base font-semibold">
+          <h3 id={titleId} className="flex items-center gap-2 text-[16px] font-semibold text-surface">
             <Boxes className="size-4 text-teal-text" aria-hidden="true" />
             Inventory
           </h3>
@@ -199,7 +199,7 @@ export function DarkStoresModule({
       <dl aria-label="Store network totals" className="grid grid-cols-2 gap-px overflow-hidden rounded-panel border border-rule-dark bg-rule-dark sm:grid-cols-4">
         {metrics.map(({ label, value, icon: Icon, tone }) => (
           <div key={label} className="bg-panel-dark px-3 py-3 sm:px-4">
-            <dt className="flex items-center gap-2 text-xs font-medium text-soft-dark">
+            <dt className="flex items-center gap-2 text-[13px] font-semibold text-soft-dark">
               <Icon className={cn("size-4 shrink-0", tone)} aria-hidden="true" />
               {label}
             </dt>
@@ -214,7 +214,7 @@ export function DarkStoresModule({
         <section aria-labelledby="store-directory-title" className={panelClass}>
           <div className="space-y-3 border-b border-rule-dark p-3.5">
             <div className="flex items-center justify-between gap-2">
-              <h2 id="store-directory-title" className="text-base font-semibold">Store directory</h2>
+              <h2 id="store-directory-title" className="text-[16px] font-semibold text-surface">Store directory</h2>
               <span className="text-xs tabular-nums text-soft-dark">{visibleStores.length} of {stores.length}</span>
             </div>
             <div className="flex flex-wrap items-center gap-2 lg:grid">
@@ -268,7 +268,7 @@ export function DarkStoresModule({
                       className={cn(
                         "w-full rounded-control border p-2.5 text-left transition-colors",
                         selected
-                          ? "border-forest/50 bg-mint ring-1 ring-inset ring-forest/15"
+                          ? "border-pulse-deep/50 bg-mint shadow-[inset_3px_0_var(--pulse-deep)]"
                           : "border-rule-dark/80 bg-track-dark/65 hover:border-soft-dark",
                       )}
                     >
@@ -304,7 +304,7 @@ export function DarkStoresModule({
               aria-labelledby="store-detail-title"
               className="overflow-hidden rounded-panel border border-forest bg-forest text-sidebar-ink"
             >
-              <div className="flex flex-wrap items-start justify-between gap-3 bg-[radial-gradient(ellipse_at_top_right,_rgba(157,178,166,0.20),_transparent_65%)] px-4 py-4 sm:px-5">
+              <div className="flex flex-wrap items-start justify-between gap-3 rf-network-hero px-4 py-4 sm:px-5">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono text-xs font-semibold tracking-wider text-mint">{activeStore.code}</span>
@@ -373,7 +373,7 @@ export function DarkStoresModule({
               <div className="space-y-4">
                 <section aria-labelledby="store-failover-title" className={panelClass}>
                   <div className="flex items-center justify-between gap-2 px-4 pt-4">
-                    <h3 id="store-failover-title" className="flex items-center gap-2 text-base font-semibold">
+                    <h3 id="store-failover-title" className="flex items-center gap-2 text-[16px] font-semibold text-surface">
                       <ArrowDownRight className="size-4 text-teal-text" aria-hidden="true" />
                       Nearby failover
                     </h3>
@@ -410,7 +410,7 @@ export function DarkStoresModule({
                 </section>
 
                 <section aria-labelledby="store-dispatch-title" className={cn(panelClass, "space-y-3 p-4")}>
-                  <h3 id="store-dispatch-title" className="flex items-center gap-2 text-base font-semibold">
+                  <h3 id="store-dispatch-title" className="flex items-center gap-2 text-[16px] font-semibold text-surface">
                     <Bike className="size-4 text-teal-text" aria-hidden="true" />
                     Dispatch
                   </h3>

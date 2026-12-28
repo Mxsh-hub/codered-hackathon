@@ -434,7 +434,7 @@ export function SimulationLabModule() {
     <div className="space-y-4">
       <nav
         aria-label="Simulation lab workflow stages"
-        className="flex flex-wrap items-center gap-1.5 rounded-[14px] border border-rule-dark bg-panel-dark p-3"
+        className="grid gap-1.5 rounded-panel border border-rule-dark bg-panel-dark p-2 sm:grid-cols-2 lg:grid-cols-4"
       >
         {(
           [
@@ -449,19 +449,20 @@ export function SimulationLabModule() {
             <button
               key={id}
               type="button"
+              aria-current={active ? "step" : undefined}
               onClick={() => setStage(id)}
               className={cn(
-                "relative inline-flex h-8 items-center gap-1.5 rounded-[9px] border px-3 text-[12px] font-medium transition-colors",
+                "relative inline-flex min-h-10 items-center justify-start gap-2 rounded-lg border px-3 py-2 text-left text-[13px] font-semibold transition-colors lg:justify-center",
                 active
                   ? "border-forest text-sidebar-ink"
-                  : "border-rule-dark bg-track-dark text-soft-dark hover:border-soft-dark/60 hover:text-surface",
+                  : "border-transparent text-soft-dark hover:bg-pulse-wash hover:text-surface",
               )}
             >
               {active && (
                 <motion.span
                   layoutId="sim-lab-stage-pill"
                   transition={{ type: "spring", stiffness: 420, damping: 34 }}
-                  className="absolute inset-0 rounded-[8px] bg-forest shadow-[0_2px_8px_rgba(32,45,41,0.22)]"
+                  className="absolute inset-0 rounded-[6px] bg-forest"
                   aria-hidden="true"
                 />
               )}

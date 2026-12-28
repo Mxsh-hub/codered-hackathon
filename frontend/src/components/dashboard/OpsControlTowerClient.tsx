@@ -1,8 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
+import { OPS_NAV_ITEMS } from "@/constants";
 import { Bell, Menu } from "lucide-react";
+import { cn } from "@/lib";
 import { OpsHeader } from "@/components/layout/OpsHeader";
 import { OpsSidebar } from "@/components/layout/OpsSidebar";
 import { OverviewView } from "@/components/dashboard/OverviewView";
@@ -20,7 +23,6 @@ import {
   MultiCityModal,
 } from "@/components/dashboard/MultiCityModal";
 import { PitchStorybar } from "@/components/dashboard/PitchStorybar";
-import { AmbientMeshBackdrop } from "@/components/ui/kinetic-primitives";
 import { PulseOpsProvider, usePulseOps } from "@/stores/PulseOpsContext";
 import type { CityConfigItem, OpsNavSection } from "@/types";
 
@@ -96,6 +98,8 @@ function OpsShellContent({ initialTab, initialSession }: { initialTab?: string; 
     }
   }, [activeSection, shouldReduceMotion]);
 
+  const mapOpen = activeSection === "street-map" || activeSection === "city-map";
+  const sectionIndex = OPS_NAV_ITEMS.findIndex((item) => item.id === activeSection);
   const badgeCount = settings.enableIncidentAlerts ? activeIncidentCount : 0;
   const openNotifications = (incidentId?: string) => setNotification(incidentId ?? null);
   const notificationButton = (
@@ -105,9 +109,9 @@ function OpsShellContent({ initialTab, initialSession }: { initialTab?: string; 
       aria-label={badgeCount ? `Notifications, ${badgeCount} active` : "Notifications"}
       aria-haspopup="dialog"
       aria-expanded={notification !== undefined}
-      className="relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] border border-rule-dark bg-panel-dark text-surface transition-colors hover:border-forest/40 hover:bg-track-dark"
+      className="relative inline-flex size-9 shrink-0 items-center justify-center rounded-[10px] border border-rule-dark bg-panel-dark text-surface transition-colors hover:border-forest/40 hover:bg-track-dark"
     >
-      <Bell className="h-4 w-4" aria-hidden="true" />
+      <Bell className="size-[17px]" aria-hidden="true" />
       {badgeCount > 0 && (
         <span className="absolute -top-1 -right-1 grid h-4 min-w-4 place-items-center rounded-full bg-alarm px-1 text-[10px] font-semibold tabular-nums text-white" aria-hidden="true">
           {badgeCount}
@@ -134,8 +138,8 @@ function OpsShellContent({ initialTab, initialSession }: { initialTab?: string; 
 
   return (
     <div
-      className={`flex h-screen max-h-dvh w-full overflow-hidden bg-graphite text-surface lg:pl-[var(--sidebar-width)] lg:transition-[padding-left] lg:duration-300 lg:ease-[cubic-bezier(0.22,1,0.36,1)] ${
-        sidebarCollapsed ? "[--sidebar-width:68px]" : "[--sidebar-width:116px]"
+      className={`rf-workspace flex h-screen max-h-dvh w-full overflow-hidden bg-graphite text-surface lg:pl-[var(--sidebar-width)] lg:transition-[padding-left] lg:duration-300 lg:ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        sidebarCollapsed ? "[--sidebar-width:68px]" : "[--sidebar-width:180px] xl:[--sidebar-width:198px]"
       }`}
     >
       <OpsSidebar
@@ -148,10 +152,26 @@ function OpsShellContent({ initialTab, initialSession }: { initialTab?: string; 
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
-        {activeSection === "overview" ? (
+        <header className="rf-masthead">
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            aria-label="Open navigation menu"
+            className="grid size-9 shrink-0 place-items-center rounded-full border border-ink/30 bg-panel-dark lg:hidden"
+          >
+            <Menu size={18} aria-hidden="true" />
+          </button>
+          <div className="min-w-0">
+            <p className="rf-kicker">
+              <span aria-hidden="true" />
+              {activeCity.display_name} <b>/</b> {String(sectionIndex + 1).padStart(2, "0")}
+            </p>
+            <h1>{OPS_NAV_ITEMS[sectionIndex]?.label}</h1>
+          </div>
+          {notificationButton}
+        </header>
+        {activeSection === "overview" && (
           <OpsHeader
-            onOpenMobileMenu={() => setMobileMenuOpen(true)}
-            notifications={notificationButton}
             onOpenCopilot={() => setCopilotOpen(true)}
             activeCityLabel={activeCity.display_name}
             activeCityMeta={`${activeCity.stores.length} stores · ${activeCity.circuity_factor.toFixed(2)}x detour`}
@@ -159,18 +179,6 @@ function OpsShellContent({ initialTab, initialSession }: { initialTab?: string; 
             pitchOpen={pitchOpen}
             onTogglePitch={() => setPitchOpen((p) => !p)}
           />
-        ) : (
-          <div className="flex shrink-0 items-center justify-between px-4 pt-3 sm:px-5 lg:justify-end lg:px-6">
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              aria-label="Open navigation menu"
-              className="grid h-8 w-8 place-items-center rounded-[10px] border border-rule-dark bg-panel-dark text-surface lg:hidden"
-            >
-              <Menu className="h-4 w-4" aria-hidden="true" />
-            </button>
-            {notificationButton}
-          </div>
         )}
 
         {activeSection === "overview" && pitchOpen && (
@@ -187,12 +195,9 @@ function OpsShellContent({ initialTab, initialSession }: { initialTab?: string; 
         )}
 
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-          {!shouldReduceMotion && (
-            <AmbientMeshBackdrop variant="light" className="opacity-55" />
-          )}
           <main
             ref={mainRef}
-            className="relative z-10 min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-4 pt-5 pb-12 sm:px-6 lg:px-7"
+            className={cn("relative z-10 min-h-0 flex-1 overflow-x-hidden overflow-y-auto", mapOpen ? "p-3 lg:px-5 lg:pb-4" : "px-4 pt-4 pb-12 sm:px-6")}
           >
             <AnimatePresence mode="wait" initial={false}>
               <motion.div
@@ -212,7 +217,7 @@ function OpsShellContent({ initialTab, initialSession }: { initialTab?: string; 
                   duration: shouldReduceMotion ? 0 : 0.26,
                   ease: [0.16, 1, 0.3, 1],
                 }}
-                className="min-h-full"
+                className={mapOpen ? "h-full" : "min-h-full"}
               >
                 {activeSection === "overview" && (
                   <OverviewView
@@ -220,8 +225,9 @@ function OpsShellContent({ initialTab, initialSession }: { initialTab?: string; 
                     onOpenNotifications={openNotifications}
                   />
                 )}
-                {activeSection === "city-map" && <LiveMapView />}
-                {activeSection === "street-map" && <LiveMapView street />}
+                {mapOpen && (
+                  <LiveMapView street={activeSection === "street-map"} notifications={notificationButton} />
+                )}
                 {activeSection === "orders" && <OrdersModule />}
                 {activeSection === "riders" && <RidersModule />}
                 {activeSection === "dark-stores" && (

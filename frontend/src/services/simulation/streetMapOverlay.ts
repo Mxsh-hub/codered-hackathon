@@ -58,14 +58,14 @@ export function buildStreetMapOverlay(
     const focused = selected?.type === kind && selected.id === id;
     add({ type: "Point", coordinates: geographicPosition(pos) }, {
       kind, entity: kind, id, label, color, dim, focused,
-      text: layers.showLabels && (kind === "store" || focused) ? label : "",
+      text: layers.showLabels && kind !== "store" && focused ? label : "",
     });
   }
 
   if (layers.showStores) {
     for (const store of stores) {
       point("store", store.id, store.pos, `${store.code} · ${store.name}`,
-        layers.showDisruptions && store.stockoutActive ? "#bf6852" : "#202d29",
+        layers.showDisruptions && store.stockoutActive ? "#c52445" : "#352524",
         !matchesStore(store.id));
     }
   }
@@ -76,7 +76,7 @@ export function buildStreetMapOverlay(
       if (layers.showBatchedOnly && rider.batchSize <= 1) continue;
       const delayed = rider.assignedOrderIds.some((id) => delayedOrderIds.has(id));
       if (layers.showDelayedOnly && !delayed) continue;
-      const color = delayed && layers.showDisruptions ? "#bf6852" : rider.batchSize > 1 ? "#477d85" : "#e5ad48";
+      const color = delayed && layers.showDisruptions ? "#d82d48" : rider.batchSize > 1 ? "#16815e" : "#ffae16";
       const focused = selected?.type === "rider" && selected.id === rider.id;
       markers.push({ id: rider.id, label: rider.name, color, focused });
     }
@@ -92,8 +92,8 @@ export function buildStreetMapOverlay(
     if (layers.showBatchedOnly && order.batchSize <= 1) continue;
     if (layers.showDelayedOnly && !nearDeadline(order)) continue;
     const delayed = layers.showDisruptions && simMin > order.deadlineMin;
-    const color = delayed ? "#bf6852" : order.batchSize > 1 || order.isCustomerInjected ? "#d58d1e" : "#477d85";
-    if (layers.showDestinations) point("order", order.id, order.pos, `Order #${order.id}`, color);
+    const color = delayed ? "#d82d48" : order.batchSize > 1 ? "#983868" : "#ea5822";
+    if (layers.showDestinations) point("order", order.id, order.pos, `Order #${order.id}`, "#ef4773");
     const matchesSelection = !selected || (
       selected.type === "store" ? selected.id === order.assignedStoreId
         : selected.type === "rider" ? selected.id === order.riderId
@@ -131,7 +131,7 @@ export function buildStreetMapOverlay(
       if (!route || route.points.length < 2) continue;
       add({ type: "LineString", coordinates: route.points.map(geographicPosition) }, {
         kind: "route", entity: "rider", id: rider.id, label: rider.name,
-        color: selected ? "#126256" : "#477d85", focused: Boolean(selected),
+        color: selected ? "#aa250f" : rider.batchSize > 1 ? "#983868" : "#ea5822", focused: Boolean(selected),
       });
     }
   }
@@ -167,7 +167,7 @@ export function buildStreetMapOverlay(
         coordinates.push(...path.points.map(geographicPosition));
         previous = order.pos;
       }
-      if (coordinates.length >= 2) add({ type: "LineString", coordinates }, { kind: "batch", color: "#bb771b" });
+      if (coordinates.length >= 2) add({ type: "LineString", coordinates }, { kind: "batch", color: "#983868" });
     }
   }
 

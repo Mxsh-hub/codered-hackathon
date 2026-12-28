@@ -5,8 +5,8 @@ import {
   animate,
   motion,
   useMotionValue,
-  useReducedMotion,
 } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { AlertTriangle, Clock, MapPin, RefreshCw, Zap } from "lucide-react";
 import { ProvenanceBadge } from "@/components/ui/ProvenanceBadge";
 import { cn } from "@/lib";

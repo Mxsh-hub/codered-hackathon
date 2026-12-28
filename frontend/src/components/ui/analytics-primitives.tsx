@@ -7,7 +7,8 @@
  */
 
 import * as React from "react";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { RF_EASE, RF_SPRING_SNAPPY } from "./motion-primitives";
 
 export interface TrendPoint {

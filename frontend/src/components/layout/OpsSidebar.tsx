@@ -1,8 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import {
+  ArrowUpRight,
   Bike,
   ChevronLeft,
   ChevronRight,
@@ -75,120 +77,73 @@ export function OpsSidebar({
 
       <aside
         className={cn(
-          "fixed top-0 left-0 z-50 flex h-screen max-h-dvh flex-col bg-forest text-sidebar-ink transition-[width,translate,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] lg:w-[var(--sidebar-width)] lg:translate-x-0",
-          mobileOpen ? "w-56 translate-x-0" : "-translate-x-full",
+          "rf-nav fixed top-0 left-0 z-50 flex h-screen max-h-dvh flex-col bg-forest text-sidebar-ink transition-[width,translate,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] lg:w-[var(--sidebar-width)] lg:translate-x-0",
+          mobileOpen ? "w-56 translate-x-0" : "invisible -translate-x-full lg:visible",
         )}
         aria-label="Operations navigation"
       >
-        {/* Top Rapid Flow wordmark & collapse control */}
-        <div className="flex items-center justify-between px-3 pt-4 pb-3">
-          <Link
-            href="/"
-            className={cn(
-              "font-display text-[17px] font-bold tracking-tight text-sidebar-ink transition-opacity hover:opacity-90",
-              collapsed && "lg:hidden",
-            )}
-          >
-            {APP_NAME}
+        <div className={cn("flex h-[74px] shrink-0 items-center gap-2 px-4", collapsed && "lg:justify-center")}>
+          <Link href="/" aria-label={APP_NAME} className={cn("flex flex-1 items-center gap-2 text-white", collapsed && "lg:hidden")}>
+            <svg width="30" height="30" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+              <path d="M3 5h26L17 17H6l7-7H3z" fill="#ffbc40" />
+              <path d="M4 19h18l-9 9H3l5-5H4z" fill="#ff6739" />
+            </svg>
+            <span className="whitespace-nowrap font-display text-[20px] font-extrabold tracking-tight">Rapid Flow</span>
           </Link>
-
-          {collapsed && (
-            <motion.button
-              type="button"
-              onClick={onToggleCollapse}
-              whileHover={prefersReducedMotion ? undefined : { scale: 1.06 }}
-              whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
-              title="Expand sidebar"
-              aria-label="Expand sidebar"
-              className="mx-auto hidden h-8 w-8 items-center justify-center rounded-[10px] bg-white/10 text-sidebar-ink transition-colors hover:bg-white/15 lg:flex"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </motion.button>
-          )}
-
-          {!collapsed && (
-            <motion.button
-              type="button"
-              onClick={onToggleCollapse}
-              whileHover={prefersReducedMotion ? undefined : { scale: 1.08 }}
-              whileTap={prefersReducedMotion ? undefined : { scale: 0.92 }}
-              title="Collapse sidebar"
-              aria-label="Collapse sidebar"
-              className="hidden h-6 w-6 items-center justify-center rounded-[8px] text-sidebar-ink/70 transition-colors hover:bg-white/10 hover:text-sidebar-ink lg:flex"
-            >
-              <ChevronLeft className="h-3.5 w-3.5" />
-            </motion.button>
-          )}
-
-          <button
-            type="button"
-            onClick={onCloseMobile}
-            className="rounded-[8px] p-1.5 text-sidebar-ink/80 transition-colors hover:bg-white/10 hover:text-sidebar-ink lg:hidden"
-            aria-label="Close navigation menu"
-          >
-            <X className="h-4 w-4" />
+          <button type="button" onClick={onToggleCollapse} aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            className="hidden size-7 shrink-0 place-items-center rounded-lg text-sidebar-ink/70 hover:bg-white/10 hover:text-white lg:grid">
+            {collapsed ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
+          </button>
+          <button type="button" onClick={onCloseMobile} aria-label="Close navigation menu"
+            className="rounded-lg p-2 hover:bg-white/10 lg:hidden">
+            <X size={17} />
           </button>
         </div>
 
-        {/* Clean uninterrupted vertical icon-above-label modules */}
-        <nav className="min-h-0 flex-1 space-y-1.5 overflow-x-hidden overflow-y-auto overscroll-contain px-2.5 py-2">
+        <nav className="min-h-0 flex-1 space-y-1 overflow-x-hidden overflow-y-auto overscroll-contain px-3 pb-3">
           {OPS_NAV_ITEMS.map((item) => {
             const Icon = SECTION_ICON[item.id];
             const isActive = activeSection === item.id;
             return (
-              <motion.button
-                key={item.id}
-                type="button"
-                onClick={() => handleSelect(item.id)}
-                whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
-                title={`${item.label} — ${item.description}`}
-                aria-current={isActive ? "page" : undefined}
-                className={cn(
-                  "group relative flex w-full rounded-[12px] transition-colors",
-                  collapsed
-                    ? "flex-col items-center justify-center px-1.5 py-2.5"
-                    : "flex-row items-center gap-3 px-3 py-2.5 lg:flex-col lg:justify-center lg:gap-1.5 lg:px-2 lg:py-2.5",
-                  isActive
-                    ? "text-ink"
-                    : "text-sidebar-ink/90 hover:bg-white/10 hover:text-sidebar-ink",
+              <div key={item.id}>
+                {(item.id === "overview" || item.id === "orders" || item.id === "engine-xray") && (
+                  <p aria-hidden="true" className={cn("px-3 pb-2 pt-4 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#bdae9d]", collapsed && "lg:hidden")}>
+                    {item.id === "overview" ? "Workspace" : item.id === "orders" ? "Operations" : "Tools"}
+                  </p>
                 )}
-              >
-                {isActive && (
-                  <motion.span
-                    layoutId="ops-sidebar-active-pill"
-                    transition={
-                      prefersReducedMotion
-                        ? { duration: 0 }
-                        : { type: "spring", stiffness: 420, damping: 32 }
-                    }
-                    className="pointer-events-none absolute inset-0 rounded-[12px] bg-pulse shadow-[0_2px_10px_rgba(229,173,72,0.28)]"
-                    aria-hidden="true"
-                  />
-                )}
+                <motion.button
+                  aria-label={item.label}
+                  type="button"
+                  onClick={() => handleSelect(item.id)}
+                  whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
+                  title={`${item.label} — ${item.description}`}
+                  aria-current={isActive ? "page" : undefined}
+                  className={cn(
+                    "group relative flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 transition-colors",
+                    collapsed && "lg:justify-center lg:px-1",
+                    isActive ? "text-ink" : "text-[#e3dacf] hover:bg-white/10 hover:text-white",
+                  )}
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId="ops-sidebar-active-pill"
+                      transition={
+                        prefersReducedMotion
+                          ? { duration: 0 }
+                          : { type: "spring", stiffness: 420, damping: 32 }
+                      }
+                      className="pointer-events-none absolute inset-0 rounded-lg bg-pulse"
+                      aria-hidden="true"
+                    />
+                  )}
 
-                <span className="relative z-10 inline-flex items-center justify-center">
-                  <Icon
-                    className={cn(
-                      "h-[18px] w-[18px] shrink-0 transition-transform duration-200 ease-out group-hover:scale-110",
-                      isActive ? "text-ink" : "text-sidebar-ink",
-                    )}
-                    strokeWidth={1.85}
-                  />
-                </span>
-
-                {!collapsed && (
-                  <span
-                    className={cn(
-                      "relative z-10 text-center text-[12px] leading-[1.15] transition-colors",
-                      isActive
-                        ? "font-semibold text-ink"
-                        : "font-medium text-sidebar-ink",
-                    )}
-                  >
+                  <Icon className="relative size-[18px] shrink-0 transition-transform group-hover:scale-110" strokeWidth={1.9} />
+                  <span className={cn("relative text-[14px] font-medium", isActive && "font-semibold", collapsed && "lg:hidden")}>
                     {item.label}
                   </span>
-                )}
-              </motion.button>
+                </motion.button>
+              </div>
             );
           })}
         </nav>
@@ -197,10 +152,11 @@ export function OpsSidebar({
         <div className="border-t border-white/10 px-2.5 py-3">
           <Link
             href="/"
+            aria-label="Back to product overview"
             title="Back to product overview"
-            className="flex items-center justify-center rounded-[10px] px-2 py-1.5 text-[11px] font-medium text-sidebar-ink/75 transition-all hover:bg-white/10 hover:text-sidebar-ink"
+            className="flex items-center justify-center rounded-lg px-2 py-1.5 text-[11px] font-medium text-sidebar-ink/75 transition-all hover:bg-white/10 hover:text-sidebar-ink"
           >
-            {collapsed ? "←" : "← Network"}
+            <span className={cn("mr-2 text-sm", collapsed && "lg:hidden")}>Product overview</span><ArrowUpRight size={15} />
           </Link>
         </div>
       </aside>

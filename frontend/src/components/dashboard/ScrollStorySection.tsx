@@ -4,11 +4,11 @@ import {
   motion,
   useInView,
   useMotionValueEvent,
-  useReducedMotion,
   useScroll,
   useSpring,
   useTransform,
 } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { ArrowDown, CheckCircle2, Radio, Route, ShieldCheck, TriangleAlert, Truck } from "lucide-react";
 import { useCallback, useMemo, useRef, useState } from "react";
 
@@ -285,7 +285,10 @@ function ReducedMotionStory() {
 }
 
 export function ScrollStorySection() {
-  const reduced = Boolean(useReducedMotion());
+  return useReducedMotion() ? <ReducedMotionStory /> : <AnimatedScrollStory />;
+}
+
+function AnimatedScrollStory() {
   const containerRef = useRef<HTMLDivElement>(null);
   const storyVisible = useInView(containerRef);
   const [activeIdx, setActiveIdx] = useState(0);
@@ -401,10 +404,6 @@ export function ScrollStorySection() {
       }),
     []
   );
-
-  if (reduced) {
-    return <ReducedMotionStory />;
-  }
 
   const chapter = CHAPTERS[activeIdx] ?? CHAPTERS[0];
 

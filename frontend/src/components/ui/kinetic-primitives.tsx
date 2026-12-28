@@ -11,9 +11,9 @@ import * as React from "react";
 import {
   motion,
   useMotionValue,
-  useReducedMotion,
   useSpring,
 } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 
 /* ---------------- MagneticButton ---------------- */
 
