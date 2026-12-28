@@ -1,6 +1,6 @@
 "use client";
 
-import { motion, useReducedMotion } from "framer-motion";
+import { motion, type MotionValue, useReducedMotion } from "framer-motion";
 import { CloudRain, Compass, MapPin, Store, Sun, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
@@ -10,7 +10,7 @@ export type DioramaScenario = "normal" | "monsoon" | "stockout";
 
 export interface HeroCityDiorama3DProps {
   /** Optional normalized hero scroll progress (0..1) to dolly and orbit the 3D camera smoothly. */
-  scrollProgress?: number;
+  scrollProgress?: MotionValue<number>;
 }
 
 interface StoreSpec {
@@ -219,14 +219,12 @@ function buildScooterPod(accentHex: number, trackGeo: THREE.BufferGeometry[], tr
   const chassisMat = new THREE.MeshStandardMaterial({ color: 0x202d29, roughness: 0.4, metalness: 0.28 });
   const chassis = new THREE.Mesh(chassisGeo, chassisMat);
   chassis.position.y = 0.08;
-  chassis.castShadow = true;
   pod.add(chassis);
 
   const cargoGeo = new THREE.BoxGeometry(0.22, 0.19, 0.22);
   const cargoMat = new THREE.MeshStandardMaterial({ color: 0xfaf9f4, roughness: 0.52 });
   const cargo = new THREE.Mesh(cargoGeo, cargoMat);
   cargo.position.set(0, 0.21, -0.06);
-  cargo.castShadow = true;
   pod.add(cargo);
 
   const bandGeo = new THREE.BoxGeometry(0.24, 0.058, 0.24);
@@ -434,7 +432,7 @@ function DioramaSvgFallback({
   );
 }
 
-export function HeroCityDiorama3D({ scrollProgress = 0 }: HeroCityDiorama3DProps = {}) {
+export function HeroCityDiorama3D({ scrollProgress }: HeroCityDiorama3DProps = {}) {
   const reduced = Boolean(useReducedMotion());
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasHostRef = useRef<HTMLDivElement>(null);
@@ -447,7 +445,6 @@ export function HeroCityDiorama3D({ scrollProgress = 0 }: HeroCityDiorama3DProps
   const scenarioRef = useRef<DioramaScenario>("normal");
   const selectedStoreRef = useRef<string>("ds-1");
   const hoveredStoreRef = useRef<string | null>(null);
-  const scrollProgressRef = useRef<number>(THREE.MathUtils.clamp(safeNum(scrollProgress, 0), 0, 1));
 
   const pinStoreRef = useRef<HTMLDivElement>(null);
   const pinRiderRef = useRef<HTMLDivElement>(null);
@@ -465,10 +462,6 @@ export function HeroCityDiorama3D({ scrollProgress = 0 }: HeroCityDiorama3DProps
     hoveredStoreRef.current = hoveredStoreId;
   }, [hoveredStoreId]);
 
-  useEffect(() => {
-    scrollProgressRef.current = THREE.MathUtils.clamp(safeNum(scrollProgress, 0), 0, 1);
-  }, [scrollProgress]);
-
   const activeStore =
     STORES.find((s) => s.id === (hoveredStoreId ?? selectedStoreId)) ?? STORES[0];
   const meta = SCENARIO_META[scenario];
@@ -478,7 +471,7 @@ export function HeroCityDiorama3D({ scrollProgress = 0 }: HeroCityDiorama3DProps
   }, []);
 
   useEffect(() => {
-    if (reduced) return;
+    if (reduced || !webglReady) return;
     const host = canvasHostRef.current;
     const container = containerRef.current;
     if (!host || !container) return;
@@ -486,7 +479,7 @@ export function HeroCityDiorama3D({ scrollProgress = 0 }: HeroCityDiorama3DProps
     let renderer: THREE.WebGLRenderer | null = null;
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: true,
+        antialias: window.devicePixelRatio < 1.5,
         alpha: true,
         powerPreference: "high-performance",
       });
@@ -512,10 +505,13 @@ export function HeroCityDiorama3D({ scrollProgress = 0 }: HeroCityDiorama3DProps
       return t;
     };
 
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.35));
     renderer.setClearColor(0x000000, 0);
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Cache the fixed buildings and trees. Moving markers do not cast baked shadows.
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = true;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.09;
@@ -547,7 +543,15 @@ export function HeroCityDiorama3D({ scrollProgress = 0 }: HeroCityDiorama3DProps
       const distH = 4.95 / Math.sin(Math.atan(tanHalfV * 0.86));
       return Math.max(distW, distH, 21.0);
     };
-    let baseDist = computeCameraDist(width / height);
+    const frameCity = (w: number, h: number) => {
+      const scale = Number(getComputedStyle(container).getPropertyValue("--model-scale")) || 1;
+      camera.zoom = scale;
+      // Leave space below the enlarged slab for the scenario controls.
+      const lift = w < 540 ? 0.04 : (scale - 1) * 0.26;
+      camera.setViewOffset(w, h, 0, lift * h, w, h);
+      return computeCameraDist(w / h / scale);
+    };
+    let baseDist = frameCity(width, height);
     const baseYaw = Math.PI * 0.21;
     const basePitch = 0.61;
     const lookTarget = new THREE.Vector3(0, -0.08, 0.05);
@@ -561,8 +565,7 @@ export function HeroCityDiorama3D({ scrollProgress = 0 }: HeroCityDiorama3DProps
     const keyLight = new THREE.DirectionalLight(0xfff5e3, 1.56);
     keyLight.position.set(-7.5, 13.8, 8.5);
     keyLight.castShadow = true;
-    keyLight.shadow.mapSize.width = 2048;
-    keyLight.shadow.mapSize.height = 2048;
+    keyLight.shadow.mapSize.set(1024, 1024);
     keyLight.shadow.camera.near = 3;
     keyLight.shadow.camera.far = 36;
     const d = 8.4;
@@ -757,27 +760,20 @@ export function HeroCityDiorama3D({ scrollProgress = 0 }: HeroCityDiorama3DProps
     const parkMat = trackM(new THREE.MeshStandardMaterial({ color: 0xc2d8c2, roughness: 0.92 }));
     const parkDarkMat = trackM(new THREE.MeshStandardMaterial({ color: 0xb1ccb2, roughness: 0.92 }));
     const trunkMat = trackM(new THREE.MeshStandardMaterial({ color: 0x4b5e54, roughness: 0.85 }));
-    const canopyLightMat = trackM(new THREE.MeshStandardMaterial({ color: 0x739c76, roughness: 0.84 }));
-    const canopyDeepMat = trackM(new THREE.MeshStandardMaterial({ color: 0x4e7c5a, roughness: 0.84 }));
+    const canopyMat = trackM(new THREE.MeshStandardMaterial({ roughness: 0.84 }));
+    const canopyLight = new THREE.Color(0x739c76);
+    const canopyDeep = new THREE.Color(0x4e7c5a);
     const trunkGeo = trackG(new THREE.CylinderGeometry(0.032, 0.046, 0.22, 6));
     const canopyGeo = trackG(new THREE.IcosahedronGeometry(0.18, 1));
 
-    const addTree = (x: number, z: number, scale: number, dark: boolean) => {
-      const g = new THREE.Group();
-      const trunk = new THREE.Mesh(trunkGeo, trunkMat);
-      trunk.position.y = 0.11 * scale;
-      trunk.scale.set(scale, scale, scale);
-      trunk.castShadow = true;
-      g.add(trunk);
-
-      const canopy = new THREE.Mesh(canopyGeo, dark ? canopyDeepMat : canopyLightMat);
-      canopy.position.y = 0.31 * scale;
-      canopy.scale.set(scale, scale * 1.15, scale);
-      canopy.castShadow = true;
-      g.add(canopy);
-
-      g.position.set(x, 0.02, z);
-      world.add(g);
+    // Submit repeated architecture in batches instead of one draw per object.
+    const batches: THREE.InstancedMesh[] = [];
+    const batch = (geometry: THREE.BufferGeometry, material: THREE.Material, count: number) => {
+      const mesh = new THREE.InstancedMesh(geometry, material, count);
+      mesh.castShadow = true;
+      batches.push(mesh);
+      world.add(mesh);
+      return mesh;
     };
 
     const parkSpecs = [
@@ -810,7 +806,14 @@ export function HeroCityDiorama3D({ scrollProgress = 0 }: HeroCityDiorama3DProps
       [2.15, 2.4, 0.94, false],
       [-2.15, 2.85, 0.85, true],
     ];
-    for (const [tx, tz, sc, dark] of trees) addTree(tx, tz, sc, dark);
+    const trunks = batch(trunkGeo, trunkMat, trees.length);
+    const canopies = batch(canopyGeo, canopyMat, trees.length);
+    const transform = new THREE.Matrix4();
+    trees.forEach(([x, z, scale, dark], i) => {
+      trunks.setMatrixAt(i, transform.makeScale(scale, scale, scale).setPosition(x, 0.02 + 0.11 * scale, z));
+      canopies.setMatrixAt(i, transform.makeScale(scale, scale * 1.15, scale).setPosition(x, 0.02 + 0.31 * scale, z));
+      canopies.setColorAt(i, dark ? canopyDeep : canopyLight);
+    });
 
     // Procedural architectural city blocks
     const blockMats = [
@@ -850,6 +853,12 @@ export function HeroCityDiorama3D({ scrollProgress = 0 }: HeroCityDiorama3DProps
     };
 
     const unitBox = trackG(new THREE.BoxGeometry(1, 1, 1));
+    const blocks = new Map<THREE.Material, THREE.Matrix4[]>();
+    const addBlock = (material: THREE.Material, matrix: THREE.Matrix4) => {
+      const group = blocks.get(material);
+      if (group) group.push(matrix);
+      else blocks.set(material, [matrix]);
+    };
     const placedBuildings: Array<{ x: number; z: number; r: number }> = [];
 
     for (let attempt = 0; attempt < 240 && placedBuildings.length < 56; attempt++) {
@@ -867,27 +876,21 @@ export function HeroCityDiorama3D({ scrollProgress = 0 }: HeroCityDiorama3DProps
       const districtBoost = bx > 0.8 ? 1.25 : bz < -0.5 ? 1.05 : 0.78;
       const h = (0.24 + Math.pow(rand(), 1.65) * 1.15) * districtBoost;
       const mat = blockMats[Math.floor(rand() * blockMats.length)];
-      const mesh = new THREE.Mesh(unitBox, mat);
-      mesh.scale.set(w, h, dp);
-      mesh.position.set(bx, h / 2 + 0.02, bz);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      world.add(mesh);
-
+      addBlock(mat, new THREE.Matrix4().makeScale(w, h, dp).setPosition(bx, h / 2 + 0.02, bz));
       if (h > 0.58) {
-        const cap = new THREE.Mesh(unitBox, rand() > 0.86 ? warmTrimMat : roofCapMat);
-        cap.scale.set(w * 0.82, 0.045, dp * 0.82);
-        cap.position.set(bx, h + 0.042, bz);
-        world.add(cap);
+        addBlock(rand() > 0.86 ? warmTrimMat : roofCapMat,
+          new THREE.Matrix4().makeScale(w * 0.82, 0.045, dp * 0.82).setPosition(bx, h + 0.042, bz));
       }
       if (h > 0.92 && rand() > 0.42) {
-        const top = new THREE.Mesh(unitBox, blockMats[0]);
-        top.scale.set(w * 0.54, 0.22, dp * 0.54);
-        top.position.set(bx + (rand() - 0.5) * 0.08, h + 0.14, bz + (rand() - 0.5) * 0.08);
-        top.castShadow = true;
-        world.add(top);
+        addBlock(blockMats[0], new THREE.Matrix4().makeScale(w * 0.54, 0.22, dp * 0.54)
+          .setPosition(bx + (rand() - 0.5) * 0.08, h + 0.14, bz + (rand() - 0.5) * 0.08));
       }
     }
+    blocks.forEach((matrices, material) => {
+      const mesh = batch(unitBox, material, matrices.length);
+      mesh.receiveShadow = true;
+      matrices.forEach((matrix, i) => mesh.setMatrixAt(i, matrix));
+    });
 
     // Store hub beacons (DS-1 .. DS-5) + Translucent Vertical Light Pillars + Orbiting Telemetry Rings
     const beaconTex = trackT(createBeaconGradientTexture());
@@ -947,13 +950,11 @@ export function HeroCityDiorama3D({ scrollProgress = 0 }: HeroCityDiorama3DProps
 
       const base = new THREE.Mesh(baseHubGeo, hubBaseMat);
       base.position.y = 0.11;
-      base.castShadow = true;
       base.receiveShadow = true;
       group.add(base);
 
       const roof = new THREE.Mesh(roofHubGeo, hubRoofMat);
       roof.position.y = 0.265;
-      roof.castShadow = true;
       group.add(roof);
 
       const initHex = spec.isPrimary ? 0xe5ad48 : 0x439784;
@@ -984,7 +985,6 @@ export function HeroCityDiorama3D({ scrollProgress = 0 }: HeroCityDiorama3DProps
       );
       const orb = new THREE.Mesh(orbGeo, beaconMat);
       orb.position.y = 0.9;
-      orb.castShadow = true;
       group.add(orb);
 
       // Outer vertical light pillar (normal-blended tint stays vivid over Warm Paper!)
@@ -1316,7 +1316,6 @@ export function HeroCityDiorama3D({ scrollProgress = 0 }: HeroCityDiorama3DProps
     );
     const custGem = new THREE.Mesh(custGemG, custGemM);
     custGem.position.y = 0.78;
-    custGem.castShadow = true;
     custGroup.add(custGem);
 
     const custRingM = trackM(
@@ -1575,11 +1574,8 @@ export function HeroCityDiorama3D({ scrollProgress = 0 }: HeroCityDiorama3DProps
 
     const onPointerMove = (e: PointerEvent) => {
       updateNdc(e.clientX, e.clientY);
-      const rect = canvas.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) {
-        parallaxX = ((e.clientX - rect.left) / rect.width - 0.5) * 2;
-        parallaxY = ((e.clientY - rect.top) / rect.height - 0.5) * 2;
-      }
+      parallaxX = pointerNdc.x;
+      parallaxY = -pointerNdc.y;
 
       if (dragging) {
         const dx = e.clientX - dragStartX;
@@ -1625,7 +1621,7 @@ export function HeroCityDiorama3D({ scrollProgress = 0 }: HeroCityDiorama3DProps
 
     canvas.style.cursor = "grab";
     canvas.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("pointermove", onPointerMove);
+    canvas.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", onPointerUp);
     canvas.addEventListener("pointerleave", onPointerLeave);
 
@@ -1637,18 +1633,24 @@ export function HeroCityDiorama3D({ scrollProgress = 0 }: HeroCityDiorama3DProps
       const h = Math.max(host.clientHeight, 260);
       viewW = w;
       viewH = h;
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-      baseDist = computeCameraDist(w / h);
+      baseDist = frameCity(w, h);
       renderer.setSize(w, h, false);
     });
     ro.observe(host);
 
-    let isVisible = true;
+    let isVisible = false;
     let isTabActive = !document.hidden;
+    const syncPlayback = () => {
+      cancelAnimationFrame(rafId);
+      if (isVisible && isTabActive) {
+        lastTs = performance.now();
+        rafId = requestAnimationFrame(tick);
+      }
+    };
     const io = new IntersectionObserver(
       (entries) => {
         isVisible = entries[0]?.isIntersecting ?? true;
+        syncPlayback();
       },
       { threshold: 0.05 }
     );
@@ -1656,6 +1658,7 @@ export function HeroCityDiorama3D({ scrollProgress = 0 }: HeroCityDiorama3DProps
 
     const onVisChange = () => {
       isTabActive = !document.hidden;
+      syncPlayback();
     };
     document.addEventListener("visibilitychange", onVisChange);
 
@@ -1780,17 +1783,23 @@ export function HeroCityDiorama3D({ scrollProgress = 0 }: HeroCityDiorama3DProps
     let secT = 0.55;
     let rainBlend = 0;
     let stockoutBlend = 0;
-    let currentScroll = scrollProgressRef.current;
+    const readScroll = () => THREE.MathUtils.clamp(scrollProgress?.get() ?? 0, 0, 1);
+    let currentScroll = readScroll();
 
     const tick = (now: number) => {
+      if (!renderer || !isVisible || !isTabActive) return;
       rafId = requestAnimationFrame(tick);
-      if (!isVisible || !isTabActive || !renderer) {
-        lastTs = now;
-        return;
-      }
-      const dt = Math.min((now - lastTs) / 1000, 0.05);
+      const targetScroll = readScroll();
+      const interacting = dragging || Math.abs(targetScroll - currentScroll) > 0.005
+        || Math.abs(targetYawOffset - currentYawOffset) > 0.005
+        || Math.abs(targetPitchOffset - currentPitchOffset) > 0.005;
+      // Keep direct manipulation responsive, limit idle work on high-refresh displays.
+      const frameMs = 1000 / (interacting || elapsed < 1.45 ? 60 : 30);
+      if (now - lastTs < frameMs - 1) return;
+      const frameSeconds = (now - lastTs) / 1000;
+      const dt = Math.min(frameSeconds, 0.1);
       lastTs = now;
-      elapsed += dt;
+      elapsed += frameSeconds;
 
       const mode = scenarioRef.current;
       const isMonsoon = mode === "monsoon";
@@ -1798,7 +1807,7 @@ export function HeroCityDiorama3D({ scrollProgress = 0 }: HeroCityDiorama3DProps
 
       rainBlend = THREE.MathUtils.lerp(rainBlend, isMonsoon ? 1 : 0, dt * 3.6);
       stockoutBlend = THREE.MathUtils.lerp(stockoutBlend, isStockout ? 1 : 0, dt * 4.2);
-      currentScroll = THREE.MathUtils.lerp(currentScroll, scrollProgressRef.current, Math.min(1, dt * 6.5));
+      currentScroll = THREE.MathUtils.lerp(currentScroll, targetScroll, Math.min(1, dt * 6.5));
 
       // Cinematic camera fly-in on mount (~1.45s silky easeOutQuint)
       const introProgress = THREE.MathUtils.clamp(elapsed / 1.45, 0, 1);
@@ -1806,7 +1815,7 @@ export function HeroCityDiorama3D({ scrollProgress = 0 }: HeroCityDiorama3DProps
       const introInv = 1 - introEase;
 
       // Subtle living maquette float
-      world.position.y = -0.34 * introInv + Math.sin(elapsed * 0.65) * 0.036;
+      const cameraLift = 0.34 * introInv - Math.sin(elapsed * 0.65) * 0.036;
 
       // Scroll-driven camera parallax + idle sway + mouse parallax + clamped orbit
       const idleYaw = Math.sin(elapsed * 0.34) * 0.048;
@@ -1816,7 +1825,7 @@ export function HeroCityDiorama3D({ scrollProgress = 0 }: HeroCityDiorama3DProps
 
       const scrollYaw = currentScroll * 0.42;
       const scrollPitch = -currentScroll * 0.14;
-      const scrollZoom = 1 - currentScroll * 0.13;
+      const scrollZoom = 1 - currentScroll * 0.035;
 
       const yaw = baseYaw - 0.42 * introInv + currentYawOffset + idleYaw + parallaxX * 0.06 + scrollYaw;
       const pitch = THREE.MathUtils.clamp(
@@ -1824,14 +1833,15 @@ export function HeroCityDiorama3D({ scrollProgress = 0 }: HeroCityDiorama3DProps
         0.38,
         1.05
       );
-      const activeDist = baseDist * (1 + 0.3 * introInv) * scrollZoom;
+      const orbitFit = 1 + Math.max(0, pitch - 0.65) * 0.64;
+      const activeDist = baseDist * Math.max(1 + 0.3 * introInv, orbitFit) * scrollZoom;
 
       camera.position.set(
         Math.sin(yaw) * Math.cos(pitch) * activeDist,
-        Math.sin(pitch) * activeDist,
+        Math.sin(pitch) * activeDist + cameraLift,
         Math.cos(yaw) * Math.cos(pitch) * activeDist
       );
-      tmpLook.set(lookTarget.x, lookTarget.y + currentScroll * 0.22, lookTarget.z);
+      tmpLook.set(lookTarget.x, lookTarget.y + currentScroll * 0.22 + cameraLift, lookTarget.z);
       camera.lookAt(tmpLook);
 
       // Gentle overcast sky illumination pulse in Monsoon mode (tasteful & realistic)
@@ -2148,8 +2158,6 @@ export function HeroCityDiorama3D({ scrollProgress = 0 }: HeroCityDiorama3DProps
       }
     };
 
-    rafId = requestAnimationFrame(tick);
-
     return () => {
       cancelAnimationFrame(rafId);
       ro.disconnect();
@@ -2157,9 +2165,10 @@ export function HeroCityDiorama3D({ scrollProgress = 0 }: HeroCityDiorama3DProps
       document.removeEventListener("visibilitychange", onVisChange);
       canvas.removeEventListener("webglcontextlost", onContextLost);
       canvas.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("pointermove", onPointerMove);
+      canvas.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
       canvas.removeEventListener("pointerleave", onPointerLeave);
+      batches.forEach((mesh) => mesh.dispose());
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
       textures.forEach((t) => t.dispose());
@@ -2168,7 +2177,7 @@ export function HeroCityDiorama3D({ scrollProgress = 0 }: HeroCityDiorama3DProps
         host.removeChild(canvas);
       }
     };
-  }, [reduced]);
+  }, [reduced, scrollProgress, webglReady]);
 
   const scenarios: Array<{ id: DioramaScenario; label: string; Icon: typeof Sun }> = [
     { id: "normal", label: "Normal flow", Icon: Sun },
@@ -2198,7 +2207,7 @@ export function HeroCityDiorama3D({ scrollProgress = 0 }: HeroCityDiorama3DProps
 
       {!reduced && webglReady ? (
         <>
-          <div ref={canvasHostRef} className={styles.dioramaCanvasHost} data-cursor="DRAG" />
+          <div ref={canvasHostRef} className={styles.dioramaCanvasHost} />
 
           {/* Projected 2D glassmorphic telemetry callout pins */}
           <div className={styles.dioramaPinsLayer} aria-hidden="true">

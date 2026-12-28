@@ -2,6 +2,7 @@
 
 import {
   motion,
+  useInView,
   useMotionValueEvent,
   useReducedMotion,
   useScroll,
@@ -286,6 +287,7 @@ function ReducedMotionStory() {
 export function ScrollStorySection() {
   const reduced = Boolean(useReducedMotion());
   const containerRef = useRef<HTMLDivElement>(null);
+  const storyVisible = useInView(containerRef);
   const [activeIdx, setActiveIdx] = useState(0);
 
   // Direct DOM refs for silky 60fps EV pod, comet trail & progress telemetry readout
@@ -416,25 +418,25 @@ export function ScrollStorySection() {
         {/* Scroll-responsive ambient editorial glows */}
         <motion.div
           aria-hidden="true"
-          className="pointer-events-none absolute -left-32 top-1/4 h-[520px] w-[520px] rounded-full blur-[120px]"
+          className="pointer-events-none absolute -left-32 top-1/4 h-[520px] w-[520px] rounded-full"
           style={{
-            background: "radial-gradient(circle, rgba(191,104,82,0.55) 0%, transparent 70%)",
+            background: "radial-gradient(circle, rgba(191,104,82,0.29) 0%, transparent 70%)",
             opacity: glowAlarmOpacity,
           }}
         />
         <motion.div
           aria-hidden="true"
-          className="pointer-events-none absolute right-[-120px] top-[18%] h-[560px] w-[560px] rounded-full blur-[130px]"
+          className="pointer-events-none absolute right-[-120px] top-[18%] h-[560px] w-[560px] rounded-full"
           style={{
-            background: "radial-gradient(circle, rgba(67,151,132,0.52) 0%, transparent 70%)",
+            background: "radial-gradient(circle, rgba(67,151,132,0.27) 0%, transparent 70%)",
             opacity: glowTealOpacity,
           }}
         />
         <motion.div
           aria-hidden="true"
-          className="pointer-events-none absolute bottom-[-160px] left-[30%] h-[480px] w-[620px] rounded-full blur-[130px]"
+          className="pointer-events-none absolute bottom-[-160px] left-[30%] h-[480px] w-[620px] rounded-full"
           style={{
-            background: "radial-gradient(circle, rgba(229,173,72,0.42) 0%, transparent 72%)",
+            background: "radial-gradient(circle, rgba(229,173,72,0.22) 0%, transparent 72%)",
             opacity: glowWarmOpacity,
           }}
         />
@@ -732,28 +734,30 @@ export function ScrollStorySection() {
                 />
 
                 {/* Phase 0.0-0.2: DS-1 terracotta repeating shockwaves */}
-                <motion.g style={{ opacity: shockOpacity }}>
-                  <motion.circle
-                    cx={DS1.x}
-                    cy={DS1.y}
-                    r="18"
-                    fill="none"
-                    stroke="#bf6852"
-                    strokeWidth="2.2"
-                    animate={{ r: [16, 62], opacity: [0.85, 0] }}
-                    transition={{ duration: 2.0, repeat: Infinity, ease: "easeOut" }}
-                  />
-                  <motion.circle
-                    cx={DS1.x}
-                    cy={DS1.y}
-                    r="18"
-                    fill="none"
-                    stroke="#bf6852"
-                    strokeWidth="1.6"
-                    animate={{ r: [16, 62], opacity: [0.65, 0] }}
-                    transition={{ duration: 2.0, delay: 1.0, repeat: Infinity, ease: "easeOut" }}
-                  />
-                </motion.g>
+                {storyVisible && activeIdx === 0 && (
+                  <motion.g style={{ opacity: shockOpacity }}>
+                    <motion.circle
+                      cx={DS1.x}
+                      cy={DS1.y}
+                      r="18"
+                      fill="none"
+                      stroke="#bf6852"
+                      strokeWidth="2.2"
+                      animate={{ r: [16, 62], opacity: [0.85, 0] }}
+                      transition={{ duration: 2.0, repeat: Infinity, ease: "easeOut" }}
+                    />
+                    <motion.circle
+                      cx={DS1.x}
+                      cy={DS1.y}
+                      r="18"
+                      fill="none"
+                      stroke="#bf6852"
+                      strokeWidth="1.6"
+                      animate={{ r: [16, 62], opacity: [0.65, 0] }}
+                      transition={{ duration: 2.0, delay: 1.0, repeat: Infinity, ease: "easeOut" }}
+                    />
+                  </motion.g>
+                )}
 
                 {/* Phase 0.2-0.4: Scanning radar arcs sweeping DS-1 -> DS-2..DS-5 */}
                 <motion.g style={{ opacity: radarOpacity }}>

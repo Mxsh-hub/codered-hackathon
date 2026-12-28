@@ -351,9 +351,8 @@
 .heroGrid {
   width: 100%;
   display: grid;
-  grid-template-columns: minmax(0, 42%) minmax(0, 58%);
+  grid-template-columns: minmax(0, 31.5%) minmax(0, 1fr);
   align-items: center;
-  gap: clamp(18px, 2.2vw, 38px);
   padding-block: clamp(20px, 3vw, 44px) clamp(32px, 4vw, 56px);
 }
 
@@ -624,6 +623,67 @@
   isolation: isolate;
 }
 
+/* Expand the desktop stage into the free space beside the copy.
+   Keep its height stable so the scenario buttons stay within reach. */
+@media (min-width: 1081px) {
+  .heroVisual {
+    width: 105.5%;
+  }
+
+  .dioramaStage {
+    --model-scale: 1.3;
+    aspect-ratio: calc(1.06 * var(--model-scale));
+  }
+
+  .heroVisual .scenarioSwitcher {
+    bottom: 0;
+  }
+
+  .heroMetrics {
+    column-gap: 12px;
+  }
+}
+
+@media (min-width: 1081px) and (max-width: 1400px) {
+  .heroMetrics {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .ctaPrimary,
+  .ctaSecondary {
+    padding-inline: 14px;
+    font-size: 14px;
+  }
+}
+
+@media (min-width: 1081px) and (max-width: 1220px) {
+  .heroEyebrow {
+    font-size: 11px;
+    gap: 6px;
+    padding-inline: 9px;
+  }
+
+  .heroCtas {
+    gap: 8px;
+  }
+
+  .ctaPrimary,
+  .ctaSecondary {
+    padding-inline: 10px;
+    font-size: 13px;
+  }
+
+  .ctaArrow {
+    display: none;
+  }
+}
+
+@media (min-width: 1081px) and (max-width: 1360px) {
+  .heroVisual .scenarioSwitcher {
+    bottom: -16px;
+  }
+}
+
 .dioramaGlow {
   position: absolute;
   inset: 6% 2% 10%;
@@ -635,7 +695,6 @@
     rgba(229, 173, 72, 0.16) 44%,
     rgba(250, 249, 244, 0) 74%
   );
-  filter: blur(22px);
   pointer-events: none;
   transition: background 0.6s ease;
 }
@@ -659,6 +718,8 @@
 }
 
 .dioramaCanvasHost {
+  /* Fade clouds and rainfall at the upper edge of the canvas. */
+  mask-image: linear-gradient(to bottom, transparent, #000 7%);
   position: relative;
   z-index: 1;
   width: 100%;
@@ -683,9 +744,7 @@
   gap: 8px;
   padding: 7px 11px;
   border-radius: 11px;
-  background: rgba(250, 249, 244, 0.88);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  background: rgba(250, 249, 244, 0.96);
   border: 1px solid rgba(255, 255, 255, 0.82);
   box-shadow: 0 10px 26px rgba(25, 44, 38, 0.14), 0 1px 3px rgba(25, 44, 38, 0.08);
   white-space: nowrap;
@@ -694,7 +753,7 @@
 }
 
 .dioramaPinAccent {
-  background: rgba(32, 45, 41, 0.9);
+  background: rgba(32, 45, 41, 0.96);
   border-color: rgba(255, 255, 255, 0.16);
   color: #ffffff;
 }
@@ -1576,7 +1635,7 @@
 }
 
 /* ===========================
-   CINEMATIC LAUNCHPAD & PARALLAX FOOTER
+   CINEMATIC LAUNCHPAD & FOOTER
 =========================== */
 .surfaces {
   position: relative;
@@ -1866,7 +1925,7 @@
   transform: rotate(0deg);
 }
 
-/* Massive scroll-parallax watermark wordmark */
+/* Closing brand wordmark */
 .watermarkWrap {
   position: relative;
   z-index: 1;
@@ -1879,23 +1938,22 @@
 
 .watermarkText {
   font-family: var(--font-display), sans-serif;
-  font-size: clamp(56px, 15.8vw, 240px);
+  font-size: min(13.1vw, 220px);
   font-weight: 700;
-  line-height: 0.84;
-  letter-spacing: -0.056em;
+  line-height: 1.08;
+  letter-spacing: 0.015em;
   text-transform: uppercase;
   white-space: nowrap;
   text-align: center;
-  background: linear-gradient(
-    180deg,
-    rgba(201, 221, 210, 0.16) 0%,
-    rgba(229, 173, 72, 0.08) 54%,
-    rgba(15, 26, 22, 0) 100%
-  );
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  will-change: transform;
+  color: var(--marigold-bright);
+}
+
+@supports (background-clip: text) {
+  .watermarkText {
+    background: linear-gradient(165deg, #fff1c7 10%, #f5c869 52%, #e5ad48 88%);
+    background-clip: text;
+    color: transparent;
+  }
 }
 
 /* Compact footer bar */
@@ -2009,7 +2067,7 @@
 
 @media (max-width: 1080px) {
   .heroGrid {
-    grid-template-columns: minmax(0, 45%) minmax(0, 55%);
+    grid-template-columns: minmax(0, 41%) minmax(0, 1fr);
     gap: 22px;
   }
 
@@ -2214,7 +2272,11 @@
   }
 
   .dioramaStage {
-    min-height: 310px;
+    min-height: 350px;
+  }
+
+  .scenarioSwitcher {
+    bottom: 0;
   }
 
   .dioramaStatusChip {

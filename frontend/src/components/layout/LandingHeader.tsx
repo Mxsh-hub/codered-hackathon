@@ -41,7 +41,6 @@ export function LandingHeader() {
             href="/"
             className={styles.brand}
             aria-label={`${APP_NAME} home`}
-            data-cursor="HOME"
           >
             <strong>
               <span className={styles.brandDot} aria-hidden="true" />
@@ -57,17 +56,16 @@ export function LandingHeader() {
             <a href="#capabilities" className={styles.navLink}>
               Capabilities
             </a>
-            <Link href="/order" className={styles.navLink} data-cursor="DEMO">
+            <Link href="/order" className={styles.navLink}>
               Customer Demo
             </Link>
-            <Link href="/rider" className={styles.navLink} data-cursor="VIEW">
+            <Link href="/rider" className={styles.navLink}>
               Rider
             </Link>
             <MagneticButton>
               <Link
                 href="/ops"
                 className={`${styles.navCta} rf-cta-sheen`}
-                data-cursor="LAUNCH"
               >
                 Control Tower
                 <ArrowRight size={16} className={styles.navCtaArrow} aria-hidden="true" />

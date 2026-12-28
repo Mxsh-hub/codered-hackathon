@@ -1,6 +1,7 @@
 "use client";
 
-import { motion, useReducedMotion } from "framer-motion";
+import { useRef } from "react";
+import { motion, useInView, useReducedMotion } from "framer-motion";
 import { ChartNoAxesCombined, CloudRain, Route, Warehouse } from "lucide-react";
 import { SpotlightCard } from "@/components/ui/kinetic-primitives";
 import { PulseBeacon } from "@/components/ui/motion-primitives";
@@ -535,9 +536,12 @@ function VisibilityVisual({ reduced }: { reduced: boolean }) {
 
 export function LandingCapabilities() {
   const reduced = Boolean(useReducedMotion());
+  const section = useRef<HTMLElement>(null);
+  const inView = useInView(section, { margin: "100px 0px" });
+  const staticCharts = reduced || !inView;
 
   return (
-    <section id="capabilities" className={styles.capabilities}>
+    <section ref={section} id="capabilities" className={styles.capabilities}>
       <div className={styles.wrap}>
         <div className={styles.capHeaderRow}>
           <div>
@@ -560,7 +564,6 @@ export function LandingCapabilities() {
             ({ id, index, span, title, description, badge, tags, spotlightColor, borderGlow, Icon }, i) => (
               <motion.div
                 key={id}
-                data-cursor="VIEW"
                 className={`${styles.capMotionCell} ${
                   span === "wide" ? styles.bentoWide : styles.bentoCompact
                 }`}
@@ -592,11 +595,11 @@ export function LandingCapabilities() {
                   <h3 className={styles.capTitle}>{title}</h3>
                   <p className={styles.capDesc}>{description}</p>
 
-                  <div className={styles.capVisualSlot}>
-                    {id === "fulfilment" && <FulfilmentVisual reduced={reduced} />}
-                    {id === "dispatch" && <DispatchVisual reduced={reduced} />}
-                    {id === "recovery" && <RecoveryVisual reduced={reduced} />}
-                    {id === "visibility" && <VisibilityVisual reduced={reduced} />}
+                  <div key={String(staticCharts)} className={styles.capVisualSlot}>
+                    {id === "fulfilment" && <FulfilmentVisual reduced={staticCharts} />}
+                    {id === "dispatch" && <DispatchVisual reduced={staticCharts} />}
+                    {id === "recovery" && <RecoveryVisual reduced={staticCharts} />}
+                    {id === "visibility" && <VisibilityVisual reduced={staticCharts} />}
                   </div>
 
                   <div className={styles.capFooterRow}>

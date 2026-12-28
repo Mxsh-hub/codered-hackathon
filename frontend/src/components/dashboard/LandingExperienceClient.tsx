@@ -1,10 +1,10 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import {
   MotionConfig,
   motion,
-  useMotionValueEvent,
   useReducedMotion,
   useScroll,
   useSpring,
@@ -16,7 +16,6 @@ import { LandingHeader } from "@/components/layout/LandingHeader";
 import {
   AmbientMeshBackdrop,
   InfiniteMarquee,
-  KineticCursor,
   KineticTextReveal,
   MagneticButton,
 } from "@/components/ui/kinetic-primitives";
@@ -26,10 +25,14 @@ import {
   ScrollProgressBar,
 } from "@/components/ui/motion-primitives";
 import { APP_FULL_NAME, APP_NAME } from "@/constants";
-import { HeroCityDiorama3D } from "./HeroCityDiorama3D";
 import { LandingCapabilities } from "./LandingCapabilities";
 import { ScrollStorySection } from "./ScrollStorySection";
 import styles from "./Landing.module.css";
+
+const HeroCityDiorama3D = dynamic(
+  () => import("./HeroCityDiorama3D").then((mod) => mod.HeroCityDiorama3D),
+  { ssr: false, loading: () => <div className={styles.dioramaStage} aria-hidden="true" /> },
+);
 
 const EASE_OUT: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
@@ -107,10 +110,8 @@ const SURFACES = [
 export function LandingExperienceClient() {
   const reduced = Boolean(useReducedMotion());
   const heroRef = useRef<HTMLElement>(null);
-  const footerStageRef = useRef<HTMLElement>(null);
 
   const [metricsMounted, setMetricsMounted] = useState(false);
-  const [heroScroll, setHeroScroll] = useState(0);
 
   // Trigger smooth hero metric count-up on mount
   useEffect(() => {
@@ -129,32 +130,13 @@ export function LandingExperienceClient() {
     restDelta: 0.002,
   });
 
-  useMotionValueEvent(heroSmooth, "change", (latest) => {
-    if (reduced) return;
-    const rounded = Math.round(Math.max(0, Math.min(1, latest)) * 200) / 200;
-    setHeroScroll((prev) => (prev === rounded ? prev : rounded));
-  });
-
   const dioramaParallaxY = useTransform(heroSmooth, [0, 1], [0, -34]);
   const coordParallaxY = useTransform(heroSmooth, [0, 1], [0, -48]);
   const scrollCueOpacity = useTransform(heroRawProgress, [0, 0.14], [1, 0]);
 
-  // Footer massive watermark scroll parallax
-  const { scrollYProgress: footerRawProgress } = useScroll({
-    target: footerStageRef,
-    offset: ["start end", "end end"],
-  });
-  const footerSmooth = useSpring(footerRawProgress, {
-    stiffness: 150,
-    damping: 26,
-  });
-  const watermarkX = useTransform(footerSmooth, [0, 1], [-46, 22]);
-  const watermarkY = useTransform(footerSmooth, [0, 1], [34, 0]);
-
   return (
     <MotionConfig reducedMotion="user">
       <div className={styles.landing}>
-        <KineticCursor />
         <ScrollProgressBar />
         <LandingHeader />
 
@@ -265,7 +247,6 @@ export function LandingExperienceClient() {
                       <Link
                         href="/ops"
                         className={`${styles.ctaPrimary} rf-cta-sheen`}
-                        data-cursor="LAUNCH"
                       >
                         Launch Control Tower
                         <ArrowRight size={18} className={styles.ctaArrow} aria-hidden="true" />
@@ -274,7 +255,6 @@ export function LandingExperienceClient() {
                     <Link
                       href="/order"
                       className={styles.ctaSecondary}
-                      data-cursor="DEMO"
                     >
                       Try Live Checkout
                     </Link>
@@ -332,7 +312,7 @@ export function LandingExperienceClient() {
                   transition={{ duration: 0.78, delay: 0.14, ease: EASE_OUT }}
                   style={reduced ? undefined : { y: dioramaParallaxY }}
                 >
-                  <HeroCityDiorama3D scrollProgress={heroScroll} />
+                  <HeroCityDiorama3D scrollProgress={heroSmooth} />
                 </motion.div>
               </div>
             </div>
@@ -386,7 +366,6 @@ export function LandingExperienceClient() {
 
           {/* CINEMATIC LAUNCHPAD & PARALLAX WATERMARK FOOTER */}
           <section
-            ref={footerStageRef}
             id="surfaces"
             className={styles.surfaces}
           >
@@ -417,7 +396,6 @@ export function LandingExperienceClient() {
                     key={surface.route}
                     href={surface.href}
                     className={styles.surfaceRow}
-                    data-cursor="LAUNCH"
                   >
                     <span
                       className={`${styles.surfaceRowSweep} ${styles[`surfaceSweep_${surface.sweep}`]}`}
@@ -441,12 +419,7 @@ export function LandingExperienceClient() {
             </div>
 
             <div className={styles.watermarkWrap} aria-hidden="true">
-              <motion.div
-                className={styles.watermarkText}
-                style={reduced ? undefined : { x: watermarkX, y: watermarkY }}
-              >
-                {APP_NAME}
-              </motion.div>
+              <div className={styles.watermarkText}>{APP_NAME}</div>
             </div>
 
             <div className={styles.wrap}>
