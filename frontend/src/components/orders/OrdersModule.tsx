@@ -18,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
+import { DirectoryTable } from "@/components/ui/DirectoryTable";
 import { TELEMETRY_TONE_BADGE } from "@/constants";
 import { cn } from "@/lib";
 import {
@@ -25,7 +26,7 @@ import {
   resolveLocalityForPos,
 } from "@/services/simulation/operationalAdapter";
 import { LOCALITY_FILTERS } from "@/services/simulation/scenarios";
-import type { ActiveOrderState } from "@/services/simulation/types";
+import type { ActiveOrderState, PolicySnapshot } from "@/services/simulation/types";
 import { usePulseOps } from "@/stores/PulseOpsContext";
 
 const RF_EASE = [0.22, 1, 0.36, 1] as const;
@@ -49,6 +50,20 @@ const STATUS_LABEL: Record<string, string> = {
   DELIVERED: "Delivered",
   CANCELLED_STOCKOUT: "Stock-out cancelled",
 };
+
+// A completed delivery should not turn late as the live simulation clock advances.
+function orderDelay(order: ActiveOrderState, snapshot: PolicySnapshot) {
+  const completed = order.status === "DELIVERED" && order.deliveredMin > 0;
+  return deriveOrderDelayInfo(order, completed ? { ...snapshot, simMin: order.deliveredMin } : snapshot);
+}
+
+function exceptionLabel(order: ActiveOrderState, delay: ReturnType<typeof deriveOrderDelayInfo>) {
+  if (delay.isDelayed) return delay.reason;
+  if (order.wasFailoverStore) return "Failover routed";
+  if (order.wasSubstituted) return "SKU swapped";
+  if (order.wasFlexNudged) return "Flex nudge";
+  return "On schedule";
+}
 
 const PIPELINE_STEPS: Array<{
   filterKey: OrderFilterMode;
@@ -111,8 +126,16 @@ export function OrdersModule() {
 
   const [query, setQuery] = useState("");
   const [filterMode, setFilterMode] = useState<OrderFilterMode>("ALL");
+  const [exceptionFilter, setExceptionFilter] = useState("ALL");
   const [storeFilter, setStoreFilter] = useState<string>("ALL");
 
+  function clearFilters() {
+    setQuery("");
+    setFilterMode("ALL");
+    setExceptionFilter("ALL");
+    setStoreFilter("ALL");
+    setSelectedLocality("All locations");
+  }
 
   const allOrders = useMemo<ActiveOrderState[]>(() => {
     const merged = [...snapshot.activeOrders, ...snapshot.recentDelivered];
@@ -187,7 +210,9 @@ export function OrdersModule() {
           return false;
         }
 
-        const delay = deriveOrderDelayInfo(ord, snapshot);
+        const delay = orderDelay(ord, snapshot);
+        const exception = exceptionLabel(ord, delay);
+        if (exceptionFilter !== "ALL" && exception !== exceptionFilter) return false;
 
         if (filterMode === "QUEUED_PICK" && ord.status !== "QUEUED_PICK")
           return false;
@@ -226,20 +251,20 @@ export function OrdersModule() {
           loc.toLowerCase().includes(q) ||
           storeCode.includes(q) ||
           ord.status.toLowerCase().includes(q) ||
-          delay.reason.toLowerCase().includes(q) ||
+          exception.toLowerCase().includes(q) ||
+          STATUS_LABEL[ord.status]?.toLowerCase().includes(q) ||
           (ord.customerLabel?.toLowerCase().includes(q) ?? false)
         );
-      })
-      .slice(0, 60);
-  }, [allOrders, query, selectedLocality, storeFilter, filterMode, snapshot]);
+      });
+  }, [allOrders, query, selectedLocality, storeFilter, filterMode, exceptionFilter, snapshot]);
 
   const inspectedOrder = useMemo(() => {
     if (selectedOrderId === null) return null;
     const ord = allOrders.find((o) => o.id === selectedOrderId);
     if (!ord) return null;
-    const delay = deriveOrderDelayInfo(ord, snapshot);
+    const delay = orderDelay(ord, snapshot);
     const store = snapshot.stores.find((s) => s.id === ord.assignedStoreId);
-    const rider = ord.riderId
+    const rider = ord.riderId !== null
       ? snapshot.riders.find((r) => r.id === ord.riderId)
       : undefined;
 
@@ -312,7 +337,7 @@ export function OrdersModule() {
           {filterMode !== "ALL" && (
             <button
               type="button"
-              onClick={() => setFilterMode("ALL")}
+              onClick={clearFilters}
               className="rounded-[9px] border border-rule-dark bg-track-dark px-3 py-1 text-[12px] font-medium text-surface hover:border-forest"
             >
               Show all orders
@@ -525,12 +550,12 @@ export function OrdersModule() {
                 Order directory
               </h3>
               <span className="rounded-full bg-track-dark px-2.5 py-0.5 text-[12px] font-medium tabular-nums text-soft-dark">
-                {filteredOrders.length} shown
+                {filteredOrders.length} {filteredOrders.length === 1 ? "match" : "matches"}
               </span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative min-w-[200px] sm:w-56">
+            <div className="flex w-full flex-wrap items-center gap-2 [&>select]:max-w-full [&>select]:grow">
+              <div className="relative min-w-[180px] flex-1 basis-56">
                 <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-soft-dark" />
                 <input
                   type="search"
@@ -542,6 +567,34 @@ export function OrdersModule() {
                 />
               </div>
 
+              <select
+                aria-label="Filter orders by exception status"
+                value={exceptionFilter}
+                onChange={(e) => setExceptionFilter(e.target.value)}
+                className="h-8 max-w-full rounded-lg border border-rule-dark bg-track-dark px-2.5 text-xs"
+              >
+                <option value="ALL">All exception statuses</option>
+                {["On schedule", "Traffic congestion", "Weather slowdown", "Weather slowdown + store failover",
+                  "Store pickup delay", "Store pickup / stock-out failover", "Batching-related delay",
+                  "Rider unavailable", "Failover routed", "SKU swapped", "Flex nudge"].map(reason =>
+                  <option key={reason}>{reason}</option>
+                )}
+              </select>
+              <select
+                aria-label="Filter orders by stage"
+                value={filterMode}
+                onChange={(e) => setFilterMode(e.target.value as OrderFilterMode)}
+                className="h-8 rounded-lg border border-rule-dark bg-track-dark px-2.5 text-xs"
+              >
+                <option value="ALL">All stages</option>
+                {PIPELINE_STEPS.map(step => (
+                  <option key={step.filterKey} value={step.filterKey}>
+                    {step.filterKey === "READY" ? "Ready / assigned" : step.label}
+                  </option>
+                ))}
+                <option value="DELAYED">Delayed / SLA risk</option>
+                <option value="DISRUPTED">Disruptions</option>
+              </select>
               <select
                 aria-label="Filter orders by locality"
                 value={selectedLocality}
@@ -561,151 +614,125 @@ export function OrdersModule() {
                 onChange={(e) => setStoreFilter(e.target.value)}
                 className="h-8 rounded-[8px] border border-rule-dark bg-track-dark px-2.5 text-[12px] text-surface focus:outline-none"
               >
-                <option value="ALL">All hubs</option>
+                <option value="ALL">All dark stores</option>
                 {snapshot.stores.map((s) => (
                   <option key={s.id} value={String(s.id)}>
                     {s.code} · {s.name}
                   </option>
                 ))}
               </select>
+              <button type="button" onClick={clearFilters} className="h-8 px-2 text-xs font-semibold text-teal-text hover:underline">
+                Clear filters
+              </button>
             </div>
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-[13px]">
-              <thead>
-                <tr className="border-b border-rule-dark bg-track-dark text-[12px] font-medium text-soft-dark">
-                  <th className="px-4 py-3">Order</th>
-                  <th className="px-4 py-3">Stage</th>
-                  <th className="px-4 py-3">Fulfilment hub</th>
-                  <th className="px-4 py-3">Basket</th>
-                  <th className="px-4 py-3">Rider</th>
-                  <th className="px-4 py-3">ETA / SLA</th>
-                  <th className="px-4 py-3">Exception status</th>
-                  <th className="px-4 py-3 text-right">Details</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-rule-dark/80">
-                {filteredOrders.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan={8}
-                      className="px-4 py-10 text-center text-[13px] text-soft-dark"
-                    >
-                      No orders match the current stage or search filters.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredOrders.map((ord) => {
-                    const delay = deriveOrderDelayInfo(ord, snapshot);
-                    const store = snapshot.stores.find(
-                      (s) => s.id === ord.assignedStoreId,
-                    );
-                    const rider = ord.riderId
-                      ? snapshot.riders.find((r) => r.id === ord.riderId)
-                      : undefined;
-                    const loc = resolveLocalityForPos(
-                      ord.pos,
-                      ord.assignedStoreId,
-                    );
-                    const selected = selectedOrderId === ord.id;
+          <DirectoryTable
+            key={JSON.stringify([sessionId, query, selectedLocality, storeFilter, filterMode, exceptionFilter])}
+            label="Orders"
+            columns={["Order", "Stage", "Dark store", "Basket", "Rider", "Time / SLA", "Exception status", "Details"]}
+            rows={filteredOrders}
+          >
+            {(ord) => {
+              const delay = orderDelay(ord, snapshot);
+              const store = snapshot.stores.find(
+                (s) => s.id === ord.assignedStoreId,
+              );
+              const rider = ord.riderId !== null
+                ? snapshot.riders.find((r) => r.id === ord.riderId)
+                : undefined;
+              const loc = resolveLocalityForPos(
+                ord.pos,
+                ord.assignedStoreId,
+              );
+              const selected = selectedOrderId === ord.id;
 
-                    return (
-                      <tr
-                        key={ord.id}
-                        onClick={() => setSelectedOrderId(ord.id)}
+              return (
+                <tr
+                  key={ord.id}
+                  onClick={() => setSelectedOrderId(ord.id)}
+                  className={cn(
+                    "cursor-pointer transition-colors hover:bg-mint/40",
+                    selected ? "bg-mint/60 shadow-[inset_3px_0_0_#E5AD48]" : "even:bg-track-dark/50",
+                  )}
+                >
+                  <td className="px-4 py-2.5 font-semibold tabular-nums text-surface">
+                    #{ord.id}
+                    {ord.isCustomerInjected && (
+                      <span className="ml-1.5 rounded-full bg-pulse-wash px-2 py-0.5 text-[11px] font-medium text-amber-text">
+                        Demo
+                      </span>
+                    )}
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <span
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[12px] font-medium",
+                        ord.status === "DELIVERED"
+                          ? TELEMETRY_TONE_BADGE.healthy
+                          : ord.status === "OUT_FOR_DELIVERY"
+                            ? TELEMETRY_TONE_BADGE.warning
+                            : TELEMETRY_TONE_BADGE.neutral,
+                      )}
+                    >
+                      <span
                         className={cn(
-                          "cursor-pointer transition-all duration-150 hover:bg-track-dark/80",
-                          selected &&
-                            "bg-mint/50 shadow-[inset_3px_0_0_#E5AD48]",
+                          "h-1.5 w-1.5 rounded-full",
+                          ord.status === "DELIVERED"
+                            ? "bg-ok"
+                            : ord.status === "OUT_FOR_DELIVERY"
+                              ? "bg-pulse"
+                              : "bg-rain",
                         )}
-                      >
-                        <td className="px-4 py-3.5 font-semibold tabular-nums text-surface">
-                          #{ord.id}
-                          {ord.isCustomerInjected && (
-                            <span className="ml-1.5 rounded-full bg-pulse-wash px-2 py-0.5 text-[11px] font-medium text-amber-text">
-                              Demo
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3.5">
-                          <span
-                            className={cn(
-                              "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[12px] font-medium",
-                              ord.status === "DELIVERED"
-                                ? TELEMETRY_TONE_BADGE.healthy
-                                : ord.status === "OUT_FOR_DELIVERY"
-                                  ? TELEMETRY_TONE_BADGE.warning
-                                  : TELEMETRY_TONE_BADGE.neutral,
-                            )}
-                          >
-                            <span
-                              className={cn(
-                                "h-1.5 w-1.5 rounded-full",
-                                ord.status === "DELIVERED"
-                                  ? "bg-ok"
-                                  : ord.status === "OUT_FOR_DELIVERY"
-                                    ? "bg-pulse"
-                                    : "bg-rain",
-                              )}
-                            />
-                            {STATUS_LABEL[ord.status] ?? ord.status}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3.5">
-                          <span className="font-medium text-surface">
-                            {store?.code ?? `DS-${ord.assignedStoreId + 1}`}
-                          </span>
-                          <span className="block text-[12px] text-soft-dark">
-                            {loc}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3.5 tabular-nums text-soft-dark">
-                          {ord.itemCount} items · ₹{ord.basketValueInr}
-                        </td>
-                        <td className="px-4 py-3.5 tabular-nums text-surface">
-                          {rider?.name ?? "Queued"}
-                        </td>
-                        <td className="px-4 py-3.5 tabular-nums text-surface">
-                          {ord.status === "DELIVERED"
-                            ? `${(ord.deliveredMin - ord.placedMin).toFixed(1)}m actual`
-                            : `${ord.predictedEtaMin.toFixed(0)}m (SLA ${ord.promisedSlaMin}m)`}
-                        </td>
-                        <td className="px-4 py-3.5">
-                          {delay.isDelayed ? (
-                            <span className="font-medium text-alarm-text">
-                              +{delay.delayMinutes}m · {delay.reason}
-                            </span>
-                          ) : ord.wasFailoverStore ? (
-                            <span className="text-teal-text">
-                              Failover routed
-                            </span>
-                          ) : ord.wasSubstituted ? (
-                            <span className="text-amber-text">SKU swapped</span>
-                          ) : (
-                            <span className="text-ok-text">On schedule</span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3.5 text-right">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedOrderId(ord.id);
-                            }}
-                            className="inline-flex h-7 items-center gap-1 rounded-[7px] border border-rule-dark bg-track-dark px-2.5 text-[12px] font-medium text-surface hover:border-forest"
-                          >
-                            Inspect
-                            <ChevronRight className="h-3 w-3" />
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
+                      />
+                      {STATUS_LABEL[ord.status] ?? ord.status}
+                    </span>
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <span className="font-medium text-surface">
+                      {store?.code ?? `DS-${ord.assignedStoreId + 1}`}
+                    </span>
+                    <span className="block text-[12px] text-soft-dark">
+                      {loc}
+                    </span>
+                  </td>
+                  <td className="px-4 py-2.5 tabular-nums text-soft-dark">
+                    <span className="font-medium text-surface">₹{ord.basketValueInr.toFixed(2)}</span>
+                    <span className="block text-xs">{ord.itemCount} {ord.itemCount === 1 ? "item" : "items"}</span>
+                  </td>
+                  <td className="px-4 py-2.5 tabular-nums text-surface">
+                    {rider?.name ?? "Queued"}
+                  </td>
+                  <td className="px-4 py-2.5 tabular-nums text-surface">
+                    {ord.status === "DELIVERED"
+                      ? `${(ord.deliveredMin - ord.placedMin).toFixed(1)} min actual`
+                      : `${ord.predictedEtaMin.toFixed(1)} min ETA`}
+                    <span className="block text-xs text-soft-dark">SLA {ord.promisedSlaMin} min</span>
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <span className={cn("font-medium", delay.isDelayed ? "text-alarm-text" :
+                      ord.wasFailoverStore || ord.wasSubstituted || ord.wasFlexNudged ? "text-teal-text" : "text-ok-text")}>
+                      {exceptionLabel(ord, delay)}
+                      {delay.isDelayed && <span className="block text-xs">+{delay.delayMinutes} min</span>}
+                    </span>
+                  </td>
+                  <td className="px-4 py-2.5 text-right">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedOrderId(ord.id);
+                      }}
+                      className="inline-flex h-7 items-center gap-1 rounded-[7px] border border-rule-dark bg-track-dark px-2.5 text-[12px] font-medium text-surface hover:border-forest"
+                    >
+                      Inspect
+                      <ChevronRight className="h-3 w-3" />
+                    </button>
+                  </td>
+                </tr>
+              );
+            }}
+          </DirectoryTable>
         </div>
 
         {/* 5. Order Detail Drawer */}

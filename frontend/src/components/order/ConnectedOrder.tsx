@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowRight, Bike, Check, CloudRain, Home, PackageCheck, Store } from "lucide-react";
+import { ArrowRight, Check, CloudRain, PackageCheck } from "lucide-react";
+import { DeliveryMap } from "./DeliveryMap";
 import { cn } from "@/lib";
 import { getJourney, journeyLink, lastJourneyKey, type Identity, type Journey } from "@/services/api/journeys";
 
@@ -43,50 +44,12 @@ export function ResumeJourney({ role, sessionId }: { role: "customer" | "ops"; s
   </div>;
 }
 
-function DeliveryMap({ order: o }: { order: Journey }) {
-  // Fit the local kilometre coordinate system with equal scale on both axes.
-  type Point = Journey["origin"];
-  const points = [o.origin, ...o.stops, o.target, ...(o.position ? [o.position] : [])];
-  const xs = points.map(p => p[0]), zs = points.map(p => p[1]);
-  const width = Math.max(...xs) - Math.min(...xs);
-  const height = Math.max(...zs) - Math.min(...zs);
-  const scale = Math.min(410 / Math.max(width, .45), 205 / Math.max(height, .35));
-  const xy = ([x,z]: Point) => [260 + scale * (x - Math.min(...xs) - width/2), 135 + scale * (z - Math.min(...zs) - height/2)];
-  const route = [o.origin, ...o.stops, o.target].map(p => xy(p).join(",")).join(" ");
-  return <div className="overflow-hidden rounded-xl border border-rule-dark bg-[#e5ece3]">
-    <svg viewBox="0 0 520 270" role="img" aria-label="Schematic delivery map with simulated locations" className="w-full">
-      <defs>
-        <pattern id="blocks" width="72" height="55" patternUnits="userSpaceOnUse" patternTransform="rotate(-16)">
-          <rect width="67" height="50" rx="6" fill="#d1dfd5"/>
-          <path d="M28 0V50M28 22H67" stroke="#e5ece3" strokeWidth="3"/>
-        </pattern>
-      </defs>
-      <rect width="520" height="270" fill="url(#blocks)"/>
-      <polyline points={route} stroke="#fff" strokeWidth="10" fill="none" strokeLinejoin="round"/>
-      <polyline points={route} stroke="#326b58" strokeWidth="4" strokeDasharray="7 5" fill="none"/>
-      {o.stops.map((stop,i) => <circle key={i} cx={xy(stop)[0]} cy={xy(stop)[1]} r="7" fill="#477d85" stroke="white" strokeWidth="3"/>)}
-      {[o.origin,o.target].map((point,i) => {
-        const Icon = i ? Home : Store;
-        return <g key={i} transform={`translate(${xy(point).join(" ")})`}>
-          <circle r="20" fill={i ? "#326b58" : "#202d29"} stroke="white" strokeWidth="3" />
-          <Icon x={-10} y={-10} size={20} color="white"/>
-        </g>;
-      })}
-      {o.position && o.delivered == null && <g style={{transform:`translate(${xy(o.position)[0]}px,${xy(o.position)[1]}px)`}} className="motion-safe:transition-transform motion-safe:duration-500">
-        <circle r="24" fill="#e5ad48" opacity=".35"/><circle r="17" fill="#e5ad48" stroke="white" strokeWidth="2"/>
-        <Bike x={-11} y={-11} size={22}/>
-      </g>}
-    </svg>
-    <div className="flex flex-wrap justify-between gap-2 bg-panel-dark px-3 py-2 text-xs">
-      <span className="flex gap-1"><Store size={14}/> DS-{o.store_id+1}</span>
-      <span className="flex gap-1"><Bike size={14}/> {o.rider_name || "Awaiting dispatch"}</span>
-      <span className="flex gap-1"><Home size={14}/> Destination</span>
-    </div>
-  </div>;
-}
-
 function Tracker({ session_id, order_id }: Identity) {
-  const [order, setOrder] = useState<Journey>();
+  const [tracking, setTracking] = useState<{
+    order: Journey;
+    stops: Journey["stops"];
+    approach: Journey["position"];
+  }>();
   const [error, setError] = useState("");
   useEffect(() => {
     const controller = new AbortController();
@@ -95,7 +58,16 @@ function Tracker({ session_id, order_id }: Identity) {
       try {
         const result = await getJourney({session_id, order_id}, controller.signal);
         if (controller.signal.aborted) return;
-        setOrder(result);
+        setTracking(previous => {
+          // The API drops completed stops. Keep the visited prefix on the map.
+          const sameTrip = previous && previous.order.rider_id === result.rider_id;
+          const visited = sameTrip ? previous.stops.slice(0, Math.max(0, previous.stops.length - result.stops.length)) : [];
+          return {
+            order: result,
+            stops: [...visited, ...result.stops],
+            approach: sameTrip ? previous.approach ?? result.position : result.position,
+          };
+        });
         setError("");
         if (result.delivered !== null || result.status === "CANCELLED_STOCKOUT") return;
       } catch {
@@ -108,8 +80,8 @@ function Tracker({ session_id, order_id }: Identity) {
     return () => { controller.abort(); clearTimeout(timer); };
   }, [session_id, order_id]);
 
-  if (!order) return <main className="mx-auto max-w-xl space-y-4 p-8"><p role="status">{error || "Locating your order…"}</p><Link href="/order">Back to checkout</Link></main>;
-  const o = order;
+  if (!tracking) return <main className="mx-auto max-w-xl space-y-4 p-8"><p role="status">{error || "Locating your order…"}</p><Link href="/order">Back to checkout</Link></main>;
+  const o = tracking.order;
   const milestones = [
     ["Reserved",o.placed], ["Picking",o.picked], ["Packed",o.packed],
     ["In transit",o.collected], ["Delivered",o.delivered],
@@ -144,8 +116,8 @@ function Tracker({ session_id, order_id }: Identity) {
     {(error || o.error || (!done && !o.playing)) && <p role="alert" className="rounded-xl bg-alarm-wash p-3 text-alarm-text">{error || o.error || "Simulation paused. Resume playback in Ops."}</p>}
     <div className="grid items-start gap-4 md:grid-cols-[1.35fr_1fr]">
       <section className={cn(panel,"space-y-4")}>
-        <div className="flex items-center justify-between gap-2"><h2 className={heading}>Delivery route</h2><span className="text-xs text-soft-dark">Schematic · simulated GPS</span></div>
-        <DeliveryMap order={o}/>
+        <div className="flex items-center justify-between gap-2"><h2 className={heading}>Delivery route</h2><span className="text-xs text-soft-dark">Simulated route</span></div>
+        <DeliveryMap order={o} stops={tracking.stops} approach={tracking.approach}/>
         <p className="font-semibold">{message}</p>
         {o.rain && !done && <p className="flex items-center gap-2 rounded-xl bg-rain-wash p-3 text-teal-text"><CloudRain size={18}/>Rain is limiting rider speeds. Your original promise stays fixed.</p>}
         <div className="space-y-2 rounded-xl bg-track-dark p-3">

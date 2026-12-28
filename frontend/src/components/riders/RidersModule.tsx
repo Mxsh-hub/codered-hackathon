@@ -14,6 +14,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { DirectoryTable } from "@/components/ui/DirectoryTable";
 import { TELEMETRY_TONE_BADGE } from "@/constants";
 import { cn } from "@/lib";
 import {
@@ -629,145 +630,123 @@ export function RidersModule() {
             </div>
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-[13px]">
-              <thead>
-                <tr className="border-b border-rule-dark bg-track-dark text-[12px] font-medium text-soft-dark">
-                  <th className="px-4 py-3">Rider</th>
-                  <th className="px-4 py-3">Zone / hub</th>
-                  <th className="px-4 py-3">Work state</th>
-                  <th className="px-4 py-3">Load</th>
-                  <th className="px-4 py-3">Continuous work</th>
-                  <th className="px-4 py-3">Delay reason</th>
-                  <th className="px-4 py-3 text-right">Map</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-rule-dark/80">
-                {filteredRiders.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan={7}
-                      className="px-4 py-10 text-center text-[13px] text-soft-dark"
-                    >
-                      No riders match the current filters.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredRiders.map((rider) => {
-                    const delay = deriveRiderDelayInfo(rider, snapshot);
-                    const hubId = rider.assignedStoreId ?? rider.homeStoreId;
-                    const loc = resolveLocalityForPos(rider.pos, hubId);
-                    const fatiguePct = Math.min(
-                      100,
-                      Math.round((rider.consecWorkMin / 120) * 100),
-                    );
-                    const over90 = rider.consecWorkMin >= 90;
-                    const selected = selectedRiderId === rider.id;
+          <DirectoryTable
+            key={JSON.stringify([sessionId, query, selectedLocality, statusFilter, attentionOnly])}
+            label="Riders"
+            columns={["Rider", "Zone / hub", "Work state", "Orders", "Continuous work", "Delay reason", "Map"]}
+            rows={filteredRiders}
+          >
+            {(rider) => {
+              const delay = deriveRiderDelayInfo(rider, snapshot);
+              const hubId = rider.assignedStoreId ?? rider.homeStoreId;
+              const loc = resolveLocalityForPos(rider.pos, hubId);
+              const fatiguePct = Math.min(
+                100,
+                Math.round((rider.consecWorkMin / 120) * 100),
+              );
+              const over90 = rider.consecWorkMin >= 90;
+              const selected = selectedRiderId === rider.id;
 
-                    return (
-                      <tr
-                        key={rider.id}
-                        onClick={() => setSelectedRiderId(rider.id)}
+              return (
+                <tr
+                  key={rider.id}
+                  onClick={() => setSelectedRiderId(rider.id)}
+                  className={cn(
+                    "cursor-pointer transition-colors hover:bg-mint/40",
+                    selected ? "bg-mint/60 shadow-[inset_3px_0_0_#E5AD48]" : "even:bg-track-dark/50",
+                  )}
+                >
+                  <td className="px-4 py-2.5 font-semibold tabular-nums text-surface">
+                    {rider.name}
+                    <span className="block text-xs font-normal text-soft-dark">
+                      {rider.currentSpeedKmh.toFixed(0)} km/h
+                    </span>
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <span className="font-medium text-surface">
+                      {loc}
+                    </span>
+                    <span className="block text-[11px] text-soft-dark">
+                      DS-{hubId + 1}
+                    </span>
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <span
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[12px] font-medium",
+                        rider.status === "IDLE"
+                          ? TELEMETRY_TONE_BADGE.healthy
+                          : rider.status === "DELIVERING_BATCH"
+                            ? "bg-rain-wash text-teal-text"
+                            : rider.status === "ON_BREAK"
+                              ? TELEMETRY_TONE_BADGE.warning
+                              : TELEMETRY_TONE_BADGE.neutral,
+                      )}
+                    >
+                      <span
                         className={cn(
-                          "cursor-pointer transition-all duration-150 hover:bg-track-dark/80",
-                          selected &&
-                            "bg-mint/50 shadow-[inset_3px_0_0_#E5AD48]",
+                          "h-1.5 w-1.5 rounded-full",
+                          rider.status === "IDLE"
+                            ? "bg-ok"
+                            : rider.status === "DELIVERING_BATCH"
+                              ? "bg-rain"
+                              : rider.status === "ON_BREAK"
+                                ? "bg-pulse"
+                                : "bg-base",
                         )}
-                      >
-                        <td className="px-4 py-3.5 font-semibold tabular-nums text-surface">
-                          {rider.name}
-                          <span className="ml-1.5 text-[12px] font-normal text-soft-dark">
-                            ({rider.currentSpeedKmh.toFixed(0)} km/h)
-                          </span>
-                        </td>
-                        <td className="px-4 py-3.5">
-                          <span className="font-medium text-surface">
-                            {loc}
-                          </span>
-                          <span className="block text-[11px] text-soft-dark">
-                            Hub DS-{hubId + 1}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3.5">
-                          <span
-                            className={cn(
-                              "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[12px] font-medium",
-                              rider.status === "IDLE"
-                                ? TELEMETRY_TONE_BADGE.healthy
-                                : rider.status === "DELIVERING_BATCH"
-                                  ? "bg-rain-wash text-teal-text"
-                                  : rider.status === "ON_BREAK"
-                                    ? TELEMETRY_TONE_BADGE.warning
-                                    : TELEMETRY_TONE_BADGE.neutral,
-                            )}
-                          >
-                            <span
-                              className={cn(
-                                "h-1.5 w-1.5 rounded-full",
-                                rider.status === "IDLE"
-                                  ? "bg-ok"
-                                  : rider.status === "DELIVERING_BATCH"
-                                    ? "bg-rain"
-                                    : rider.status === "ON_BREAK"
-                                      ? "bg-pulse"
-                                      : "bg-base",
-                              )}
-                            />
-                            {RIDER_STATUS_LABEL[rider.status] ?? rider.status}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3.5 tabular-nums text-surface">
-                          {rider.assignedOrderIds.length > 0
-                            ? rider.assignedOrderIds
-                                .map((id) => `#${id}`)
-                                .join(", ")
-                            : "Standby"}
-                        </td>
-                        <td className="px-4 py-3.5">
-                          <div className="flex items-center gap-2">
-                            <div className="relative h-2 w-16 overflow-hidden rounded-full bg-track-dark">
-                              <div
-                                className={cn(
-                                  "h-full rounded-full transition-[width] duration-500",
-                                  over90 ? "bg-alarm" : "bg-surface",
-                                )}
-                                style={{ width: `${fatiguePct}%` }}
-                              />
-                            </div>
-                            <span className="text-[12px] tabular-nums text-soft-dark">
-                              {Math.round(rider.consecWorkMin)}/120m
-                            </span>
-                          </div>
-                        </td>
-                        <td className="px-4 py-3.5">
-                          {delay.isDelayed ? (
-                            <span className="font-medium text-alarm-text">
-                              {delay.reason} (+{delay.delayMinutes}m)
-                            </span>
-                          ) : (
-                            <span className="text-ok-text">{delay.reason}</span>
+                      />
+                      {RIDER_STATUS_LABEL[rider.status] ?? rider.status}
+                    </span>
+                  </td>
+                  <td className="px-4 py-2.5 tabular-nums text-surface">
+                    {rider.assignedOrderIds.length > 0
+                      ? rider.assignedOrderIds
+                          .map((id) => `#${id}`)
+                          .join(", ")
+                      : "Standby"}
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <div className="flex items-center gap-2">
+                      <div className="relative h-1.5 w-16 overflow-hidden rounded-full bg-rule-dark/60">
+                        <div
+                          className={cn(
+                            "h-full rounded-full transition-[width] duration-500",
+                            over90 ? "bg-alarm" : "bg-surface",
                           )}
-                        </td>
-                        <td className="px-4 py-3.5 text-right">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              viewEntityOnMap({ type: "rider", id: rider.id });
-                            }}
-                            className="inline-flex h-8 items-center gap-1 rounded-[8px] border border-rule-dark bg-track-dark px-2.5 text-[12px] font-medium text-teal-text hover:border-forest"
-                          >
-                            <Compass className="h-3 w-3" />
-                            Map
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
+                          style={{ width: `${fatiguePct}%` }}
+                        />
+                      </div>
+                      <span className="text-[12px] tabular-nums text-soft-dark">
+                        {Math.round(rider.consecWorkMin)}/120m
+                      </span>
+                    </div>
+                  </td>
+                  <td className="px-4 py-2.5">
+                    {delay.isDelayed ? (
+                      <span className="font-medium text-alarm-text">
+                        {delay.reason} <span className="block text-xs">+{delay.delayMinutes} min</span>
+                      </span>
+                    ) : (
+                      <span className="text-ok-text">{delay.reason}</span>
+                    )}
+                  </td>
+                  <td className="px-4 py-2.5 text-right">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        viewEntityOnMap({ type: "rider", id: rider.id });
+                      }}
+                      className="inline-flex h-8 items-center gap-1 rounded-[8px] border border-rule-dark bg-track-dark px-2.5 text-[12px] font-medium text-teal-text hover:border-forest"
+                    >
+                      <Compass className="h-3 w-3" />
+                      Map
+                    </button>
+                  </td>
+                </tr>
+              );
+            }}
+          </DirectoryTable>
         </div>
 
         {/* 6. Rider Detail & Reassignment Drawer */}
