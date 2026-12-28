@@ -1,10 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
-  Bell,
   Bike,
   Database,
   Globe2,
@@ -19,7 +18,6 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { OPS_NAV_ITEMS } from "@/constants";
 import { HeaderHeartbeat } from "@/components/ui/kinetic-primitives";
 import { cn } from "@/lib";
 import { resolveLocalityForPos } from "@/services/simulation/operationalAdapter";
@@ -28,6 +26,7 @@ import { usePulseOps } from "@/stores/PulseOpsContext";
 
 interface OpsHeaderProps {
   onOpenMobileMenu: () => void;
+  notifications: ReactNode;
   onOpenCopilot?: () => void;
   activeCityLabel?: string;
   activeCityMeta?: string;
@@ -38,6 +37,7 @@ interface OpsHeaderProps {
 
 export function OpsHeader({
   onOpenMobileMenu,
+  notifications,
   onOpenCopilot,
   activeCityLabel,
   activeCityMeta,
@@ -47,7 +47,6 @@ export function OpsHeader({
 }: OpsHeaderProps) {
   const {
     snapshot,
-    activeSection,
     setActiveSection,
     isLiveTicking,
     setIsLiveTicking,
@@ -82,15 +81,6 @@ export function OpsHeader({
     document.addEventListener("mousedown", onDocClick);
     return () => document.removeEventListener("mousedown", onDocClick);
   }, []);
-
-  const currentNav = useMemo(
-    () =>
-      OPS_NAV_ITEMS.find((i) => i.id === activeSection) ?? OPS_NAV_ITEMS[0],
-    [activeSection],
-  );
-
-  const headingText =
-    activeSection === "overview" ? "Operations overview" : currentNav.label;
 
   const groupedResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -211,7 +201,7 @@ export function OpsHeader({
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2 xl:flex-nowrap">
               <h1 className="truncate whitespace-nowrap font-display text-[19px] font-semibold leading-tight text-surface xl:text-[20px]">
-                {headingText}
+                Operations overview
               </h1>
 
               <span
@@ -629,54 +619,7 @@ export function OpsHeader({
             </motion.button>
           )}
 
-          <motion.button
-            type="button"
-            whileTap={prefersReducedMotion ? undefined : { scale: 0.92 }}
-            onClick={() => setActiveSection("alerts")}
-            className="relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] border border-rule-dark bg-panel-dark text-surface transition-colors hover:border-forest/40 hover:bg-track-dark"
-            aria-label={`${activeIncidentCount} active incidents`}
-            title="Open alerts & recovery"
-          >
-            <motion.span
-              key={`bell-${activeIncidentCount}`}
-              initial={false}
-              animate={
-                !prefersReducedMotion && activeIncidentCount > 0
-                  ? { rotate: [0, -14, 12, -8, 4, 0] }
-                  : { rotate: 0 }
-              }
-              transition={{ duration: 0.52, ease: [0.22, 1, 0.36, 1] }}
-              className="inline-flex items-center justify-center"
-            >
-              <Bell className="h-4 w-4" />
-            </motion.span>
-            <AnimatePresence mode="popLayout">
-              {activeIncidentCount > 0 && (
-                <motion.span
-                  key={activeIncidentCount}
-                  initial={
-                    prefersReducedMotion
-                      ? { opacity: 1, scale: 1 }
-                      : { opacity: 0, scale: 0.35, y: -2 }
-                  }
-                  animate={{ opacity: 1, scale: 1, y: 0 }}
-                  exit={
-                    prefersReducedMotion
-                      ? { opacity: 0 }
-                      : { opacity: 0, scale: 0.4 }
-                  }
-                  transition={
-                    prefersReducedMotion
-                      ? { duration: 0 }
-                      : { type: "spring", stiffness: 600, damping: 18 }
-                  }
-                  className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-alarm px-1 text-[10px] font-semibold tabular-nums text-[#F4F5F0] shadow-xs"
-                >
-                  {activeIncidentCount}
-                </motion.span>
-              )}
-            </AnimatePresence>
-          </motion.button>
+          {notifications}
         </div>
       </div>
       <HeaderHeartbeat active={heartbeatActive} tone={heartbeatTone} />

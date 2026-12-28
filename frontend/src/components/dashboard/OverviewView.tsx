@@ -173,8 +173,10 @@ function TelemetryKpiCell({
 
 export function OverviewView({
   onOpenCopilot,
+  onOpenNotifications,
 }: {
   onOpenCopilot?: () => void;
+  onOpenNotifications: (incidentId?: string) => void;
 }) {
   const {
     snapshot,
@@ -865,10 +867,10 @@ export function OverviewView({
               </div>
               <button
                 type="button"
-                onClick={() => setActiveSection("alerts")}
+                onClick={() => onOpenNotifications()}
                 className="group inline-flex items-center gap-1 text-[13px] font-medium text-surface underline decoration-rule-dark underline-offset-4 transition-colors hover:decoration-surface"
               >
-                Alerts console
+                Notifications
                 <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
               </button>
             </div>
@@ -975,7 +977,7 @@ export function OverviewView({
                   ease: [0.22, 1, 0.36, 1],
                 }}
                 whileTap={shouldReduceMotion ? undefined : { scale: 0.98 }}
-                onClick={() => setActiveSection("alerts")}
+                onClick={() => onOpenNotifications()}
                 className="rounded-[10px] border border-rule-dark bg-track-dark p-3 text-left transition-[transform,border-color,box-shadow] duration-200 hover:-translate-y-0.5 hover:border-forest/40 hover:shadow-[0_6px_14px_rgba(25,44,38,0.08)]"
               >
                 <div className="flex items-center justify-between text-[12px] text-soft-dark">
@@ -1080,7 +1082,7 @@ export function OverviewView({
                               setSelectedRiderId(inc.targetId);
                               setActiveSection("riders");
                             } else {
-                              setActiveSection("alerts");
+                              onOpenNotifications(inc.id);
                             }
                           }}
                           className="shrink-0 font-medium text-teal-text hover:underline"

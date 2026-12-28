@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
-  BellRing,
   Bike,
   ChevronLeft,
   ChevronRight,
@@ -23,7 +22,6 @@ import type { OpsNavSection } from "@/types";
 interface OpsSidebarProps {
   activeSection: OpsNavSection;
   onSelectSection: (section: OpsNavSection) => void;
-  alertCount: number;
   collapsed: boolean;
   onToggleCollapse: () => void;
   mobileOpen: boolean;
@@ -36,7 +34,6 @@ const SECTION_ICON: Record<OpsNavSection, typeof LayoutDashboard> = {
   orders: Package,
   riders: Bike,
   "dark-stores": Store,
-  alerts: BellRing,
   "simulation-lab": FlaskConical,
   "engine-xray": Cpu,
   settings: Settings,
@@ -45,7 +42,6 @@ const SECTION_ICON: Record<OpsNavSection, typeof LayoutDashboard> = {
 export function OpsSidebar({
   activeSection,
   onSelectSection,
-  alertCount,
   collapsed,
   onToggleCollapse,
   mobileOpen,
@@ -137,11 +133,6 @@ export function OpsSidebar({
           {OPS_NAV_ITEMS.map((item) => {
             const Icon = SECTION_ICON[item.id];
             const isActive = activeSection === item.id;
-            const badge =
-              item.id === "alerts" && alertCount > 0
-                ? String(alertCount)
-                : undefined;
-
             return (
               <motion.button
                 key={item.id}
@@ -181,37 +172,6 @@ export function OpsSidebar({
                     )}
                     strokeWidth={1.85}
                   />
-                  <AnimatePresence mode="popLayout">
-                    {badge && (
-                      <motion.span
-                        key={badge}
-                        initial={
-                          prefersReducedMotion
-                            ? { opacity: 1, scale: 1 }
-                            : { opacity: 0, scale: 0.5 }
-                        }
-                        animate={{ opacity: 1, scale: 1 }}
-                        exit={
-                          prefersReducedMotion
-                            ? { opacity: 0 }
-                            : { opacity: 0, scale: 0.5 }
-                        }
-                        transition={
-                          prefersReducedMotion
-                            ? { duration: 0 }
-                            : { type: "spring", stiffness: 520, damping: 24 }
-                        }
-                        className={cn(
-                          "absolute -top-1.5 -right-2.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-semibold tabular-nums shadow-sm",
-                          isActive
-                            ? "bg-forest text-sidebar-ink"
-                            : "bg-alarm text-[#F4F5F0]",
-                        )}
-                      >
-                        {badge}
-                      </motion.span>
-                    )}
-                  </AnimatePresence>
                 </span>
 
                 {!collapsed && (

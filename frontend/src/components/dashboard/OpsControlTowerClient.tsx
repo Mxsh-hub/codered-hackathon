@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { Bell, Menu } from "lucide-react";
 import { OpsHeader } from "@/components/layout/OpsHeader";
 import { OpsSidebar } from "@/components/layout/OpsSidebar";
 import { OverviewView } from "@/components/dashboard/OverviewView";
@@ -9,7 +10,7 @@ import { LiveMapView } from "@/components/maps/LiveMapView";
 import { OrdersModule } from "@/components/orders/OrdersModule";
 import { RidersModule } from "@/components/riders/RidersModule";
 import { DarkStoresModule } from "@/components/dashboard/DarkStoresModule";
-import { AlertsRecoveryModule } from "@/components/alerts/AlertsRecoveryModule";
+import { OpsNotificationCenter } from "@/components/alerts/OpsNotificationCenter";
 import { SimulationLabModule } from "@/components/simulation/SimulationLabModule";
 import { EngineXrayModule } from "@/components/xray/EngineXrayModule";
 import { OpsSettingsPanel } from "@/components/dashboard/OpsSettingsPanel";
@@ -29,7 +30,6 @@ const VALID_SECTIONS: OpsNavSection[] = [
   "orders",
   "riders",
   "dark-stores",
-  "alerts",
   "simulation-lab",
   "engine-xray",
   "settings",
@@ -49,6 +49,9 @@ function OpsShellContent({ initialTab, initialSession }: { initialTab?: string; 
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [notification, setNotification] = useState<string | null | undefined>(
+    initialTab === "alerts" ? null : undefined,
+  );
   const [copilotOpen, setCopilotOpen] = useState(false);
   const [pitchOpen, setPitchOpen] = useState(false);
   const [multiCityOpen, setMultiCityOpen] = useState(false);
@@ -83,6 +86,24 @@ function OpsShellContent({ initialTab, initialSession }: { initialTab?: string; 
   }, [activeSection, shouldReduceMotion]);
 
   const badgeCount = settings.enableIncidentAlerts ? activeIncidentCount : 0;
+  const openNotifications = (incidentId?: string) => setNotification(incidentId ?? null);
+  const notificationButton = (
+    <button
+      type="button"
+      onClick={() => openNotifications()}
+      aria-label={badgeCount ? `Notifications, ${badgeCount} active` : "Notifications"}
+      aria-haspopup="dialog"
+      aria-expanded={notification !== undefined}
+      className="relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] border border-rule-dark bg-panel-dark text-surface transition-colors hover:border-forest/40 hover:bg-track-dark"
+    >
+      <Bell className="h-4 w-4" aria-hidden="true" />
+      {badgeCount > 0 && (
+        <span className="absolute -top-1 -right-1 grid h-4 min-w-4 place-items-center rounded-full bg-alarm px-1 text-[10px] font-semibold tabular-nums text-white" aria-hidden="true">
+          {badgeCount}
+        </span>
+      )}
+    </button>
+  );
 
   if (initialSession && connectionMode !== "backend") {
     return (
@@ -109,7 +130,6 @@ function OpsShellContent({ initialTab, initialSession }: { initialTab?: string; 
       <OpsSidebar
         activeSection={activeSection}
         onSelectSection={setActiveSection}
-        alertCount={badgeCount}
         collapsed={sidebarCollapsed}
         onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
         mobileOpen={mobileMenuOpen}
@@ -117,17 +137,32 @@ function OpsShellContent({ initialTab, initialSession }: { initialTab?: string; 
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <OpsHeader
-          onOpenMobileMenu={() => setMobileMenuOpen(true)}
-          onOpenCopilot={() => setCopilotOpen(true)}
-          activeCityLabel={activeCity.display_name}
-          activeCityMeta={`${activeCity.stores.length} stores · ${activeCity.circuity_factor.toFixed(2)}x detour`}
-          onOpenMultiCity={() => setMultiCityOpen(true)}
-          pitchOpen={pitchOpen}
-          onTogglePitch={() => setPitchOpen((p) => !p)}
-        />
+        {activeSection === "overview" ? (
+          <OpsHeader
+            onOpenMobileMenu={() => setMobileMenuOpen(true)}
+            notifications={notificationButton}
+            onOpenCopilot={() => setCopilotOpen(true)}
+            activeCityLabel={activeCity.display_name}
+            activeCityMeta={`${activeCity.stores.length} stores · ${activeCity.circuity_factor.toFixed(2)}x detour`}
+            onOpenMultiCity={() => setMultiCityOpen(true)}
+            pitchOpen={pitchOpen}
+            onTogglePitch={() => setPitchOpen((p) => !p)}
+          />
+        ) : (
+          <div className="flex shrink-0 items-center justify-between px-4 pt-3 sm:px-5 lg:justify-end lg:px-6">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Open navigation menu"
+              className="grid h-8 w-8 place-items-center rounded-[10px] border border-rule-dark bg-panel-dark text-surface lg:hidden"
+            >
+              <Menu className="h-4 w-4" aria-hidden="true" />
+            </button>
+            {notificationButton}
+          </div>
+        )}
 
-        {pitchOpen && (
+        {activeSection === "overview" && pitchOpen && (
           <PitchStorybar
             open={pitchOpen}
             onClose={() => setPitchOpen(false)}
@@ -169,13 +204,17 @@ function OpsShellContent({ initialTab, initialSession }: { initialTab?: string; 
                 className="min-h-full"
               >
                 {activeSection === "overview" && (
-                  <OverviewView onOpenCopilot={() => setCopilotOpen(true)} />
+                  <OverviewView
+                    onOpenCopilot={() => setCopilotOpen(true)}
+                    onOpenNotifications={openNotifications}
+                  />
                 )}
                 {activeSection === "live-operations" && <LiveMapView />}
                 {activeSection === "orders" && <OrdersModule />}
                 {activeSection === "riders" && <RidersModule />}
-                {activeSection === "dark-stores" && <DarkStoresModule />}
-                {activeSection === "alerts" && <AlertsRecoveryModule />}
+                {activeSection === "dark-stores" && (
+                  <DarkStoresModule onOpenNotifications={openNotifications} />
+                )}
                 {activeSection === "simulation-lab" && <SimulationLabModule />}
                 {activeSection === "engine-xray" && <EngineXrayModule />}
                 {activeSection === "settings" && <OpsSettingsPanel />}
@@ -184,6 +223,12 @@ function OpsShellContent({ initialTab, initialSession }: { initialTab?: string; 
           </main>
         </div>
       </div>
+
+      <OpsNotificationCenter
+        selection={notification}
+        onSelect={setNotification}
+        onClose={() => setNotification(undefined)}
+      />
 
       <OperationsCopilotDrawer
         open={copilotOpen}

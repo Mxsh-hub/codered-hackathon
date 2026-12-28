@@ -21,7 +21,6 @@ export type OpsNavSection =
   | "orders"
   | "riders"
   | "dark-stores"
-  | "alerts"
   | "engine-xray"
   | "simulation-lab"
   | "settings";

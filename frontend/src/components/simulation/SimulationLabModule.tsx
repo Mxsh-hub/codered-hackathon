@@ -8,7 +8,6 @@ import {
   CheckCircle2,
   CloudRain,
   Database,
-  FlaskConical,
   PackageX,
   Pause,
   Play,
@@ -21,6 +20,7 @@ import {
   Truck,
   WifiOff,
 } from "lucide-react";
+import { SimulationDisruptionControls } from "./SimulationDisruptionControls";
 import { CfoUnitEconomicsCard } from "@/components/dashboard/CfoUnitEconomicsCard";
 import { PerformanceAnalyticsSection } from "@/components/dashboard/PerformanceAnalyticsSection";
 import { ReplayAuditPanel } from "@/components/simulation/ReplayAuditPanel";
@@ -432,67 +432,50 @@ export function SimulationLabModule() {
 
   return (
     <div className="space-y-4">
-      {/* Structured 4-Workspace Lab Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-rule-dark bg-panel-dark p-4 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
-        <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-[10px] bg-forest text-pulse">
-            <FlaskConical className="h-4 w-4" />
-          </div>
-          <div>
-            <h2 className="font-display text-[16px] font-semibold text-surface">
-              Digital twin simulation lab
-            </h2>
-            <p className="text-[13px] text-soft-dark">
-              Configure, run, observe 3D replay, analyze results, and verify SC-01–SC-03 benchmarks.
-            </p>
-          </div>
-        </div>
-
-        <nav
-          aria-label="Simulation lab workflow stages"
-          className="flex flex-wrap items-center gap-1.5"
-        >
-          {(
-            [
-              ["configure", "1. Configure & presets", Sliders],
-              ["playback", "2. 3D playback & events", Play],
-              ["results", "3. Simulation results", BarChart3],
-              ["benchmarks", "4. Benchmark comparisons", Sparkles],
-            ] as const
-          ).map(([id, label, Icon]) => {
-            const active = stage === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setStage(id)}
-                className={cn(
-                  "relative inline-flex h-8 items-center gap-1.5 rounded-[9px] border px-3 text-[12px] font-medium transition-colors",
-                  active
-                    ? "border-forest text-sidebar-ink"
-                    : "border-rule-dark bg-track-dark text-soft-dark hover:border-soft-dark/60 hover:text-surface",
-                )}
-              >
-                {active && (
-                  <motion.span
-                    layoutId="sim-lab-stage-pill"
-                    transition={{ type: "spring", stiffness: 420, damping: 34 }}
-                    className="absolute inset-0 rounded-[8px] bg-forest shadow-[0_2px_8px_rgba(32,45,41,0.22)]"
-                    aria-hidden="true"
-                  />
-                )}
-                <Icon
-                  className={cn(
-                    "relative z-10 h-3.5 w-3.5 transition-colors",
-                    active ? "text-pulse" : "",
-                  )}
+      <nav
+        aria-label="Simulation lab workflow stages"
+        className="flex flex-wrap items-center gap-1.5 rounded-[14px] border border-rule-dark bg-panel-dark p-3"
+      >
+        {(
+          [
+            ["configure", "1. Configure & presets", Sliders],
+            ["playback", "2. 3D playback & events", Play],
+            ["results", "3. Simulation results", BarChart3],
+            ["benchmarks", "4. Benchmark comparisons", Sparkles],
+          ] as const
+        ).map(([id, label, Icon]) => {
+          const active = stage === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setStage(id)}
+              className={cn(
+                "relative inline-flex h-8 items-center gap-1.5 rounded-[9px] border px-3 text-[12px] font-medium transition-colors",
+                active
+                  ? "border-forest text-sidebar-ink"
+                  : "border-rule-dark bg-track-dark text-soft-dark hover:border-soft-dark/60 hover:text-surface",
+              )}
+            >
+              {active && (
+                <motion.span
+                  layoutId="sim-lab-stage-pill"
+                  transition={{ type: "spring", stiffness: 420, damping: 34 }}
+                  className="absolute inset-0 rounded-[8px] bg-forest shadow-[0_2px_8px_rgba(32,45,41,0.22)]"
+                  aria-hidden="true"
                 />
-                <span className="relative z-10">{label}</span>
-              </button>
-            );
-          })}
-        </nav>
-      </div>
+              )}
+              <Icon
+                className={cn(
+                  "relative z-10 h-3.5 w-3.5 transition-colors",
+                  active ? "text-pulse" : "",
+                )}
+              />
+              <span className="relative z-10">{label}</span>
+            </button>
+          );
+        })}
+      </nav>
 
       <AnimatePresence mode="wait" initial={false}>
       {/* STAGE 1: CONFIGURE */}
@@ -505,6 +488,9 @@ export function SimulationLabModule() {
           transition={{ duration: 0.22, ease: RF_EASE }}
           className="grid grid-cols-1 gap-4 lg:grid-cols-12"
         >
+          <div className="lg:col-span-12">
+            <SimulationDisruptionControls />
+          </div>
           <div className="space-y-3 lg:col-span-5">
             <div className="space-y-3 rounded-[14px] border border-rule-dark bg-panel-dark p-5 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
               <div className="flex items-center justify-between gap-2">

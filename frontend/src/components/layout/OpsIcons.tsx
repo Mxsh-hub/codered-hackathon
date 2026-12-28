@@ -71,14 +71,6 @@ export function NavSectionIcon({
           <path d="M7.5 16.5V11.5H12.5V16.5" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
         </svg>
       );
-    case "alerts":
-      return (
-        <svg viewBox="0 0 20 20" fill="none" className={className} aria-hidden="true">
-          <path d="M10 3.2L17.2 15.8H2.8L10 3.2Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
-          <path d="M10 8V11.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-          <circle cx="10" cy="13.8" r="0.8" fill="currentColor" />
-        </svg>
-      );
     case "simulation-lab":
       return (
         <svg viewBox="0 0 20 20" fill="none" className={className} aria-hidden="true">

@@ -21,7 +21,11 @@ import { usePulseOps } from "@/stores/PulseOpsContext";
 
 const RF_EASE = [0.22, 1, 0.36, 1] as const;
 
-export function DarkStoresModule() {
+export function DarkStoresModule({
+  onOpenNotifications,
+}: {
+  onOpenNotifications: (incidentId: string) => void;
+}) {
   const {
     snapshot,
     selectedStoreId,
@@ -497,7 +501,7 @@ export function DarkStoresModule() {
                     <button
                       key={inc.id}
                       type="button"
-                      onClick={() => setActiveSection("alerts")}
+                      onClick={() => onOpenNotifications(inc.id)}
                       className="block w-full rounded-[6px] bg-alarm-wash px-3 py-2 text-left text-[13px]"
                     >
                       <p className="font-semibold text-alarm-text">

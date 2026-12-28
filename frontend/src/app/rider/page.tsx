@@ -2,7 +2,7 @@
 
 
 import Link from "next/link";
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   AnimatePresence,
@@ -130,6 +130,7 @@ interface TelemetryLogEntry {
 const SLA_TARGET_MIN = 10.0;
 const RING_RADIUS = 23;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+const COMPLETED_ORDERS_STORAGE_KEY = "rapid-flow:rider-demo:completed-orders";
 
 function RiderDemoContent() {
   const prefersReduced = useReducedMotion();
@@ -149,6 +150,10 @@ function RiderDemoContent() {
   const [submitting, setSubmitting] = useState<"delivered" | "incident" | null>(
     null,
   );
+  const requestInFlight = useRef(false);
+  const [completedOrders, setCompletedOrders] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [deliveredRippleKey, setDeliveredRippleKey] = useState<number>(0);
   const [incidentRippleKey, setIncidentRippleKey] = useState<number>(0);
   const [logs, setLogs] = useState<TelemetryLogEntry[]>([]);
@@ -158,6 +163,15 @@ function RiderDemoContent() {
   const selectedStore =
     BENGALURU_DARK_STORES.find((s) => s.id === selectedRider.storeId) ??
     BENGALURU_DARK_STORES[0];
+  const parsedOrderId = Math.round(Number(orderIdInput));
+  const orderId = Number.isSafeInteger(parsedOrderId) && parsedOrderId > 0
+    ? parsedOrderId
+    : null;
+  const trimmedSession = sessionId.trim() || undefined;
+  const deliveryTarget = orderId ?? `rider-${selectedRider.id}`;
+  const completionKey = JSON.stringify([trimmedSession, deliveryTarget]);
+  const deliveryComplete = completedOrders.has(completionKey);
+  const actionsDisabled = submitting !== null || deliveryComplete;
 
   const checkHealth = useCallback(async () => {
     setGatewayNote("Checking gateway...");
@@ -180,6 +194,28 @@ function RiderDemoContent() {
   }, [checkHealth]);
 
   useEffect(() => {
+    try {
+      const stored: unknown = JSON.parse(
+        sessionStorage.getItem(COMPLETED_ORDERS_STORAGE_KEY) ?? "[]",
+      );
+      if (Array.isArray(stored)) {
+        setCompletedOrders(new Set(stored.filter((key) => typeof key === "string")));
+      }
+    } catch {
+      // Completion tracking remains available in memory if storage is unavailable.
+    }
+  }, []);
+
+  useEffect(() => {
+    if (completedOrders.size === 0) return;
+    try {
+      sessionStorage.setItem(COMPLETED_ORDERS_STORAGE_KEY, JSON.stringify([...completedOrders]));
+    } catch {
+      // Completion tracking remains available in memory if storage is unavailable.
+    }
+  }, [completedOrders]);
+
+  useEffect(() => {
     if (initialSession && !sessionId) {
       setSessionId(initialSession);
     }
@@ -191,7 +227,8 @@ function RiderDemoContent() {
   };
 
   const fireTelemetry = async (action: "delivered" | "incident") => {
-    if (submitting) return;
+    if (requestInFlight.current || deliveryComplete) return;
+    requestInFlight.current = true;
     setSubmitting(action);
     if (action === "delivered") {
       setDeliveredRippleKey((k) => k + 1);
@@ -199,12 +236,7 @@ function RiderDemoContent() {
       setIncidentRippleKey((k) => k + 1);
     }
 
-    const parsedOrderId = Number(orderIdInput);
-    const orderIds =
-      Number.isFinite(parsedOrderId) && parsedOrderId > 0
-        ? [Math.round(parsedOrderId)]
-        : undefined;
-    const trimmedSession = sessionId.trim() || undefined;
+    const orderIds = orderId === null ? undefined : [orderId];
     const startMs = performance.now();
 
     try {
@@ -241,6 +273,13 @@ function RiderDemoContent() {
               store_id: selectedRider.storeId,
             },
       );
+      if (action === "delivered") {
+        setCompletedOrders((previous) => new Set([
+          ...previous,
+          completionKey,
+          JSON.stringify([res.session_id, deliveryTarget]),
+        ]));
+      }
       const latencyMs = Math.round(performance.now() - startMs);
       setGatewayOnline(true);
       setGatewayNote(`Last event synced · session ${res.session_id.slice(0, 8)}`);
@@ -283,6 +322,7 @@ function RiderDemoContent() {
         ...prev.slice(0, 9),
       ]);
     } finally {
+      requestInFlight.current = false;
       setSubmitting(null);
     }
   };
@@ -725,8 +765,8 @@ function RiderDemoContent() {
                     </AnimatePresence>
                     <motion.button
                       type="button"
-                      whileTap={prefersReduced || submitting ? undefined : { scale: 0.975 }}
-                      disabled={submitting !== null}
+                      whileTap={prefersReduced || actionsDisabled ? undefined : { scale: 0.975 }}
+                      disabled={actionsDisabled}
                       onClick={() => void fireTelemetry("delivered")}
                       className="relative flex min-h-[54px] w-full items-center justify-center gap-2.5 overflow-hidden rounded-[13px] bg-ok px-4 py-3 text-[14px] font-semibold text-[#F4F5F0] shadow-[0_6px_18px_rgba(113,143,112,0.3)] transition-opacity hover:opacity-95 disabled:opacity-55"
                     >
@@ -751,7 +791,7 @@ function RiderDemoContent() {
                       <span className="relative z-10">
                         {submitting === "delivered"
                           ? "Confirming delivery..."
-                          : "Mark Delivered"}
+                          : deliveryComplete ? "Delivery complete" : "Mark Delivered"}
                       </span>
                     </motion.button>
                   </div>
@@ -803,8 +843,8 @@ function RiderDemoContent() {
                     </AnimatePresence>
                     <motion.button
                       type="button"
-                      whileTap={prefersReduced || submitting ? undefined : { scale: 0.975 }}
-                      disabled={submitting !== null}
+                      whileTap={prefersReduced || actionsDisabled ? undefined : { scale: 0.975 }}
+                      disabled={actionsDisabled}
                       onClick={() => void fireTelemetry("incident")}
                       className="relative flex min-h-[58px] w-full items-center justify-center gap-2.5 overflow-hidden rounded-[13px] bg-alarm px-4 py-3 text-[14px] font-semibold text-[#F4F5F0] shadow-[0_6px_18px_rgba(191,104,82,0.34)] transition-opacity hover:opacity-95 disabled:opacity-55"
                     >
