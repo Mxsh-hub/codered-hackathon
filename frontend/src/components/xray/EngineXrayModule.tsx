@@ -48,18 +48,18 @@ function H3MicroGridPanel({ cells }: { cells: EngineTraceH3Cell[] }) {
       className: "border-pulse/45 bg-pulse-wash/55 text-amber-text",
     },
     waterlog: {
-      label: "Waterlog",
+      label: "Flooding",
       className: "border-rain/45 bg-rain-wash/60 text-teal-text",
     },
     gridlock: {
-      label: "Gridlock",
+      label: "Heavy traffic",
       className: "border-alarm/45 bg-alarm-wash/60 text-alarm-text",
     },
   };
 
   return (
     <section
-      aria-label="H3 spatial micro-cell state"
+      aria-label="Local traffic and demand"
       className="flex h-full flex-col rounded-[14px] border border-rule-dark bg-panel-dark p-4 shadow-[0_6px_22px_-16px_rgba(25,44,38,0.2)] sm:p-5"
     >
       <div className="mb-3">
@@ -67,15 +67,15 @@ function H3MicroGridPanel({ cells }: { cells: EngineTraceH3Cell[] }) {
           <div className="flex items-center gap-2">
             <Hexagon className="h-4 w-4 text-forest" aria-hidden="true" />
             <h2 className="font-display text-[17px] font-semibold tracking-tight text-surface">
-              H3 Cell Conditions
+              Traffic and demand by area
             </h2>
           </div>
           <span className="rounded-full border border-rule-dark bg-[#faf9f4] px-2 py-0.5 text-[11px] font-medium text-soft-dark tabular-nums">
-            {cells.length} cells
+            {cells.length} areas
           </span>
         </div>
         <p className="mt-0.5 text-[12px] text-soft-dark">
-          Active speed multipliers &amp; demand pressure fed into Stage 06 repositioning.
+          Traffic and demand help decide where riders should go next. 1× means normal speed.
         </p>
       </div>
 
@@ -83,7 +83,7 @@ function H3MicroGridPanel({ cells }: { cells: EngineTraceH3Cell[] }) {
         <div className="flex flex-1 flex-col items-center justify-center rounded-[12px] border border-dashed border-rule-dark bg-track-dark/60 px-4 py-8 text-center">
           <Hexagon className="h-5 w-5 text-muted-dark" aria-hidden="true" />
           <p className="mt-1.5 text-[12.5px] font-medium text-soft-dark">
-            All H3 cells running nominal speed.
+            All areas are at normal speed.
           </p>
         </div>
       ) : (
@@ -214,7 +214,7 @@ export function EngineXrayModule() {
         } catch (err) {
           if (cancelled || controller.signal.aborted) return;
           if (err instanceof Error && err.name === "AbortError") return;
-          setBackendOfflineNote("Live trace endpoint unavailable — displaying local twin trace");
+          setBackendOfflineNote("Live updates unavailable. Showing the local simulation.");
         }
       } else {
         setBackendOfflineNote(null);
@@ -318,15 +318,15 @@ export function EngineXrayModule() {
     const nextActive = !activeTrace.is_raining;
     try {
       await toggleDisruption({ type: "RAIN", active: nextActive });
-      setChaosMessage(nextActive ? "Monsoon rain engaged — speed & batch caps clamped" : "Rain cleared");
+      setChaosMessage(nextActive ? "Rain is on. Riders travel slower and carry fewer orders." : "Rain cleared");
     } catch {
       try {
         if (nextActive) {
           await applyChaosPreset("monsoon_surge");
-          setChaosMessage("Monsoon surge preset applied");
+          setChaosMessage("Heavy rain and high demand simulated");
         }
       } catch {
-        setChaosMessage("Could not reach chaos endpoint — local state unchanged");
+        setChaosMessage("Could not change the weather. Try again.");
       }
     } finally {
       setChaosBusy(null);
@@ -343,11 +343,11 @@ export function EngineXrayModule() {
       await toggleDisruption({ type: "STOCKOUT", storeId: 0, active: nextActive });
       setChaosMessage(
         nextActive
-          ? "DS-1 Koramangala stock-out engaged — failover & SKU swaps active"
-          : "DS-1 stock-out cleared",
+          ? "DS-1 is out of stock. Checking other stores and replacement items."
+          : "DS-1 has stock again",
       );
     } catch {
-      setChaosMessage("Could not toggle DS-1 stock-out");
+      setChaosMessage("Could not change stock at DS-1");
     } finally {
       setChaosBusy(null);
       setPaused(false);
@@ -365,7 +365,7 @@ export function EngineXrayModule() {
         toggleDisruption({ type: "FLEET_DROP", active: false }),
         applyOverride({ killSwitchToBaseline: false, maxBatchOverride: null }),
       ]);
-      setChaosMessage("Normal operating regime restored");
+      setChaosMessage("Normal conditions restored");
     } catch {
       setChaosMessage("Partial reset completed");
     } finally {
@@ -390,7 +390,7 @@ export function EngineXrayModule() {
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-pulse">
                 <ScanSearch className="h-3.5 w-3.5" aria-hidden="true" />
-                Rapid Flow · Glass-Box Decision Engine
+                How Rapid Flow plans deliveries
               </span>
               <span
                 className={cn(
@@ -406,8 +406,8 @@ export function EngineXrayModule() {
                   active={isLive}
                 />
                 {isBackendSource
-                  ? `Live Engine · ${activeTrace.solver_backend}`
-                  : `Local Twin Trace · ${activeTrace.solver_backend}`}
+                  ? "Live data"
+                  : "Local simulation"}
               </span>
             </div>
 
@@ -415,7 +415,7 @@ export function EngineXrayModule() {
               <span className="inline-flex items-center gap-1.5 text-[12.5px] text-sidebar-ink/75 tabular-nums">
                 <Cpu className="h-3.5 w-3.5 text-pulse" aria-hidden="true" />
                 {activeTrace.clock} · {activeTrace.regime.replace(/_/g, " ")} ·{" "}
-                {activeTrace.active_order_count} active ·{" "}
+                {activeTrace.active_order_count} active orders · Planning time{" "}
                 {activeTrace.solver_latency_ms.toFixed(1)} ms
               </span>
             </div>
@@ -445,8 +445,8 @@ export function EngineXrayModule() {
               {chaosBusy === "rain"
                 ? "Applying..."
                 : activeTrace.is_raining
-                  ? "Monsoon rain: ON"
-                  : "Monsoon rain"}
+                  ? "Stop rain"
+                  : "Simulate rain"}
             </button>
 
             <button
@@ -464,8 +464,8 @@ export function EngineXrayModule() {
               {chaosBusy === "stockout"
                 ? "Applying..."
                 : stockoutActive
-                  ? "DS-1 Stock-out: ON"
-                  : "DS-1 Stock-out"}
+                  ? "Restock DS-1"
+                  : "Simulate empty DS-1"}
             </button>
 
             <button
@@ -475,7 +475,7 @@ export function EngineXrayModule() {
               className="inline-flex items-center gap-1.5 rounded-[10px] border border-sidebar-ink/20 bg-white/5 px-3 py-2 text-[12px] font-medium text-sidebar-ink/90 transition-colors hover:bg-white/15 disabled:opacity-60"
             >
               <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              {chaosBusy === "reset" ? "Resetting..." : "Reset normal"}
+              {chaosBusy === "reset" ? "Resetting..." : "Reset conditions"}
             </button>
           </div>
         </div>
@@ -510,7 +510,7 @@ export function EngineXrayModule() {
               type="button"
               onClick={handleStepBack}
               disabled={history.length <= 1 || historyIndex <= 0}
-              aria-label="Step back one trace snapshot"
+              aria-label="Previous update"
               className="inline-flex h-8 w-8 items-center justify-center rounded-[8px] border border-sidebar-ink/15 bg-white/8 text-sidebar-ink transition-colors hover:bg-white/16 disabled:opacity-35"
             >
               <ChevronLeft className="h-4 w-4" aria-hidden="true" />
@@ -520,7 +520,7 @@ export function EngineXrayModule() {
               type="button"
               onClick={handleStepForward}
               disabled={history.length <= 1 || historyIndex >= history.length - 1}
-              aria-label="Step forward one trace snapshot"
+              aria-label="Next update"
               className="inline-flex h-8 w-8 items-center justify-center rounded-[8px] border border-sidebar-ink/15 bg-white/8 text-sidebar-ink transition-colors hover:bg-white/16 disabled:opacity-35"
             >
               <ChevronRight className="h-4 w-4" aria-hidden="true" />
@@ -542,7 +542,7 @@ export function EngineXrayModule() {
           <div className="flex min-w-[180px] flex-1 items-center gap-2.5">
             <input
               type="range"
-              aria-label="Engine trace tick timeline scrubber"
+              aria-label="Review recent decisions"
               min={0}
               max={Math.max(0, history.length - 1)}
               step={1}
@@ -555,13 +555,13 @@ export function EngineXrayModule() {
               className="h-1.5 flex-1 cursor-pointer appearance-none rounded-full bg-sidebar-ink/25 accent-[#e5ad48]"
             />
             <span className="shrink-0 text-[11.5px] font-medium text-sidebar-ink/80 tabular-nums">
-              {isLive ? "LIVE" : "REPLAY"} · Tick {history.length > 0 ? historyIndex + 1 : 1} /{" "}
+              {isLive ? "LIVE" : "REPLAY"} · Update {history.length > 0 ? historyIndex + 1 : 1} /{" "}
               {Math.max(1, history.length)}
             </span>
           </div>
 
           <span className="hidden text-[11px] text-sidebar-ink/60 tabular-nums sm:inline">
-            Ring buffer: last {MAX_HISTORY} ticks · {POLL_INTERVAL_MS / 1000}s poll
+            Last {MAX_HISTORY} updates · Checks every {POLL_INTERVAL_MS / 1000}s
           </span>
         </div>
       </motion.header>
@@ -609,7 +609,7 @@ export function EngineXrayModule() {
         onInspectStore={(storeId) => viewEntityOnMap({ type: "store", id: storeId })}
       />
 
-      {/* 6. Decision Event Tape + H3 Cell Conditions */}
+      {/* 6. Decision Event Tape + Traffic and demand by area */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 sm:gap-5">
         <div className="lg:col-span-8">
           <DecisionEventTape

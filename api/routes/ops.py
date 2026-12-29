@@ -1493,45 +1493,45 @@ def _build_engine_trace_payload(
     safety_gauges = [
         EngineTraceSafetyGauge(
             id="speed_cap",
-            label="Rider Speed Cap",
+            label="Rider speed",
             current=round(speed_current, 2),
             ceiling=speed_ceiling,
             unit="km/h",
             clamped_mode="RAIN" if params.is_raining else "DRY",
             compliant=speed_current <= speed_ceiling + 1e-6,
             note=(
-                f"Hard {'rain' if params.is_raining else 'dry'} ceiling "
-                f"{speed_ceiling:.0f} km/h enforced below policy layer"
+                f"Speed limit in {'rain' if params.is_raining else 'dry weather'} is "
+                f"{speed_ceiling:.0f} km/h"
             ),
         ),
         EngineTraceSafetyGauge(
             id="batch_cap",
-            label="Micro-Batch Cap",
+            label="Orders per trip",
             current=round(batch_current, 1),
             ceiling=batch_ceiling,
             unit="orders",
             clamped_mode="RAIN" if params.is_raining else "DRY",
             compliant=(batch_current <= batch_ceiling + 1e-6)
             and (params.max_batch_cap <= int(batch_ceiling)),
-            note=f"Effective cap k<={params.max_batch_cap} (legal ceiling k<={int(batch_ceiling)})",
+            note=f"Up to {params.max_batch_cap} orders per rider (maximum allowed {int(batch_ceiling)})",
         ),
         EngineTraceSafetyGauge(
             id="max_consec_work",
-            label="Max Continuous Work",
+            label="Time without a break",
             current=round(max_consec, 2),
             ceiling=float(MAX_CONTINUOUS_WORK_MIN),
             unit="min",
             clamped_mode="ALERT" if max_consec >= MANDATORY_BREAK_TRIGGER_MIN else "NORMAL",
             compliant=max_consec <= float(MAX_CONTINUOUS_WORK_MIN) + 1e-6,
             note=(
-                f"Mandatory {int(MANDATORY_BREAK_MIN)}m break at "
-                f"{int(MANDATORY_BREAK_TRIGGER_MIN)}m; lookahead cap "
-                f"{int(TRIP_SAFETY_LOOKAHEAD_CAP_MIN)}m"
+                f"A {int(MANDATORY_BREAK_MIN)} min break is due after "
+                f"{int(MANDATORY_BREAK_TRIGGER_MIN)} min. Trip check covers "
+                f"{int(TRIP_SAFETY_LOOKAHEAD_CAP_MIN)} min"
             ),
         ),
         EngineTraceSafetyGauge(
             id="frozen_thermal_cap",
-            label="Frozen -18°C Transit Cap",
+            label="Frozen food travel time",
             current=round(max_frozen_transit, 2),
             ceiling=float(FROZEN_MAX_TRANSIT_MIN),
             unit="min",
@@ -1542,7 +1542,7 @@ def _build_engine_trace_payload(
             ),
             compliant=frozen_compliant,
             note=(
-                f"Uninsulated melt cap {FROZEN_MAX_TRANSIT_MIN:.0f} min "
+                f"Without insulation, deliver within {FROZEN_MAX_TRANSIT_MIN:.0f} min "
                 f"({len(frozen_active_orders)} active frozen orders)"
             ),
         ),
@@ -1626,10 +1626,10 @@ def _build_engine_trace_payload(
                 clock=base_clock,
                 type="RAIN_CAP_ENGAGED",
                 severity="warning",
-                title="Rain Safety Cap Engaged",
+                title="Rain limits applied",
                 detail=(
-                    f"Speed clamped to <={cap_val:.1f} km/h (legal {MAX_SPEED_RAIN_KMH:.0f}) "
-                    f"and batch cap k<={params.max_batch_cap}"
+                    f"Speed limited to {cap_val:.1f} km/h (maximum {MAX_SPEED_RAIN_KMH:.0f}) "
+                    f"with an order limit per trip of {params.max_batch_cap}"
                 ),
                 target_type=None,
                 target_id=None,
@@ -1644,7 +1644,7 @@ def _build_engine_trace_payload(
                 clock=base_clock,
                 type="RESCUE_DISPATCHED",
                 severity="critical",
-                title=f"Rescue Dispatched (R-{cmd.incident_rider_id})",
+                title=f"Help sent (R-{cmd.incident_rider_id})",
                 detail=str(cmd.reason or cmd.recovery_action),
                 target_type="rider",
                 target_id=int(cmd.incident_rider_id),
@@ -1661,7 +1661,7 @@ def _build_engine_trace_payload(
                 clock=base_clock,
                 type="BATCH_FORMED",
                 severity="success",
-                title=f"Batch k={batch.batch_size} Formed ({batch.store_code})",
+                title=f"Trip assigned at {batch.store_code} · {batch.batch_size} order{'s' if batch.batch_size != 1 else ''}",
                 detail=(
                     f"{batch.rider_name or f'R-{batch.rider_id}'} assigned "
                     f"{batch.order_ids} (saved {batch.distance_saved_km:.2f} km, "
@@ -1682,8 +1682,8 @@ def _build_engine_trace_payload(
                 clock=_clock_for_sim_min(ev_sim, base_sim, base_clock),
                 type="ORDER_DEFERRED",
                 severity="warning",
-                title=f"Order #{oid} Deferred",
-                detail="Held for next 15s MILP cycle awaiting safety-eligible rider capacity",
+                title=f"Order #{oid} is waiting",
+                detail="No rider can safely take this order yet. Checking again in 15 seconds.",
                 target_type="order",
                 target_id=int(oid),
             )
@@ -1700,7 +1700,7 @@ def _build_engine_trace_payload(
                     clock=_clock_for_sim_min(ev_sim, base_sim, base_clock),
                     type="FAILOVER_TRIGGERED",
                     severity="warning",
-                    title=f"Store Failover (#{rd.order_id} → {rd.selected_store_code})",
+                    title=f"Store changed (#{rd.order_id} → {rd.selected_store_code})",
                     detail=f"Routed from store #{rd.home_store_id} ({rd.reason})",
                     target_type="order",
                     target_id=int(rd.order_id),
@@ -1715,7 +1715,7 @@ def _build_engine_trace_payload(
                     clock=_clock_for_sim_min(ev_sim, base_sim, base_clock),
                     type="SKU_SUBSTITUTED",
                     severity="info",
-                    title=f"O(1) SKU Swap (#{rd.order_id})",
+                    title=f"Item replaced (#{rd.order_id})",
                     detail=f"{first_sub.missing_sku} → {first_sub.substitute_sku}",
                     target_type="order",
                     target_id=int(rd.order_id),
@@ -1732,10 +1732,10 @@ def _build_engine_trace_payload(
                     clock=base_clock,
                     type="THERMAL_CLAMP",
                     severity="critical" if exceeded else "warning",
-                    title=f"Thermal Clamp (#{f_order.order_id})",
+                    title=f"Frozen food time limit (#{f_order.order_id})",
                     detail=(
-                        f"Frozen -18°C transit {est_min:.1f}m vs "
-                        f"{FROZEN_MAX_TRANSIT_MIN:.0f}m uninsulated cap"
+                        f"Frozen food travel time {est_min:.1f}m vs "
+                        f"{FROZEN_MAX_TRANSIT_MIN:.0f} min limit without insulation"
                     ),
                     target_type="order",
                     target_id=int(f_order.order_id),
@@ -1750,9 +1750,9 @@ def _build_engine_trace_payload(
                 clock=base_clock,
                 type="REPOSITION_CMD",
                 severity="info",
-                title=f"Reposition Rider R-{rcmd.rider_id}",
+                title=f"Move rider R-{rcmd.rider_id}",
                 detail=(
-                    f"Target H3 {rcmd.target_h3_cell or 'cluster'} "
+                    f"Destination area {rcmd.target_h3_cell or 'cluster'} "
                     f"(demand score {rcmd.predicted_demand_score:.2f})"
                 ),
                 target_type="rider",
@@ -1798,8 +1798,8 @@ def _build_engine_trace_payload(
                 else "ok"
             ),
             detail=(
-                f"regime={params.regime.value}, rain={params.is_raining}, "
-                f"batch_cap={params.max_batch_cap}"
+                f"{params.regime.value.replace('_', ' ').title()} · {'Rain' if params.is_raining else 'No rain'} · "
+                f"Up to {params.max_batch_cap} orders per trip"
             ),
         ),
         EngineTraceStage(
@@ -1813,7 +1813,7 @@ def _build_engine_trace_payload(
                 if stockout_alert
                 else ("clamped" if failover_count > 0 else "ok")
             ),
-            detail=f"{len(routing_decisions)} traced, {failover_count} failovers",
+            detail=f"{len(routing_decisions)} orders checked, {failover_count} switched stores",
         ),
         EngineTraceStage(
             id="jit_fefo",
@@ -1823,8 +1823,8 @@ def _build_engine_trace_payload(
             items_out=len(fefo_items),
             status="clamped" if frozen_active_orders else "ok",
             detail=(
-                f"{len(fefo_items)} queued picks, {len(frozen_active_orders)} "
-                f"frozen (<={FROZEN_MAX_TRANSIT_MIN:.0f}m)"
+                f"{len(fefo_items)} items to pack, {len(frozen_active_orders)} "
+                f"frozen orders (up to {FROZEN_MAX_TRANSIT_MIN:.0f}m)"
             ),
         ),
         EngineTraceStage(
@@ -1839,8 +1839,8 @@ def _build_engine_trace_payload(
                 else ("clamped" if params.is_raining else "ok")
             ),
             detail=(
-                f"{plan.solver_backend}: {candidate_batch_count} candidates -> "
-                f"{len(batches)} batches ({len(deferred_order_ids)} deferred)"
+                f"{candidate_batch_count} possible trips → "
+                f"{len(batches)} chosen ({len(deferred_order_ids)} orders waiting)"
             ),
         ),
         EngineTraceStage(
@@ -1850,7 +1850,7 @@ def _build_engine_trace_payload(
             items_in=broken_riders + idle_riders,
             items_out=len(rescue_cmds) + len(repo_cmds),
             status="alert" if rescue_cmds else "ok",
-            detail=f"{len(rescue_cmds)} rescues, {len(repo_cmds)} reposition cmds",
+            detail=f"{len(rescue_cmds)} rescues, {len(repo_cmds)} riders asked to move",
         ),
         EngineTraceStage(
             id="dispatch_plan",
@@ -1864,8 +1864,8 @@ def _build_engine_trace_payload(
                 else "ok"
             ),
             detail=(
-                f"{batched_order_count} batched, {singleton_count} solo, "
-                f"{len(deferred_order_ids)} deferred"
+                f"{batched_order_count} orders grouped, {singleton_count} sent separately, "
+                f"{len(deferred_order_ids)} waiting"
             ),
         ),
     ]

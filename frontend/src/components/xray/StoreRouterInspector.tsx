@@ -1,5 +1,7 @@
 "use client";
 
+import { formatReasonLabel } from "./storeReasons";
+
 import * as React from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
@@ -26,12 +28,6 @@ export interface StoreRouterInspectorProps {
 
 function safeNum(v: number, fallback = 0): number {
   return Number.isFinite(v) ? v : fallback;
-}
-
-function formatReasonLabel(raw: string): string {
-  const cleaned = raw.replaceAll("_", " ").trim();
-  if (!cleaned) return "Selected";
-  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
 }
 
 export function StoreRouterInspector({
@@ -69,7 +65,7 @@ export function StoreRouterInspector({
 
   return (
     <section
-      aria-label="Dynamic 5-store router inspector"
+      aria-label="Store comparison"
       className="rounded-[14px] border border-rule-dark bg-panel-dark p-4 shadow-[0_6px_22px_-16px_rgba(25,44,38,0.2)] sm:p-5"
     >
       <div className="mb-3.5 flex flex-wrap items-start justify-between gap-3">
@@ -77,14 +73,14 @@ export function StoreRouterInspector({
           <div className="flex flex-wrap items-center gap-2">
             <GitBranch className="h-4 w-4 text-forest" aria-hidden="true" />
             <h2 className="font-display text-[17px] font-semibold tracking-tight text-surface">
-              Dynamic Store Router Inspector
+              Why this store was chosen
             </h2>
             <span className="inline-flex items-center rounded-full border border-rule-dark bg-[#faf9f4] px-2 py-0.5 text-[11px] font-medium text-soft-dark tabular-nums">
               {decisions.length} routed orders
             </span>
           </div>
           <p className="mt-0.5 text-[12.5px] text-soft-dark">
-            Compare all 5 dark stores side-by-side by travel time, pick queue wait, scarcity penalty, and hysteresis credit.
+            Lower scores are better. The score combines travel, packing delays and low stock. The usual store gets a head start to avoid unnecessary switches.
           </p>
         </div>
 
@@ -100,11 +96,11 @@ export function StoreRouterInspector({
           </span>
           <span className="inline-flex items-center gap-1">
             <span className="h-2.5 w-2.5 rounded-[3px] bg-alarm" aria-hidden="true" />
-            Scarcity
+            Low stock
           </span>
           <span className="inline-flex items-center gap-1">
             <span className="h-2.5 w-2.5 rounded-[3px] bg-ok" aria-hidden="true" />
-            Hysteresis credit
+            Usual store advantage
           </span>
         </div>
       </div>
@@ -113,10 +109,10 @@ export function StoreRouterInspector({
         <div className="flex flex-col items-center justify-center rounded-[12px] border border-dashed border-rule-dark bg-track-dark/60 px-4 py-10 text-center">
           <Store className="h-6 w-6 text-muted-dark" aria-hidden="true" />
           <p className="mt-2 font-display text-[14px] font-semibold text-surface">
-            No store routing traces on this tick
+            No stores were compared in this update
           </p>
           <p className="mt-0.5 text-[12px] text-soft-dark">
-            Trigger a stock-out or wait for the next order batch to inspect live scoring.
+            Wait for new orders or simulate a store running out of stock.
           </p>
         </div>
       ) : (
@@ -169,7 +165,7 @@ export function StoreRouterInspector({
                     <div className="mt-1.5 flex flex-wrap gap-1">
                       {decision.was_failover && (
                         <span className="rounded-full border border-pulse/55 bg-pulse-wash px-1.5 py-0.5 text-[9.5px] font-bold leading-none uppercase tracking-[0.03em] text-amber-text">
-                          Failover
+                          Store changed
                         </span>
                       )}
                       {decision.substitutions.length > 0 && (
@@ -184,7 +180,7 @@ export function StoreRouterInspector({
                       )}
                       {decision.stockout_detected && decision.substitutions.length === 0 && (
                         <span className="rounded-full border border-alarm/45 bg-alarm-wash px-1.5 py-0.5 text-[9.5px] font-bold leading-none uppercase tracking-[0.03em] text-alarm-text">
-                          Stock-out
+                          Out of stock
                         </span>
                       )}
                     </div>
@@ -216,7 +212,7 @@ export function StoreRouterInspector({
                   {activeOrder.bulky_throttled && (
                     <span className="inline-flex items-center gap-1 rounded-full border border-alarm/40 bg-alarm-wash px-2 py-0.5 text-[10.5px] font-semibold text-alarm-text">
                       <Box className="h-3 w-3" aria-hidden="true" />
-                      Bulky throttled
+                      Large items limited
                     </span>
                   )}
                 </div>
@@ -228,17 +224,17 @@ export function StoreRouterInspector({
                     className="inline-flex items-center gap-1 rounded-[8px] border border-forest/25 bg-forest px-2.5 py-1 text-[11.5px] font-medium text-sidebar-ink transition-colors hover:bg-surface"
                   >
                     <MapPin className="h-3 w-3 text-pulse" aria-hidden="true" />
-                    Inspect on Street Map
+                    View on Street Map
                   </button>
                 )}
               </div>
 
-              {/* O(1) SKU Substitution Hop Diagram */}
+              {/* Replacement items Diagram */}
               {activeOrder.substitutions.length > 0 && (
                 <div className="mb-3.5 rounded-[11px] border border-rain/40 bg-rain-wash/35 px-3.5 py-2.5">
                   <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-teal-text">
                     <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
-                    O(1) SKU Substitution Hop
+                    Replacement items
                   </div>
                   <div className="flex flex-wrap items-center gap-2.5">
                     {activeOrder.substitutions.map((sub, idx) => (
@@ -251,7 +247,7 @@ export function StoreRouterInspector({
                         </span>
                         <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-teal-text">
                           <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                          O(1) map
+                          replaced by
                           <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                         </span>
                         <span className="inline-flex items-center gap-1 rounded-[6px] border border-ok/40 bg-ok-wash px-2 py-0.5 font-semibold text-ok-text">
@@ -300,7 +296,7 @@ export function StoreRouterInspector({
                               </span>
                               {cand.store_id === activeOrder.home_store_id && (
                                 <span className="rounded-[4px] bg-mint/70 px-1 py-0.5 text-[9px] font-bold leading-none uppercase text-forest">
-                                  Home
+                                  Usual
                                 </span>
                               )}
                             </div>
@@ -312,12 +308,12 @@ export function StoreRouterInspector({
                           {cand.selected ? (
                             <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-pulse/60 bg-pulse-wash px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-[0.03em] text-amber-text">
                               <Trophy className="h-2.5 w-2.5" aria-hidden="true" />
-                              Winner
+                              Chosen
                             </span>
                           ) : cand.rejected ? (
                             <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-alarm/40 bg-alarm-wash px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-[0.03em] text-alarm-text">
                               <Ban className="h-2.5 w-2.5" aria-hidden="true" />
-                              Rejected
+                              Ruled out
                             </span>
                           ) : (
                             <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-muted-dark/55" aria-hidden="true" />
@@ -338,7 +334,7 @@ export function StoreRouterInspector({
                                     : "text-surface",
                               )}
                             >
-                              {cand.rejected ? "INF" : total.toFixed(1)}
+                              {cand.rejected ? "—" : total.toFixed(1)}
                               {!cand.rejected && (
                                 <span className="ml-0.5 text-[10px] font-normal text-soft-dark">min</span>
                               )}
@@ -346,7 +342,7 @@ export function StoreRouterInspector({
                           </div>
 
                           <div
-                            aria-label={`${cand.store_code} stacked cost breakdown`}
+                            aria-label={`${cand.store_code} score breakdown`}
                             className="mt-1.5 flex h-3 w-full overflow-hidden rounded-full bg-rule-dark/45"
                           >
                             {travelPct > 0 && (
@@ -373,7 +369,7 @@ export function StoreRouterInspector({
                                 animate={{ width: `${Math.min(100, scarcityPct)}%` }}
                                 transition={reduced ? { duration: 0 } : { duration: 0.45, ease: RF_EASE }}
                                 className="h-full bg-alarm"
-                                title={`Scarcity penalty ${scarcity.toFixed(1)} min`}
+                                title={`Low stock ${scarcity.toFixed(1)} min`}
                               />
                             )}
                           </div>
@@ -386,29 +382,29 @@ export function StoreRouterInspector({
                               <span className="h-1.5 w-1.5 rounded-full bg-forest" />
                               Travel ({safeNum(cand.distance_km).toFixed(2)} km)
                             </dt>
-                            <dd className="font-medium text-surface">{travel.toFixed(1)}m</dd>
+                            <dd className="font-medium text-surface">{travel.toFixed(1)} min</dd>
                           </div>
                           <div className="flex items-center justify-between">
                             <dt className="flex items-center gap-1 text-soft-dark">
                               <span className="h-1.5 w-1.5 rounded-full bg-pulse" />
                               Queue wait
                             </dt>
-                            <dd className="font-medium text-surface">{queue.toFixed(1)}m</dd>
+                            <dd className="font-medium text-surface">{queue.toFixed(1)} min</dd>
                           </div>
                           <div className="flex items-center justify-between">
                             <dt className="flex items-center gap-1 text-soft-dark">
                               <span className="h-1.5 w-1.5 rounded-full bg-alarm" />
-                              Scarcity
+                              Low stock
                             </dt>
-                            <dd className="font-medium text-surface">{scarcity.toFixed(1)}m</dd>
+                            <dd className="font-medium text-surface">{scarcity.toFixed(1)} min</dd>
                           </div>
                           <div className="flex items-center justify-between">
                             <dt className="flex items-center gap-1 text-soft-dark">
                               <span className="h-1.5 w-1.5 rounded-full bg-ok" />
-                              Hysteresis
+                              Store advantage
                             </dt>
                             <dd className="font-medium text-ok-text">
-                              {hysteresis > 0 ? `-${hysteresis.toFixed(1)}m` : `${hysteresis.toFixed(1)}m`}
+                              {hysteresis > 0 ? `-${hysteresis.toFixed(1)} min` : `${hysteresis.toFixed(1)} min`}
                             </dd>
                           </div>
                         </dl>

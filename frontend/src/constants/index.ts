@@ -44,7 +44,7 @@ export const OPS_NAV_ITEMS: NavItem[] = [
   {
     id: "engine-xray",
     label: "Engine X-Ray",
-    description: "Live solver, router, safety & Hawkes trace",
+    description: "Rider assignments, store choices, safety and demand",
     group: "INTELLIGENCE",
   },
   {

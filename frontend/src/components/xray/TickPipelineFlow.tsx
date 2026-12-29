@@ -6,7 +6,6 @@ import { useReducedMotion } from "@/hooks/useReducedMotion";
 import {
   Activity,
   AlertTriangle,
-  ArrowRight,
   Camera,
   CheckCircle2,
   CloudRain,
@@ -30,6 +29,22 @@ export interface TickPipelineFlowProps {
   clock: string;
   regime: string;
 }
+
+// The live engine and the local simulation have different planning steps.
+const steps: Record<string, { name: string; result: string }> = {
+  snapshot: { name: "Check orders and riders", result: "Stores checked" },
+  regime_clamp: { name: "Set safety limits", result: "Max orders per trip" },
+  intake_regime: { name: "Check conditions", result: "Active orders" },
+  store_router: { name: "Choose a store", result: "Orders reviewed" },
+  jit_fefo: { name: "Prioritize packing", result: "Items to pack" },
+  jit_picker: { name: "Check order readiness", result: "Ready or nearly ready" },
+  milp_solver: { name: "Group deliveries", result: "Trips planned" },
+  batch_solver: { name: "Group deliveries", result: "Trips planned" },
+  safety_guard: { name: "Check safety", result: "Trips checked" },
+  hawkes_reposition: { name: "Plan rider coverage", result: "Idle or moving riders" },
+  rescue_reposition: { name: "Send rider support", result: "Rider instructions" },
+  dispatch_plan: { name: "Finalize trips", result: "Orders assigned" },
+};
 
 function getStageIcon(id: string, index: number, isRaining: boolean) {
   const key = id.toLowerCase();
@@ -57,7 +72,7 @@ const STATUS_META: Record<
   }
 > = {
   ok: {
-    label: "Nominal",
+    label: "Normal",
     cardClass: "border-rule-dark bg-[#faf9f4] hover:border-ok/60",
     activeRingClass: "border-ok ring-2 ring-ok/25 bg-[#faf9f4]",
     badgeClass: "bg-ok-wash text-ok-text border-ok/35",
@@ -66,7 +81,7 @@ const STATUS_META: Record<
     Icon: CheckCircle2,
   },
   clamped: {
-    label: "Clamped",
+    label: "Adjusted",
     cardClass: "border-rain/45 bg-rain-wash/35 hover:border-rain",
     activeRingClass: "border-rain ring-2 ring-rain/30 bg-rain-wash/45",
     badgeClass: "bg-rain-wash text-teal-text border-rain/40",
@@ -131,7 +146,7 @@ export function TickPipelineFlow({
 
   return (
     <section
-      aria-label="7-stage engine execution pipeline"
+      aria-label="Delivery planning steps"
       className="rounded-[14px] border border-rule-dark bg-panel-dark p-4 shadow-[0_6px_22px_-16px_rgba(25,44,38,0.2)] sm:p-5"
     >
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -139,14 +154,14 @@ export function TickPipelineFlow({
           <div className="flex flex-wrap items-center gap-2">
             <Activity className="h-4 w-4 text-forest" aria-hidden="true" />
             <h2 className="font-display text-[17px] font-semibold tracking-tight text-surface">
-              Tick Execution Pipeline
+              How decisions are made
             </h2>
             <span className="inline-flex items-center rounded-full border border-rule-dark bg-[#faf9f4] px-2 py-0.5 text-[11px] font-medium text-soft-dark tabular-nums">
-              {stages.length} stages · {totalLatencyMs.toFixed(1)} ms
+              {stages.length} steps · {totalLatencyMs.toFixed(1)} ms
             </span>
           </div>
           <p className="mt-0.5 text-[12.5px] text-soft-dark">
-            Click any stage to inspect transformation counts, latency share, and live guard notes at{" "}
+            Select a step to see what happened and how long it took at{" "}
             <span className="font-medium text-surface tabular-nums">{clock}</span>.
           </p>
         </div>
@@ -154,12 +169,12 @@ export function TickPipelineFlow({
         <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium">
           <span className="inline-flex items-center gap-1.5 rounded-full border border-rule-dark bg-[#faf9f4] px-2.5 py-1 text-surface">
             <span className="h-1.5 w-1.5 rounded-full bg-pulse" aria-hidden="true" />
-            <span className="uppercase tracking-[0.04em]">{solverBackend}</span>
+            <span className="uppercase tracking-[0.04em]"><span title={solverBackend}>{solverBackend.includes("LOCAL") ? "Local plan" : "Route planner"}</span></span>
           </span>
           {clampedCount > 0 && (
             <span className="inline-flex items-center gap-1 rounded-full border border-rain/40 bg-rain-wash px-2.5 py-1 text-teal-text tabular-nums">
               <CloudRain className="h-3 w-3" aria-hidden="true" />
-              {clampedCount} clamped
+              {clampedCount} adjusted
             </span>
           )}
           {alertCount > 0 && (
@@ -350,14 +365,12 @@ export function TickPipelineFlow({
                   </div>
 
                   <p className="mt-2.5 line-clamp-2 min-h-[2.25rem] font-display text-[12.5px] leading-snug font-semibold text-surface">
-                    {stage.label}
+                    <span title={stage.label}>{steps[stage.id]?.name ?? stage.label}</span>
                   </p>
 
                   <div className="mt-2.5 flex items-center justify-between gap-1.5 text-[11px] tabular-nums">
                     <span className="inline-flex items-center gap-1 rounded-[6px] border border-rule-dark/70 bg-panel-dark px-1.5 py-0.5 font-medium text-surface">
-                      <span>{safeNum(stage.items_in)}</span>
-                      <ArrowRight className="h-2.5 w-2.5 text-muted-dark" aria-hidden="true" />
-                      <span>{safeNum(stage.items_out)}</span>
+                      {steps[stage.id]?.result ?? "Results"} · {safeNum(stage.items_out)}
                     </span>
                     <span className="font-semibold text-soft-dark">
                       {latency.toFixed(latency >= 10 ? 0 : 1)} ms
@@ -395,11 +408,11 @@ export function TickPipelineFlow({
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-display text-[11px] font-semibold uppercase tracking-[0.08em] text-pulse tabular-nums">
-                    Stage {String(activeStageIndex + 1).padStart(2, "0")} / {String(stages.length).padStart(2, "0")}
+                    Step {String(activeStageIndex + 1).padStart(2, "0")} / {String(stages.length).padStart(2, "0")}
                   </span>
                   <span className="text-sidebar-ink/35">·</span>
                   <h3 className="font-display text-[14.5px] font-semibold text-sidebar-ink">
-                    {activeStage.label}
+                    <span title={activeStage.label}>{steps[activeStage.id]?.name ?? activeStage.label}</span>
                   </h3>
                   <span
                     className={cn(
@@ -411,7 +424,7 @@ export function TickPipelineFlow({
                           : "border-alarm/55 bg-alarm/25 text-[#f2ded9]",
                     )}
                   >
-                    {STATUS_META[activeStage.status]?.label ?? "Nominal"}
+                    {STATUS_META[activeStage.status]?.label ?? "Normal"}
                   </span>
                 </div>
                 <p className="mt-1.5 max-w-[78ch] text-[13px] leading-relaxed text-sidebar-ink/85">
@@ -423,7 +436,7 @@ export function TickPipelineFlow({
                 <div className="flex items-center gap-3 rounded-[9px] border border-sidebar-ink/15 bg-white/5 px-3 py-1.5 text-[12px] tabular-nums">
                   <div>
                     <div className="text-[10px] uppercase tracking-[0.05em] text-sidebar-ink/60">
-                      Flow
+                      In → out
                     </div>
                     <div className="font-semibold text-sidebar-ink">
                       {safeNum(activeStage.items_in)} → {safeNum(activeStage.items_out)}
@@ -432,7 +445,7 @@ export function TickPipelineFlow({
                   <div className="h-6 w-px bg-sidebar-ink/15" aria-hidden="true" />
                   <div>
                     <div className="text-[10px] uppercase tracking-[0.05em] text-sidebar-ink/60">
-                      Latency
+                      Time taken
                     </div>
                     <div className="font-semibold text-pulse">
                       {safeNum(activeStage.latency_ms).toFixed(1)} ms
@@ -441,7 +454,7 @@ export function TickPipelineFlow({
                   <div className="h-6 w-px bg-sidebar-ink/15" aria-hidden="true" />
                   <div>
                     <div className="text-[10px] uppercase tracking-[0.05em] text-sidebar-ink/60">
-                      Share
+                      % of total time
                     </div>
                     <div className="font-semibold text-sidebar-ink">
                       {Math.round(
@@ -457,7 +470,7 @@ export function TickPipelineFlow({
                     setSelectedId(null);
                     setUserDismissed(true);
                   }}
-                  aria-label="Collapse stage details"
+                  aria-label="Close step details"
                   className="inline-flex h-8 w-8 items-center justify-center rounded-[8px] border border-sidebar-ink/15 bg-white/5 text-sidebar-ink/75 transition-colors hover:bg-white/12 hover:text-sidebar-ink"
                 >
                   <X className="h-4 w-4" aria-hidden="true" />

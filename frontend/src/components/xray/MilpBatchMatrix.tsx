@@ -74,15 +74,15 @@ export function MilpBatchMatrix({
   );
 
   const filterTabs: Array<{ id: BatchFilter; label: string; count: number }> = [
-    { id: "all", label: "All plans", count: batches.length },
-    { id: "multi", label: "Multi-order", count: multiCount },
-    { id: "singleton", label: "Singletons", count: singleCardCount },
-    { id: "lookahead", label: "Lookahead", count: lookaheadCount },
+    { id: "all", label: "All trips", count: batches.length },
+    { id: "multi", label: "Grouped orders", count: multiCount },
+    { id: "singleton", label: "Single orders", count: singleCardCount },
+    { id: "lookahead", label: "Already on route", count: lookaheadCount },
   ];
 
   return (
     <section
-      aria-label="MILP batch assignment matrix"
+      aria-label="Rider assignments"
       className="rounded-[14px] border border-rule-dark bg-panel-dark p-4 shadow-[0_6px_22px_-16px_rgba(25,44,38,0.2)] sm:p-5"
     >
       {/* Header + solver metadata bar */}
@@ -91,25 +91,25 @@ export function MilpBatchMatrix({
           <div className="flex flex-wrap items-center gap-2">
             <Layers className="h-4 w-4 text-forest" aria-hidden="true" />
             <h2 className="font-display text-[17px] font-semibold tracking-tight text-surface">
-              MILP Micro-Batch Matrix
+              Which rider takes each order
             </h2>
             <span className="inline-flex items-center gap-1.5 rounded-full bg-forest px-2.5 py-0.5 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-sidebar-ink">
               <Cpu className="h-3 w-3 text-pulse" aria-hidden="true" />
-              {solverBackend}
+              <span title={solverBackend}>Route planner</span>
             </span>
             <span className="inline-flex items-center rounded-full border border-rule-dark bg-[#faf9f4] px-2 py-0.5 text-[11px] font-medium text-soft-dark tabular-nums">
-              Cap {maxBatchCap}×{isRaining ? " · rain clamped" : ""}
+              Up to {maxBatchCap} orders per trip{isRaining ? " · rain limit" : ""}
             </span>
           </div>
           <p className="mt-0.5 text-[12.5px] text-soft-dark">
-            Orders grouped into directional micro-batches and matched to riders to minimize cost and dead km.
+            Riders can deliver nearby orders on one trip to reduce cost and travel without an order.
           </p>
         </div>
 
         {/* Filter pills */}
         <div
           role="tablist"
-          aria-label="Filter batch assignments"
+          aria-label="Filter trips"
           className="flex flex-wrap items-center gap-1 rounded-[10px] border border-rule-dark bg-graphite p-1"
         >
           {filterTabs.map((tab) => {
@@ -147,16 +147,16 @@ export function MilpBatchMatrix({
       {/* Crisp KPI Summary Bar */}
       <div className="mb-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
         {[
-          { label: "Solver Latency", value: `${safeNum(solverLatencyMs).toFixed(1)} ms`, tone: "text-surface" },
-          { label: "Candidate Batches", value: String(safeNum(candidateBatchCount)), tone: "text-surface" },
-          { label: "Batched Orders", value: String(safeNum(batchedOrderCount)), tone: "text-amber-text" },
-          { label: "Singletons", value: String(safeNum(singletonCount)), tone: "text-soft-dark" },
+          { label: "Planning time", value: `${safeNum(solverLatencyMs).toFixed(1)} ms`, tone: "text-surface" },
+          { label: "Trips considered", value: String(safeNum(candidateBatchCount)), tone: "text-surface" },
+          { label: "Grouped orders", value: String(safeNum(batchedOrderCount)), tone: "text-amber-text" },
+          { label: "Single orders", value: String(safeNum(singletonCount)), tone: "text-soft-dark" },
           {
-            label: "Deferred",
+            label: "Waiting",
             value: String(deferredOrderIds.length),
             tone: deferredOrderIds.length > 0 ? "text-alarm-text" : "text-ok-text",
           },
-          { label: "Distance Saved", value: `${totalKmSaved.toFixed(2)} km`, tone: "text-teal-text" },
+          { label: "Distance saved", value: `${totalKmSaved.toFixed(2)} km`, tone: "text-teal-text" },
         ].map((stat) => (
           <div
             key={stat.label}
@@ -177,10 +177,10 @@ export function MilpBatchMatrix({
         <div className="flex flex-col items-center justify-center rounded-[12px] border border-dashed border-rule-dark bg-track-dark/60 px-4 py-10 text-center">
           <Package className="h-6 w-6 text-muted-dark" aria-hidden="true" />
           <p className="mt-2 font-display text-[14px] font-semibold text-surface">
-            No {filter === "all" ? "active" : filter} batch assignments on this tick
+            No matching trips in this update
           </p>
           <p className="mt-0.5 text-[12px] text-soft-dark">
-            Try switching filters or advancing the live engine clock.
+            Try another filter or wait for the next update.
           </p>
         </div>
       ) : (
@@ -219,12 +219,12 @@ export function MilpBatchMatrix({
                             : "border-rule-dark bg-panel-dark text-soft-dark",
                         )}
                       >
-                        {batch.batch_size}× {isMulti ? "BATCH" : "SINGLE"}
+                        {batch.batch_size} {isMulti ? "orders" : "order"}
                       </span>
                       {batch.is_enroute_lookahead && (
                         <span className="inline-flex items-center gap-1 rounded-full border border-rain/40 bg-rain-wash px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.03em] text-teal-text">
                           <Radar className="h-2.5 w-2.5" aria-hidden="true" />
-                          En-route
+                          On the way
                         </span>
                       )}
                     </div>
@@ -242,7 +242,7 @@ export function MilpBatchMatrix({
                     {/* Orders column */}
                     <div className="min-w-0">
                       <div className="mb-1 text-[9.5px] font-semibold uppercase tracking-[0.06em] text-muted-dark">
-                        Stop Order
+                        Delivery sequence
                       </div>
                       <div className="flex flex-wrap items-center gap-1">
                         {stopSeq.map((oid, idx) => (
@@ -298,7 +298,7 @@ export function MilpBatchMatrix({
                     )}
                     <span className="inline-flex items-center gap-1 rounded-full border border-rule-dark/80 bg-panel-dark px-2 py-0.5 font-medium text-soft-dark">
                       <Compass className="h-2.5 w-2.5" aria-hidden="true" />
-                      {safeNum(batch.bearing_spread_deg).toFixed(0)}° cone
+                      {safeNum(batch.bearing_spread_deg).toFixed(0)}° route spread
                     </span>
                     <span className="ml-auto inline-flex items-center gap-1 font-semibold text-surface">
                       cost {safeNum(batch.dispatch_cost).toFixed(1)}
@@ -317,12 +317,12 @@ export function MilpBatchMatrix({
           {deferredOrderIds.length > 0 ? (
             <>
               <Clock className="h-3.5 w-3.5 text-alarm-text" aria-hidden="true" />
-              Deferred to next tick ({deferredOrderIds.length}):
+              Waiting for the next update ({deferredOrderIds.length}):
             </>
           ) : (
             <>
               <CheckCircle2 className="h-3.5 w-3.5 text-ok-text" aria-hidden="true" />
-              Deferred queue clear — all eligible orders assigned this tick
+              All ready orders have a rider
             </>
           )}
         </span>

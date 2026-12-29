@@ -222,7 +222,7 @@ function HawkesStoreCard({
             viewBox={`0 0 ${SVG_W} ${SVG_H}`}
             className="block w-full select-none"
             role="img"
-            aria-label={`${store.store_code} Hawkes intensity curve from minus 30 to plus 30 minutes`}
+            aria-label={`${store.store_code} orders per minute, past and next 30 minutes`}
           >
             <defs>
               <linearGradient id={`${gradId}-fill`} x1="0" x2="0" y1="0" y2="1">
@@ -356,8 +356,8 @@ function HawkesStoreCard({
 
           {hoverPoint && (
             <div className="pointer-events-none absolute top-1.5 right-1.5 rounded-[5px] border border-rule-dark bg-[#faf9f4]/95 px-1.5 py-0.5 text-[9.5px] font-semibold text-surface tabular-nums shadow-sm">
-              t={hoverPoint.t_min >= 0 ? `+${Math.round(hoverPoint.t_min)}` : Math.round(hoverPoint.t_min)}m · λ{" "}
-              {hoverPoint.lambda.toFixed(2)}/m
+              {hoverPoint.t_min >= 0 ? `+${Math.round(hoverPoint.t_min)}` : Math.round(hoverPoint.t_min)} min ·{" "}
+              {hoverPoint.lambda.toFixed(2)}/min
             </div>
           )}
         </div>
@@ -366,7 +366,7 @@ function HawkesStoreCard({
         <div className="mt-2.5 grid grid-cols-2 gap-2 text-[11px] tabular-nums">
           <div className="rounded-[8px] border border-rule-dark/65 bg-panel-dark px-2 py-1.5">
             <div className="text-[9.5px] font-medium uppercase tracking-[0.04em] text-muted-dark">
-              30m Exp
+              Next 30 min
             </div>
             <div className="font-display text-[15px] font-semibold text-surface">
               {Number.isFinite(store.expected_orders_30m)
@@ -376,11 +376,11 @@ function HawkesStoreCard({
           </div>
           <div className="rounded-[8px] border border-rule-dark/65 bg-panel-dark px-2 py-1.5">
             <div className="text-[9.5px] font-medium uppercase tracking-[0.04em] text-muted-dark">
-              Peak λ
+              Peak orders/min
             </div>
             <div className="font-display text-[15px] font-semibold text-surface">
               {Number.isFinite(store.peak_rate_per_min)
-                ? `${store.peak_rate_per_min.toFixed(2)}/m`
+                ? `${store.peak_rate_per_min.toFixed(2)}/min`
                 : "--"}
             </div>
           </div>
@@ -391,10 +391,10 @@ function HawkesStoreCard({
           <div className="flex items-center justify-between text-[11px] tabular-nums">
             <span className="inline-flex items-center gap-1 font-medium text-soft-dark">
               <Users className="h-3 w-3" aria-hidden="true" />
-              Pickers
+              Pickers now / needed
             </span>
             <span className="font-semibold text-surface">
-              {store.current_pickers} / {store.required_pickers} req
+              {store.current_pickers} / {store.required_pickers}
             </span>
           </div>
           <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-rule-dark/45">
@@ -415,7 +415,7 @@ function HawkesStoreCard({
       {/* Advisory + Flex picker trigger */}
       <div className="mt-2.5 flex flex-col gap-2 border-t border-rule-dark/60 pt-2">
         <p className="line-clamp-2 text-[11px] leading-snug text-soft-dark">
-          {store.advisory}
+          {store.advisory.replace("Add +", "Add ").replace("Flex Picker", "extra picker")}
         </p>
 
         {store.recommended_flex_pickers > 0 ? (
@@ -432,19 +432,19 @@ function HawkesStoreCard({
             {queuedFlex ? (
               <>
                 <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                Flex +{store.recommended_flex_pickers} queued (advisory)
+                Suggested +{store.recommended_flex_pickers} staff
               </>
             ) : (
               <>
                 <Plus className="h-3.5 w-3.5 text-pulse" aria-hidden="true" />
-                +{store.recommended_flex_pickers} flex picker
+                +{store.recommended_flex_pickers} extra picker{store.recommended_flex_pickers === 1 ? "" : "s"}
               </>
             )}
           </button>
         ) : (
           <div className="inline-flex items-center justify-center gap-1 rounded-[8px] border border-rule-dark/60 bg-track-dark/60 px-2.5 py-1.5 text-[11px] font-medium text-soft-dark">
             <Check className="h-3 w-3 text-ok-text" aria-hidden="true" />
-            Staffing balanced
+            Enough staff
           </div>
         )}
       </div>
@@ -469,7 +469,7 @@ export function HawkesBurstChart({
 
   return (
     <section
-      aria-label="Hawkes self-exciting burst intensity forecast"
+      aria-label="Expected orders by store"
       className="rounded-[14px] border border-rule-dark bg-panel-dark p-4 shadow-[0_6px_22px_-16px_rgba(25,44,38,0.2)] sm:p-5"
     >
       <div className="mb-3.5 flex flex-wrap items-start justify-between gap-2.5">
@@ -477,26 +477,26 @@ export function HawkesBurstChart({
           <div className="flex flex-wrap items-center gap-2">
             <TrendingUp className="h-4 w-4 text-forest" aria-hidden="true" />
             <h2 className="font-display text-[17px] font-semibold tracking-tight text-surface">
-              Hawkes Burst Forecast (λ(t))
+              Orders expected in the next 30 minutes
             </h2>
             <span className="inline-flex items-center rounded-full border border-rule-dark bg-[#faf9f4] px-2 py-0.5 text-[11px] font-medium text-soft-dark tabular-nums">
-              {totalExpected.toFixed(0)} expected orders / 30m
+              {totalExpected.toFixed(0)} orders expected
             </span>
             {isRaining && (
               <span className="inline-flex items-center rounded-full border border-rain/40 bg-rain-wash px-2 py-0.5 text-[11px] font-semibold text-teal-text">
-                Rain amplification active
+                Rain increases expected demand
               </span>
             )}
           </div>
           <p className="mt-0.5 text-[12.5px] text-soft-dark">
-            Exponential self-exciting arrival intensity across DS-1 through DS-5 — dashed line marks live tick, shaded zone projects +30 min.
+            Each chart shows orders per minute. The dashed line marks now. The shaded area shows the next 30 minutes.
           </p>
         </div>
 
         {totalFlex > 0 && (
           <span className="inline-flex items-center gap-1.5 rounded-full border border-pulse/55 bg-pulse-wash px-2.5 py-1 text-[11.5px] font-semibold text-amber-text tabular-nums">
             <Users className="h-3.5 w-3.5" aria-hidden="true" />
-            +{totalFlex} flex picker{totalFlex > 1 ? "s" : ""} recommended
+            +{totalFlex} extra picker{totalFlex > 1 ? "s" : ""} recommended
           </span>
         )}
       </div>

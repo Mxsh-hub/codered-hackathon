@@ -48,7 +48,7 @@ const TICK_FRACTIONS = [0, 0.25, 0.5, 0.75, 1];
 function getGaugeTone(gauge: EngineTraceSafetyGauge) {
   if (!gauge.compliant) {
     return {
-      pill: "BREACH",
+      pill: "OVER LIMIT",
       stroke: "#bf6852",
       needle: "#8c3d29",
       trackTint: "rgba(191,104,82,0.16)",
@@ -60,7 +60,7 @@ function getGaugeTone(gauge: EngineTraceSafetyGauge) {
   }
   if (gauge.clamped_mode === "RAIN") {
     return {
-      pill: "RAIN CLAMPED",
+      pill: "RAIN LIMIT",
       stroke: "#477d85",
       needle: "#2c5b62",
       trackTint: "rgba(71,125,133,0.16)",
@@ -83,7 +83,7 @@ function getGaugeTone(gauge: EngineTraceSafetyGauge) {
     };
   }
   return {
-    pill: "COMPLIANT",
+    pill: "OK",
     stroke: "#718f70",
     needle: "#192c26",
     trackTint: "rgba(113,143,112,0.16)",
@@ -248,7 +248,7 @@ function SpeedometerGaugeCard({ gauge }: { gauge: EngineTraceSafetyGauge }) {
           </div>
           <div className="mt-1.5 flex items-center justify-between px-2 text-[10px] font-medium text-muted-dark">
             <span>0</span>
-            <span>{Math.min(999, Math.round(rawPct))}% of ceiling</span>
+            <span>{Math.min(999, Math.round(rawPct))}% of limit</span>
             <span>max {ceilingText}</span>
           </div>
         </div>
@@ -270,14 +270,14 @@ export function SafetyGuardrailStrip({
 
   return (
     <section
-      aria-label="Safety guardrail speedometer strip"
+      aria-label="Safety limits"
       className="rounded-[14px] border border-rule-dark bg-panel-dark p-4 shadow-[0_6px_22px_-16px_rgba(25,44,38,0.2)] sm:p-5"
     >
       <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <ShieldCheck className="h-4 w-4 text-forest" aria-hidden="true" />
           <h2 className="font-display text-[17px] font-semibold tracking-tight text-surface">
-            Hard Safety Guardrails
+            Safety checks
           </h2>
           <motion.span
             key={allCompliant ? (isRaining ? "rain" : "ok") : "breach"}
@@ -296,23 +296,23 @@ export function SafetyGuardrailStrip({
             {!allCompliant ? (
               <>
                 <AlertTriangle className="h-3 w-3" aria-hidden="true" />
-                Violation detected
+                Limit exceeded
               </>
             ) : isRaining ? (
               <>
                 <CloudRain className="h-3 w-3" aria-hidden="true" />
-                Monsoon safety clamp active
+                Rain limits in effect
               </>
             ) : (
               <>
                 <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                All ceilings enforced
+                Within limits
               </>
             )}
           </motion.span>
         </div>
         <span className="text-[12px] text-soft-dark">
-          Speed, micro-batch, fatigue &amp; thermal constraints verified per tick
+          Each update checks rider speed, orders per trip, time without a break and frozen food delivery time.
         </span>
       </div>
 

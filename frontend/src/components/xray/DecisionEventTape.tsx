@@ -1,5 +1,7 @@
 "use client";
 
+import { formatReasonLabel } from "./storeReasons";
+
 import * as React from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
@@ -40,14 +42,14 @@ const EVENT_META: Record<
     Icon: typeof Layers;
   }
 > = {
-  BATCH_FORMED: { label: "Batch", Icon: Layers },
-  ORDER_DEFERRED: { label: "Deferred", Icon: Clock },
-  FAILOVER_TRIGGERED: { label: "Failover", Icon: GitBranch },
-  SKU_SUBSTITUTED: { label: "SKU Swap", Icon: ArrowLeftRight },
+  BATCH_FORMED: { label: "Trip", Icon: Layers },
+  ORDER_DEFERRED: { label: "Waiting", Icon: Clock },
+  FAILOVER_TRIGGERED: { label: "Store change", Icon: GitBranch },
+  SKU_SUBSTITUTED: { label: "Item replaced", Icon: ArrowLeftRight },
   RESCUE_DISPATCHED: { label: "Rescue", Icon: LifeBuoy },
-  RAIN_CAP_ENGAGED: { label: "Rain Cap", Icon: CloudRain },
-  REPOSITION_CMD: { label: "H3 Reposition", Icon: Navigation },
-  THERMAL_CLAMP: { label: "Thermal Clamp", Icon: ThermometerSnowflake },
+  RAIN_CAP_ENGAGED: { label: "Rain limits", Icon: CloudRain },
+  REPOSITION_CMD: { label: "Rider moved", Icon: Navigation },
+  THERMAL_CLAMP: { label: "Frozen food", Icon: ThermometerSnowflake },
 };
 
 const SEVERITY_STYLE: Record<
@@ -112,15 +114,15 @@ export function DecisionEventTape({
 
   const tabs: Array<{ id: EventFilter; label: string }> = [
     { id: "all", label: "All" },
-    { id: "batches", label: "Batches" },
-    { id: "failovers", label: "Failovers" },
+    { id: "batches", label: "Trips" },
+    { id: "failovers", label: "Store changes" },
     { id: "safety", label: "Safety" },
     { id: "rescue", label: "Rescue" },
   ];
 
   return (
     <section
-      aria-label="Chronological decision event tape"
+      aria-label="Recent decisions"
       className="flex h-full flex-col rounded-[14px] border border-rule-dark bg-panel-dark p-4 shadow-[0_6px_22px_-16px_rgba(25,44,38,0.2)] sm:p-5"
     >
       <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2.5">
@@ -128,11 +130,11 @@ export function DecisionEventTape({
           <div className="flex items-center gap-2">
             <History className="h-4 w-4 text-forest" aria-hidden="true" />
             <h2 className="font-display text-[17px] font-semibold tracking-tight text-surface">
-              Decision Event Tape
+              Recent decisions
             </h2>
           </div>
           <p className="mt-0.5 text-[12px] text-soft-dark">
-            Select a decision card to see its rider, order, or store on Street Map.
+            Select a decision to see the rider, order or store on Street Map.
           </p>
         </div>
 
@@ -177,10 +179,10 @@ export function DecisionEventTape({
         <div className="flex flex-1 flex-col items-center justify-center rounded-[12px] border border-dashed border-rule-dark bg-track-dark/60 px-4 py-10 text-center">
           <History className="h-5 w-5 text-muted-dark" aria-hidden="true" />
           <p className="mt-2 font-display text-[13.5px] font-semibold text-surface">
-            No {filter === "all" ? "" : `${filter} `}decisions captured on this tick
+            No matching decisions in this update
           </p>
           <p className="mt-0.5 text-[12px] text-soft-dark">
-            Flip rain or stock-out above to watch live engine reactions stream in.
+            Simulate rain or an empty store to see how deliveries change.
           </p>
         </div>
       ) : (
@@ -224,18 +226,20 @@ export function DecisionEventTape({
                         </span>
                       </div>
                       <span className="text-[11px] font-medium text-muted-dark tabular-nums">
-                        {ev.clock} · t={Number.isFinite(ev.sim_min) ? ev.sim_min.toFixed(1) : "0.0"}m
+                        {ev.clock} · Minute {Number.isFinite(ev.sim_min) ? ev.sim_min.toFixed(1) : "0.0"}
                       </span>
                     </div>
 
                     <p className="mt-1 text-[12px] leading-snug text-soft-dark">
-                      {ev.detail}
+                      {ev.type === "FAILOVER_TRIGGERED"
+                        ? ev.detail.replace(/\(([a-z0-9_]+)\)/, (_, reason) => "(" + formatReasonLabel(reason) + ")")
+                        : ev.detail}
                     </p>
 
                     {hasTarget && ev.target_type && ev.target_id !== null && (
                       <div className="mt-1.5 inline-flex items-center gap-1 rounded-[6px] border border-rule-dark bg-panel-dark px-2 py-0.5 text-[10.5px] font-semibold text-forest transition-colors group-hover:border-forest group-hover:bg-forest group-hover:text-sidebar-ink">
                         <MapPin className="h-2.5 w-2.5" aria-hidden="true" />
-                        Inspect {ev.target_type} #{ev.target_id} on Street Map
+                        View {ev.target_type} #{ev.target_id} on Street Map
                       </div>
                     )}
                   </div>

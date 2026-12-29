@@ -687,31 +687,31 @@ function buildSafetyGauges(
   const gauges: EngineTraceSafetyGauge[] = [
     {
       id: "speed_cap",
-      label: "Fleet Speed Ceiling",
+      label: "Rider speed",
       current: round(currentSpeed, 1),
       ceiling: speedCeiling,
       unit: "km/h",
       clamped_mode: !speedCompliant ? "ALERT" : isRaining ? "RAIN" : "DRY",
       compliant: speedCompliant,
       note: isRaining
-        ? `Monsoon cap engaged (${round(roadSpeedKmh, 1)} km/h operating / ${speedCeiling} km/h hard ceiling)`
-        : `Dry corridor ceiling (${round(roadSpeedKmh, 1)} km/h operating / ${speedCeiling} km/h hard ceiling)`,
+        ? `Rain speed limit (${round(roadSpeedKmh, 1)} km/h operating / ${speedCeiling} km/h limit)`
+        : `Dry weather speed limit (${round(roadSpeedKmh, 1)} km/h operating / ${speedCeiling} km/h limit)`,
     },
     {
       id: "batch_cap",
-      label: "Micro-Batch Size Cap",
+      label: "Orders per trip",
       current: currentMaxBatch,
       ceiling: batchCeiling,
       unit: "orders",
       clamped_mode: !batchCompliant ? "ALERT" : isRaining ? "RAIN" : "DRY",
       compliant: batchCompliant,
       note: isRaining
-        ? `Rain mode clamps max batch to ${MAX_BATCH_RAIN} orders/rider`
-        : `Dry mode allows up to ${MAX_BATCH_DRY} orders/rider`,
+        ? `In rain, riders can take up to ${MAX_BATCH_RAIN} orders per trip`
+        : `In dry weather, riders can take up to ${MAX_BATCH_DRY} orders per trip`,
     },
     {
       id: "max_consec_work",
-      label: "Consecutive Work Limit",
+      label: "Time without a break",
       current: round(currentMaxConsecWork, 1),
       ceiling: MAX_CONSEC_WORK_MIN,
       unit: "min",
@@ -719,12 +719,12 @@ function buildSafetyGauges(
       compliant: workCompliant,
       note:
         currentMaxConsecWork >= 90
-          ? "Approaching mandatory 15 min break trigger (90 min threshold)"
-          : "All active riders inside continuous work-hour safety budget",
+          ? "A 15 min break is due after 90 min"
+          : "All riders are within the work limit",
     },
     {
       id: "frozen_thermal_cap",
-      label: "Frozen Thermal Cap",
+      label: "Frozen food travel time",
       current: round(maxFrozenTransitMin, 1),
       ceiling: FROZEN_THERMAL_CAP_MIN,
       unit: "min",
@@ -736,8 +736,8 @@ function buildSafetyGauges(
       compliant: thermalCompliant,
       note:
         frozenOrders.length > 0
-          ? `${frozenOrders.length} active FROZEN_MINUS18C order(s) checked against 8.0 min uninsulated melt cap`
-          : "No active FROZEN_MINUS18C orders; uninsulated melt guard armed at 8.0 min",
+          ? `${frozenOrders.length} frozen orders checked against the 8 min limit`
+          : "No frozen orders. Deliver within 8 min without insulation.",
     },
   ];
 
@@ -1010,8 +1010,8 @@ function buildEvents(
       clock,
       type: "RAIN_CAP_ENGAGED",
       severity: "warning",
-      title: "Monsoon speed & batch caps engaged",
-      detail: `Fleet clamped to ${round(roadSpeedKmh, 1)} km/h (ceiling ${MAX_SPEED_RAIN_KMH} km/h) and max batch ${MAX_BATCH_RAIN}.`,
+      title: "Rain limits applied",
+      detail: `Speed limited to ${round(roadSpeedKmh, 1)} km/h (limit ${MAX_SPEED_RAIN_KMH} km/h) and orders per trip limited to ${MAX_BATCH_RAIN}.`,
       target_type: null,
       target_id: null,
     });
@@ -1024,7 +1024,7 @@ function buildEvents(
       clock,
       type: "BATCH_FORMED",
       severity: "success",
-      title: `${batch.rider_name} assigned ${batch.batch_size}-order micro-batch`,
+      title: `${batch.rider_name} assigned ${batch.batch_size}-order trip`,
       detail: `${batch.store_code} stops [${batch.route_stop_order_ids.join(" → ")}], saved ${batch.distance_saved_km} km, spread ${batch.bearing_spread_deg}°.`,
       target_type: "rider",
       target_id: batch.rider_id,
@@ -1038,8 +1038,8 @@ function buildEvents(
       clock,
       type: "ORDER_DEFERRED",
       severity: "warning",
-      title: `${deferredOrderIds.length} packed order(s) deferred to next tick`,
-      detail: `Awaiting safety-eligible rider slot: [${deferredOrderIds.slice(0, 6).join(", ")}].`,
+      title: `${deferredOrderIds.length} packed orders waiting for a rider`,
+      detail: `Waiting for a rider who can safely take these orders: [${deferredOrderIds.slice(0, 6).join(", ")}].`,
       target_type: "order",
       target_id: deferredOrderIds[0],
     });
@@ -1071,7 +1071,7 @@ function buildEvents(
       clock,
       type: "SKU_SUBSTITUTED",
       severity: "info",
-      title: `SKU substituted for Order #${decision.order_id}`,
+      title: `Item replaced for Order #${decision.order_id}`,
       detail: `Swapped ${first.missing_sku} → ${first.substitute_sku} at ${decision.selected_store_code}.`,
       target_type: "order",
       target_id: decision.order_id,
@@ -1092,8 +1092,8 @@ function buildEvents(
       clock,
       type: "RESCUE_DISPATCHED",
       severity: "critical",
-      title: "Breakdown rescue protocol active",
-      detail: `Reassigning in-flight orders affected by ${breakdownObs.obstacle_id}.`,
+      title: "Help sent after a breakdown",
+      detail: `Moving orders to another rider after ${breakdownObs.obstacle_id}.`,
       target_type: rid !== null ? "rider" : null,
       target_id: rid,
     });
@@ -1109,7 +1109,7 @@ function buildEvents(
       clock,
       type: "REPOSITION_CMD",
       severity: "info",
-      title: `${rider.name} repositioning toward demand`,
+      title: `${rider.name} heading to a busy area`,
       detail: `Moving to balance store coverage around ${storeMap.get(targetStoreId)?.code ?? `DS-${targetStoreId + 1}`}.`,
       target_type: "rider",
       target_id: rider.id,
@@ -1125,9 +1125,9 @@ function buildEvents(
       type: "THERMAL_CLAMP",
       severity: overCap ? "critical" : "warning",
       title: overCap
-        ? "Frozen thermal cap breached"
-        : "Frozen thermal window tight",
-      detail: `Max FROZEN_MINUS18C transit ${round(maxFrozenTransitMin, 1)} / ${FROZEN_THERMAL_CAP_MIN.toFixed(1)} min — hold solo dispatch.`,
+        ? "Frozen food delivery time exceeded"
+        : "Frozen food delivery close to time limit",
+      detail: `Longest frozen food trip ${round(maxFrozenTransitMin, 1)} / ${FROZEN_THERMAL_CAP_MIN.toFixed(1)} min — hold separate delivery.`,
       target_type: null,
       target_id: null,
     });
@@ -1283,7 +1283,7 @@ export function buildLocalEngineTrace(
           : isRaining
             ? "clamped"
             : "ok",
-      detail: `${regime} · ${activeObstacles.length} active obstacle(s) · speed ${round(roadSpeedKmh, 1)} km/h`,
+      detail: `${regime.replaceAll('_', ' ')} · ${activeObstacles.length} disruptions · speed ${round(roadSpeedKmh, 1)} km/h`,
     },
     {
       id: "store_router",
@@ -1292,7 +1292,7 @@ export function buildLocalEngineTrace(
       items_in: snapshot.activeOrders.length,
       items_out: routingDecisions.length,
       status: failoverCount > 0 || stockoutCount > 0 ? "alert" : "ok",
-      detail: `${failoverCount} failover(s) · ${stockoutCount} stockout store(s) · 2.5 min hysteresis guard`,
+      detail: `${failoverCount} store changes · ${stockoutCount} stores out of stock · switch only if over 2.5 min faster during congestion`,
     },
     {
       id: "jit_picker",
@@ -1301,7 +1301,7 @@ export function buildLocalEngineTrace(
       items_in: queuedOrPickingCount,
       items_out: eligibleOrders.length,
       status: highUtilStore ? "alert" : "ok",
-      detail: `${eligibleOrders.length} dispatch-eligible (packed or JIT <= 1.25 min)`,
+      detail: `${eligibleOrders.length} ready or packed within 1.25 min`,
     },
     {
       id: "batch_solver",
@@ -1315,7 +1315,7 @@ export function buildLocalEngineTrace(
           : isRaining
             ? "clamped"
             : "ok",
-      detail: `${batches.length} route(s) (${batchedOrderCount} batched, ${singletonCount} solo, ${deferredOrderIds.length} deferred)`,
+      detail: `${batches.length} trips (${batchedOrderCount} orders grouped, ${singletonCount} sent separately, ${deferredOrderIds.length} waiting)`,
     },
     {
       id: "safety_guard",
@@ -1325,8 +1325,8 @@ export function buildLocalEngineTrace(
       items_out: batches.length,
       status: safetyAlert ? "alert" : isRaining ? "clamped" : "ok",
       detail: safetyAlert
-        ? "One or more safety ceilings breached"
-        : `All 4 ceilings compliant (max batch ${maxBatchCap})`,
+        ? "A safety limit was exceeded"
+        : `All four checks passed (orders per trip limited to ${maxBatchCap})`,
     },
     {
       id: "hawkes_reposition",
@@ -1335,7 +1335,7 @@ export function buildLocalEngineTrace(
       items_in: snapshot.stores.length,
       items_out: repoOrIdleCount,
       status: hawkesAlert ? "alert" : "ok",
-      detail: `${hawkesStores.filter((s) => s.recommended_flex_pickers > 0).length} store(s) advising flex pickers · ${repoOrIdleCount} idle/repo rider(s)`,
+      detail: `${hawkesStores.filter((s) => s.recommended_flex_pickers > 0).length} stores need extra pickers · ${repoOrIdleCount} riders waiting or moving to another area`,
     },
   ];
 
