@@ -1,12 +1,17 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { ArrowRight, Check, CloudRain, PackageCheck } from "lucide-react";
-import { DeliveryMap } from "./DeliveryMap";
 import { cn } from "@/lib";
 import { getJourney, journeyLink, lastJourneyKey, type Identity, type Journey } from "@/services/api/journeys";
+
+const DeliveryStreetMap = dynamic(() => import("./DeliveryStreetMap"), {
+  ssr: false,
+  loading: () => <p role="status" className="grid h-80 place-items-center rounded-xl bg-track-dark">Loading Street Map...</p>,
+});
 
 const panel = "rounded-2xl border border-rule-dark bg-panel-dark p-4 sm:p-5";
 const heading = "font-display text-lg font-semibold";
@@ -121,8 +126,8 @@ function Tracker({ session_id, order_id }: Identity) {
     {(error || o.error || (!done && !o.playing)) && <p role="alert" className="rounded-xl bg-alarm-wash p-3 text-alarm-text">{error || o.error || "Simulation paused. Resume playback in Ops."}</p>}
     <div className="grid items-start gap-4 md:grid-cols-[1.35fr_1fr]">
       <section className={cn(panel,"space-y-4")}>
-        <div className="flex items-center justify-between gap-2"><h2 className={heading}>Delivery route</h2><span className="text-xs text-soft-dark">Simulated route</span></div>
-        <DeliveryMap order={o} stops={tracking.stops} approach={tracking.approach}/>
+        <div className="flex items-center justify-between gap-2"><h2 className={heading}>Delivery route</h2><span className="text-xs text-soft-dark">Street Map</span></div>
+        <DeliveryStreetMap order={o} stops={tracking.stops} approach={tracking.approach}/>
         <p className="font-semibold">{message}</p>
         {o.rain && !done && <p className="flex items-center gap-2 rounded-xl bg-rain-wash p-3 text-teal-text"><CloudRain size={18}/>Rain is limiting rider speeds. Your original promise stays fixed.</p>}
         <div className="space-y-2 rounded-xl bg-track-dark p-3">

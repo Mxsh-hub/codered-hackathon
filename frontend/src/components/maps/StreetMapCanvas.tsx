@@ -14,6 +14,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import {
   buildStreetMapOverlay,
   geographicPosition,
+  STREET_MAP_STYLE_URL,
   type StreetMapLayers,
 } from "@/services/simulation/streetMapOverlay";
 import type { PolicySnapshot, Vec2Km } from "@/services/simulation/types";
@@ -21,7 +22,6 @@ import type { ActiveObstacleItem, SelectedMapEntity } from "@/types";
 import { loadStreetRoads, type StreetRoads } from "@/services/simulation/streetRoads";
 import { StreetFleet } from "@/services/simulation/streetRiders";
 
-const STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
 const SOURCE = "rapid-flow-operations";
 const POINTS = "rapid-flow-markers";
 const ROUTES = "rapid-flow-routes";
@@ -170,7 +170,7 @@ export default function StreetMapCanvas({
     try {
       instance = new MapLibreMap({
         container: containerRef.current,
-        style: STYLE_URL,
+        style: STREET_MAP_STYLE_URL,
         center: geographicPosition({ x: 0, z: 0 }),
         zoom: 12,
         maxZoom: 19,

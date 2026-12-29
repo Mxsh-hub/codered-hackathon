@@ -20,6 +20,8 @@ export interface StreetMapLayers {
   showH3Heatmap: boolean;
 }
 
+export const STREET_MAP_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
+
 export function geographicPosition(pos: Vec2Km): [number, number] {
   const { lat, lon } = localKmToLatlon(pos.x, pos.z);
   return [lon, lat];
