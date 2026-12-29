@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -51,8 +52,16 @@ import {
   VERIFIED_SC01_ABLATION,
 } from "@/services/simulation/verifiedBenchmarks";
 import { usePulseOps } from "@/stores/PulseOpsContext";
-import type { OrderDbItem, TickTelemetryPoint } from "@/types";
-import { BengaluruCity3D } from "@/three/BengaluruCity3D";
+import type { ActiveObstacleItem, OrderDbItem, SelectedMapEntity, TickTelemetryPoint } from "@/types";
+import type { StreetMapLayers } from "@/services/simulation/streetMapOverlay";
+
+const StreetMapCanvas = dynamic(() => import("@/components/maps/StreetMapCanvas"), {
+  ssr: false,
+  loading: () => <div role="status" className="absolute inset-0 grid place-content-center bg-track-dark text-sm">Loading street map…</div>,
+});
+
+// Lab replays have their own simulation state, independent of live Ops incidents.
+const replayObstacles: ActiveObstacleItem[] = [];
 
 function readKpiNum(
   rec: Record<string, unknown> | null | undefined,
@@ -191,7 +200,19 @@ export function SimulationLabModule() {
   });
 
   const controllerRef = useRef<DualSimulationController | null>(null);
-  const playbackSnapshotRef = useRef<PolicySnapshot | null>(null);
+  const [mapSelection, setMapSelection] = useState<SelectedMapEntity | null>(null);
+  const mapLayers = useMemo<StreetMapLayers>(() => ({
+    showStores: true,
+    showRiders: true,
+    showDestinations: true,
+    showRoutes: settings.showRoutesByDefault,
+    showBatchedOnly: false,
+    showDelayedOnly: false,
+    showDisruptions: true,
+    showLabels: settings.showMapLabels,
+    showBatchArcs: true,
+    showH3Heatmap: false,
+  }), [settings.showRoutesByDefault, settings.showMapLabels]);
   const [playbackMode, setPlaybackMode] = useState<PolicyMode>("pulse");
   const [isPlaying, setIsPlaying] = useState(false);
   const [speedMultiplier, setSpeedMultiplier] = useState<number>(
@@ -234,7 +255,7 @@ export function SimulationLabModule() {
     const ctrl = new DualSimulationController(config.scenarioId);
     ctrl.jumpToMinute(685);
     controllerRef.current = ctrl;
-    playbackSnapshotRef.current = ctrl.getSnapshot().pulse;
+    setMapSelection(null);
     setPlaybackTickVersion((v) => v + 1);
   }, [config.scenarioId]);
 
@@ -249,14 +270,11 @@ export function SimulationLabModule() {
         return;
       }
       ctrl.stepTicks(speedMultiplier === 1 ? 1 : speedMultiplier === 5 ? 2 : 4);
-      const snap = ctrl.getSnapshot();
-      playbackSnapshotRef.current =
-        playbackMode === "pulse" ? snap.pulse : snap.baseline;
       setPlaybackTickVersion((v) => v + 1);
     }, 550);
 
     return () => window.clearInterval(timer);
-  }, [stage, isPlaying, speedMultiplier, playbackMode]);
+  }, [stage, isPlaying, speedMultiplier]);
 
   const currentPlaybackSnap = useMemo(() => {
     void playbackTickVersion;
@@ -264,7 +282,6 @@ export function SimulationLabModule() {
     if (!ctrl) return null;
     const full = ctrl.getSnapshot();
     const active = playbackMode === "pulse" ? full.pulse : full.baseline;
-    playbackSnapshotRef.current = active;
     return { full, active };
   }, [playbackTickVersion, playbackMode]);
 
@@ -299,7 +316,7 @@ export function SimulationLabModule() {
         forceFleetDrop: config.fleetScale < 0.9 ? true : null,
       };
       controllerRef.current.jumpToMinute(685);
-      playbackSnapshotRef.current = controllerRef.current.getSnapshot().pulse;
+      setMapSelection(null);
       setPlaybackTickVersion((v) => v + 1);
     }
 
@@ -439,7 +456,7 @@ export function SimulationLabModule() {
         {(
           [
             ["configure", "1. Configure & presets", Sliders],
-            ["playback", "2. 3D playback & events", Play],
+            ["playback", "2. Street map playback & events", Play],
             ["results", "3. Simulation results", BarChart3],
             ["benchmarks", "4. Benchmark comparisons", Sparkles],
           ] as const
@@ -882,7 +899,7 @@ export function SimulationLabModule() {
                 className="inline-flex h-10 items-center gap-2 rounded-[6px] border border-rule-dark bg-track-dark px-3.5 text-[13px] font-medium text-surface hover:border-surface disabled:opacity-50"
               >
                 <Play className="h-4 w-4 text-teal-text" />
-                Launch 3D playback
+                Launch street map playback
               </button>
             </div>
           </div>
@@ -896,10 +913,9 @@ export function SimulationLabModule() {
         </motion.div>
       )}
 
-      {/* STAGE 2: 3D PLAYBACK & EVENTS */}
+      {/* STAGE 2: STREET MAP PLAYBACK & EVENTS */}
       {stage === "playback" &&
-        currentPlaybackSnap &&
-        playbackSnapshotRef.current && (
+        currentPlaybackSnap && (
           <motion.div
             key="stage-playback"
             initial={{ opacity: 0, y: 10 }}
@@ -928,7 +944,10 @@ export function SimulationLabModule() {
                       <button
                         key={m}
                         type="button"
-                        onClick={() => setPlaybackMode(m)}
+                        onClick={() => {
+                          setMapSelection(null);
+                          setPlaybackMode(m);
+                        }}
                         className={cn(
                           "rounded-[4px] px-3 text-[12px] font-medium",
                           playbackMode === m
@@ -942,16 +961,18 @@ export function SimulationLabModule() {
                   </div>
                 </div>
 
-                <div className="relative h-[460px] w-full">
-                  <BengaluruCity3D
-                    snapshotRef={
-                      playbackSnapshotRef as React.MutableRefObject<PolicySnapshot>
-                    }
+                <div className="rf-map-card relative h-[460px] w-full overflow-hidden">
+                  <StreetMapCanvas
+                    sessionId={`lab-${config.scenarioId}-${playbackMode}`}
                     snapshot={currentPlaybackSnap.active}
-                    showLabels={settings.showMapLabels}
-                    showRoutes={settings.showRoutesByDefault}
+                    obstacles={replayObstacles}
+                    locality="All locations"
+                    layers={mapLayers}
+                    selected={mapSelection}
+                    onSelect={setMapSelection}
+                    resetTrigger={0}
+                    zoomStep={null}
                     reducedMotion={settings.reducedMotion}
-                    interactive
                   />
                 </div>
 
