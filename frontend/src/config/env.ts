@@ -55,7 +55,7 @@ export const env = {
   apiTimeoutMs: 45_000,
   decisionTimeoutMs: 12_000,
   copilotTimeoutMs: 65_000,
-  benchmarkTimeoutMs: 30_000,
+  benchmarkTimeoutMs: 60_000,
   wsReconnectBaseMs: 800,
   wsReconnectMaxMs: 12_000,
   wsHeartbeatIntervalMs: 15_000,

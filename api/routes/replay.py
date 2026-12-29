@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import gc
 import io
 import json
 import logging
@@ -46,6 +47,7 @@ router = APIRouter(prefix="/api/v1/replay", tags=["replay"])
 
 _MAX_UPLOAD_BYTES = 15 * 1024 * 1024  # 15 MiB guardrail for synchronous validation
 _COMPACT_REPORT_MAX_BYTES = 2048
+_TRAIN_DEMAND_LOCK = asyncio.Semaphore(1)
 _DEFAULT_PILOT_CTA: Dict[str, str] = {
     "label": "Upgrade to Live Pilot",
     "target": "/ops",
@@ -796,14 +798,17 @@ async def train_demand_model(
         ) from exc
 
     try:
-        result = await asyncio.to_thread(
-            train_demand_from_csv_bytes,
-            raw_bytes,
-            source_name=source_name,
-            tenant_id=tenant_ctx.tenant_id,
-        )
+        async with _TRAIN_DEMAND_LOCK:
+            result = await asyncio.to_thread(
+                train_demand_from_csv_bytes,
+                raw_bytes,
+                source_name=source_name,
+                tenant_id=tenant_ctx.tenant_id,
+            )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        gc.collect()
 
     try:
         from api.routes.ops import reset_demand_model_cache

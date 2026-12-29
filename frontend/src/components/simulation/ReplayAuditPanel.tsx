@@ -202,15 +202,23 @@ export function ReplayAuditPanel({
       if (mountedRef.current) setActiveJob(current);
 
       let attempts = 0;
+      let transientErrors = 0;
       while (
         (current.status === "pending" || current.status === "running") &&
         attempts < 240 &&
         mountedRef.current
       ) {
-        await new Promise((resolve) => window.setTimeout(resolve, 750));
+        await new Promise((resolve) => window.setTimeout(resolve, 900));
         if (!mountedRef.current) break;
-        current = await pulseApi.getReplayJob(current.job_id);
-        if (mountedRef.current) setActiveJob(current);
+        try {
+          current = await pulseApi.getReplayJob(current.job_id);
+          transientErrors = 0;
+          if (mountedRef.current) setActiveJob(current);
+        } catch (pollErr) {
+          transientErrors += 1;
+          if (transientErrors >= 4) throw pollErr;
+          await new Promise((resolve) => window.setTimeout(resolve, 1500));
+        }
         attempts += 1;
       }
 

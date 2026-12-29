@@ -132,6 +132,11 @@ def create_app(
     api.include_router(dry_run_router)
     api.include_router(tenants_router)
 
+    @api.get("/livez")
+    async def livez() -> Dict[str, str]:
+        """Ultra-lightweight liveness probe with zero downstream or DB calls."""
+        return {"status": "ok"}
+
     @api.get("/health")
     async def health() -> Dict[str, Any]:
         """Return API Gateway health, storage backends, and Port 8001 connectivity."""
