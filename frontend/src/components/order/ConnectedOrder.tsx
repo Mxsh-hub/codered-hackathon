@@ -44,7 +44,7 @@ export function ResumeJourney({ role, sessionId }: { role: "customer" | "ops"; s
   </div>;
 }
 
-function Tracker({ session_id, order_id }: Identity) {
+export function useJourneyTracking({ session_id, order_id }: Identity) {
   const [tracking, setTracking] = useState<{
     order: Journey;
     stops: Journey["stops"];
@@ -80,6 +80,11 @@ function Tracker({ session_id, order_id }: Identity) {
     return () => { controller.abort(); clearTimeout(timer); };
   }, [session_id, order_id]);
 
+  return { tracking, error };
+}
+
+function Tracker({ session_id, order_id }: Identity) {
+  const { tracking, error } = useJourneyTracking({ session_id, order_id });
   if (!tracking) return <main className="mx-auto max-w-xl space-y-4 p-8"><p role="status">{error || "Locating your order…"}</p><Link href="/order">Back to checkout</Link></main>;
   const o = tracking.order;
   const milestones = [

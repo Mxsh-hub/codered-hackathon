@@ -36,12 +36,21 @@ __pycache__/
 .coverage
 .coverage.*
 htmlcov/
+playwright-report/
+test-results/
 results/
 
 # Local databases, temp & OS artifacts
 *.db
 *.sqlite
 *.sqlite3
+# SQLite transaction files created alongside local stores
+*.sqlite*-journal
+*.sqlite*-shm
+*.sqlite*-wal
+*.db-journal
+*.db-shm
+*.db-wal
 data/uploads/
 tmp/
 *.tmp
@@ -50,6 +59,9 @@ tmp/
 Thumbs.db
 supabase/.temp/
 supabase/.branches/
+
+# Local nested checkout
+/codered-hackathon/
 
 # Editor settings
 .vscode/

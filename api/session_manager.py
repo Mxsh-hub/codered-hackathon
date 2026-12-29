@@ -164,6 +164,7 @@ class ManagedSession:
     checkouts: Dict[str, Tuple[str, int]] = field(default_factory=dict)
     checkout_eta: Dict[int, float] = field(default_factory=dict)
     playback_error: Optional[str] = None
+    business_id: Optional[str] = None
 
     def pending_checkout(self) -> bool:
         """Keep time advancing while a shopper is waiting, even without an Ops socket."""
@@ -807,6 +808,20 @@ class GatewaySessionManager:
         )
         return self._get_session(summary.session_id, tenant_id=tenant_id)
 
+    async def business_session(self, tenant: str, business_id: str) -> ManagedSession:
+        """Reconnect the storefront to its own active checkout simulation."""
+        async with self.checkout_lock:
+            with self._registry_lock:
+                for session in reversed(self._sessions.values()):
+                    if (session.tenant_id == tenant and session.business_id == business_id
+                            and session.controller.pulse_twin.sim_min < session.controller.scenario_cfg.duration_min):
+                        return session
+            summary = await self.create_session(
+                CreateEngineSessionRequest(mode=RuntimeMode.HYBRID, scenario_id="SC-01"),
+                tenant_id=tenant, business_id=business_id,
+            )
+            return self._get_session(summary.session_id, tenant)
+
     async def shopping_session(self, tenant: str, sid: Optional[str]) -> ManagedSession:
         """Use the requested HYBRID world or share the newest active one per tenant."""
         async with self.checkout_lock:
@@ -818,6 +833,7 @@ class GatewaySessionManager:
             with self._registry_lock:
                 for session in reversed(self._sessions.values()):
                     if (session.tenant_id == tenant and session.mode == RuntimeMode.HYBRID
+                            and session.business_id is None
                             and session.controller.pulse_twin.sim_min < session.controller.scenario_cfg.duration_min):
                         return session
             summary = await self.create_session(
@@ -848,6 +864,7 @@ class GatewaySessionManager:
         self,
         req: CreateEngineSessionRequest,
         tenant_id: str = "default",
+        business_id: Optional[str] = None,
     ) -> SessionSummaryResponse:
         """Create a new gateway session backed by DualLockstepController on Port 8001."""
         scenario_cfg = ScenarioLoader.load(req.scenario_id)
@@ -883,6 +900,7 @@ class GatewaySessionManager:
             scenario_id=controller.scenario_cfg.scenario_id,
             seed=controller.seed,
             tenant_id=tenant_id,
+            business_id=business_id,
             playback=PlaybackState(
                 playing=False,
                 speed=1.0,

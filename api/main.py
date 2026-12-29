@@ -20,6 +20,7 @@ from api.routes import (
     live_router,
     ops_router,
 )
+from api.routes.businesses import router as businesses_router
 from api.routes.dry_run import router as dry_run_router
 from api.routes.economics import router as economics_router
 from api.routes.journeys import router as journeys_router
@@ -119,6 +120,7 @@ def create_app(
 
     api.include_router(checkout_router)
     api.include_router(journeys_router)
+    api.include_router(businesses_router)
     api.include_router(ops_router)
     api.include_router(chaos_router)
     api.include_router(live_router)

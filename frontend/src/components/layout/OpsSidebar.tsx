@@ -6,6 +6,7 @@ import { useReducedMotion } from "@/hooks/useReducedMotion";
 import {
   ArrowUpRight,
   Bike,
+  BriefcaseBusiness,
   ChevronLeft,
   ChevronRight,
   Compass,
@@ -148,8 +149,12 @@ export function OpsSidebar({
           })}
         </nav>
 
-        {/* Quiet footer link to landing */}
         <div className="border-t border-white/10 px-2.5 py-3">
+          <Link href="/business" title="For Business" aria-label="For Business"
+            className="mb-1 flex items-center justify-center gap-2 rounded-lg px-2 py-2 text-sm font-semibold text-pulse hover:bg-white/10">
+            <BriefcaseBusiness size={16} />
+            <span className={cn(collapsed && "lg:hidden")}>For Business</span>
+          </Link>
           <Link
             href="/"
             aria-label="Back to product overview"

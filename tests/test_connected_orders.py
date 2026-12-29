@@ -9,6 +9,7 @@ import pytest
 
 from api.auth import TenantContext
 from api.journeys import Basket, Placement, place, quote, track
+from api.routes import businesses
 from api.routes.journeys import customer_order, customer_status
 from api.session_manager import GatewaySessionManager, ManagedSession
 from engine.core.pulse_engine import PulseCoreEngine
@@ -40,6 +41,38 @@ def checkout(session, engine):
     return Placement(**basket.model_dump(), store_id=receipt.store_id, request_id=uuid4(),
                      subtotal=event.basket_value_inr, eta_min=receipt.eta_point_min,
                      promised_sla_min=receipt.promised_sla_min)
+
+
+@pytest.mark.asyncio
+async def test_business_reconnect_and_order_isolation(world, tmp_path, monkeypatch):
+    manager, session, engine = world
+    monkeypatch.setattr(businesses, "PROFILE_DB", tmp_path / "profiles.sqlite3")
+    key = uuid4()
+    session.business_id = str(key)
+    ctx = TenantContext("default")
+    setup = businesses.Storefront(name="Demo Grocer", category="Grocery", destination="pin-kora")
+    first = await businesses.connect(key, setup, ctx, manager)
+    assert first["session_id"] == session.session_id and not first["orders"]
+    oid = place(session, checkout(session, engine), engine)
+    resumed = await businesses.connect(key, None, ctx, manager)
+    assert resumed["name"] == setup.name and resumed["orders"] == [oid]
+    assert await manager.shopping_session("default", session.session_id) is session
+
+    with pytest.raises(HTTPException) as error:
+        await businesses.connect(key, None, TenantContext("other"), manager)
+    assert error.value.status_code == 404
+    with pytest.raises(HTTPException) as error:
+        await businesses.connect(key, setup.model_copy(update={"name": "Changed"}), ctx, manager)
+    assert error.value.status_code == 409
+    with pytest.raises(HTTPException) as error:
+        await businesses.connect(key, setup, TenantContext("default", role="rider"), manager)
+    assert error.value.status_code == 403
+
+    # Checkout without an explicit business session must use the public demo.
+    public = ManagedSession(session_id="public", controller=session.controller,
+                            mode=RuntimeMode.HYBRID, seed=2026, scenario_id="SC-01")
+    manager._sessions = {"public": public, session.session_id: session}
+    assert await manager.shopping_session("default", None) is public
 
 
 @pytest.mark.asyncio

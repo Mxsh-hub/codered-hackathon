@@ -57,6 +57,9 @@ export function LandingHeader() {
             <a href="#capabilities" className={styles.navLink}>
               Capabilities
             </a>
+            <Link href="/business" className={styles.navLink}>
+              For Business
+            </Link>
             <Link href="/order" className={styles.navLink}>
               Customer Demo
             </Link>
@@ -122,6 +125,14 @@ export function LandingHeader() {
                   <span>Capabilities</span>
                   <ArrowRight size={14} aria-hidden="true" />
                 </a>
+                <Link
+                  href="/business"
+                  className={styles.mobileDrawerLink}
+                  onClick={() => setMenuOpen(false)}
+                >
+                  <span>For Business</span>
+                  <ArrowRight size={14} aria-hidden="true" />
+                </Link>
                 <Link
                   href="/order"
                   className={styles.mobileDrawerLink}

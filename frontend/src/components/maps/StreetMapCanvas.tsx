@@ -16,7 +16,7 @@ import {
   geographicPosition,
   type StreetMapLayers,
 } from "@/services/simulation/streetMapOverlay";
-import type { PolicySnapshot } from "@/services/simulation/types";
+import type { PolicySnapshot, Vec2Km } from "@/services/simulation/types";
 import type { ActiveObstacleItem, SelectedMapEntity } from "@/types";
 import { loadStreetRoads, type StreetRoads } from "@/services/simulation/streetRoads";
 import { StreetFleet } from "@/services/simulation/streetRiders";
@@ -130,10 +130,11 @@ interface StreetMapCanvasProps {
   resetTrigger: number;
   zoomStep: { dir: "in" | "out"; seq: number } | null;
   reducedMotion: boolean;
+  routeBounds?: Vec2Km[];
 }
 
 export default function StreetMapCanvas({
-  snapshot, sessionId, obstacles, locality, layers, selected, onSelect, resetTrigger, zoomStep, reducedMotion,
+  snapshot, sessionId, obstacles, locality, layers, selected, onSelect, resetTrigger, zoomStep, reducedMotion, routeBounds,
 }: StreetMapCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const snapshotRef = useRef(snapshot);
@@ -306,13 +307,22 @@ export default function StreetMapCanvas({
     const visible = scoped.length > 0 ? scoped : stores;
     const bounds = new LngLatBounds();
     for (const store of visible) bounds.extend(geographicPosition(store.pos));
-    if (selectedId !== undefined) return;
+    if (selectedId !== undefined && !routeBounds) return;
+    if (routeBounds) {
+      // Include detours beyond the pickup and drop-off bounding box.
+      for (const [index, point] of routeBounds.entries()) {
+        bounds.extend(geographicPosition(point));
+        if (!roads || index === 0) continue;
+        const path = roads.route(routeBounds[index - 1], point);
+        path?.points.forEach(p => bounds.extend(geographicPosition(p)));
+      }
+    }
     if (!bounds.isEmpty()) {
       const fit = () => {
         const padding = map.getContainer().clientWidth < 480 ? 54 : 84;
         map.fitBounds(bounds, {
-          padding: { top: 100, bottom: 70, left: padding, right: padding },
-          maxZoom: visible.length === 1 ? 14.5 : 13.7,
+          padding: routeBounds ? 58 : { top: 100, bottom: 70, left: padding, right: padding },
+          maxZoom: routeBounds ? 15.3 : visible.length === 1 ? 14.5 : 13.7,
           duration: 0,
         });
       };
@@ -322,10 +332,10 @@ export default function StreetMapCanvas({
     } else {
       map.jumpTo({ center: geographicPosition({ x: 0, z: 0 }), zoom: 12 });
     }
-  }, [map, locality, resetTrigger, selectedId]);
+  }, [map, locality, resetTrigger, selectedId, routeBounds, roads]);
 
   useEffect(() => {
-    if (!map || selectedId === undefined) return;
+    if (!map || selectedId === undefined || routeBounds) return;
     const { stores, riders, activeOrders, recentDelivered } = snapshotRef.current;
     const entities = selectedType === "store" ? stores : selectedType === "rider" ? riders : [...activeOrders, ...recentDelivered];
     const entity = entities.find((item) => item.id === selectedId);
@@ -337,7 +347,7 @@ export default function StreetMapCanvas({
         duration: reducedMotion ? 0 : 480,
       });
     }
-  }, [map, roads, selectedType, selectedId, reducedMotion]);
+  }, [map, roads, selectedType, selectedId, reducedMotion, routeBounds]);
 
   const handledZoom = useRef<number | undefined>(undefined);
   useEffect(() => {
