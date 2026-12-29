@@ -223,6 +223,12 @@ function mapRider(
       shiftEndMin: prevRider?.shiftEndMin ?? 960,
       status,
       pos,
+      leg: r.leg ? {
+        origin: { x: r.leg.origin[0], z: r.leg.origin[1] },
+        destination: { x: r.leg.destination[0], z: r.leg.destination[1] },
+        progress: r.leg.progress,
+        remainingDropIds: r.leg.remaining_drop_ids,
+      } : undefined,
       routeWaypoints: r.route_waypoints
         ? mapWaypoints(r.route_waypoints)
         : prevRider?.routeWaypoints ?? [],

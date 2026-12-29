@@ -77,7 +77,11 @@ class Settings(BaseSettings):
 
     GEMINI_API_KEY: Optional[str] = None
     COPILOT_LLM_API_KEY: Optional[str] = None
-    COPILOT_LLM_MODEL: str = "gemini-2.5-flash"
+    COPILOT_LLM_MODEL: str = "gemini-4-hydrogen"
+    DECISION_MODEL_NAME: str = "gemini-decision-2"
+    DECISION_API_VERSION: str = "v1beta"
+    DECISION_TIMEOUT_SEC: float = 2.5
+    ENABLE_OPENROUTER_DECISION2: bool = False
 
     DATABASE_URL: Optional[str] = None
     SUPABASE_URL: Optional[str] = None
@@ -87,6 +91,12 @@ class Settings(BaseSettings):
     SUPABASE_DB_URL_SESSION: Optional[str] = None
     SUPABASE_DB_SCHEMA: str = "pulse"
     COPILOT_DB_URL_READONLY: Optional[str] = None
+
+    AUTH_REQUIRED: bool = False
+    SUPABASE_JWT_SECRET: Optional[str] = None
+    TENANT_API_KEYS_JSON: Optional[str] = None
+    DEFAULT_TENANT_ID: str = "default"
+    DEFAULT_CITY_ID: str = "blr-se"
 
     SOLVER_WALL_CLOCK_CAP_MS: int = DEFAULT_SOLVER_WALL_CLOCK_CAP_MS
     DEFAULT_SCENARIO_SEED: int = 2026

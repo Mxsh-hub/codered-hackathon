@@ -19,6 +19,8 @@ from typing import Any, Dict, Final, List, Optional
 from google.genai import types
 from pydantic import BaseModel, ConfigDict, Field
 
+from api.decision_engine import sanitize_telemetry_for_model, sanitize_untrusted_text
+
 # ---------------------------------------------------------------------------
 # Model & Prompt Constants
 # ---------------------------------------------------------------------------
@@ -324,19 +326,15 @@ def build_copilot_user_prompt(question: str, context_bundle: Dict[str, Any]) -> 
     Compacts high-cardinality arrays (riders, H3 cells, alerts, active orders) so
     the prompt stays well within token budgets while preserving exact IDs and KPIs.
     """
-    sanitized_question = re.sub(
-        r"</?(?:operator_question|telemetry_context_json|system_instruction)>",
-        "",
-        (question or "").strip(),
-        flags=re.IGNORECASE,
-    )
+    sanitized_question = sanitize_untrusted_text(question, max_len=2000)
     if not sanitized_question:
         sanitized_question = (
             "Diagnose the current operational regime, active obstacle impacts, "
-            "PULSE vs. Baseline performance, and safety compliance."
+            "Rapid Flow vs. Baseline performance, and safety compliance."
         )
 
-    compact_ctx = _compact_context_bundle(context_bundle or {})
+    sanitized_ctx = sanitize_telemetry_for_model(context_bundle or {})
+    compact_ctx = _compact_context_bundle(sanitized_ctx)
     ctx_json = json.dumps(compact_ctx, ensure_ascii=False, separators=(",", ":"))
     if len(ctx_json) > MAX_CONTEXT_JSON_CHARS:
         # Progressively drop secondary samples before truncating if huge

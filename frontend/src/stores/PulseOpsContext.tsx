@@ -52,6 +52,8 @@ import type {
   CopilotQueryResult,
   DbHealthStatus,
   GatewayHealth,
+  IncidentEvaluateInput,
+  IncidentEvaluateResult,
   ObstacleCreateInput,
   OperatorOverrideInput,
   OpsNavSection,
@@ -270,9 +272,11 @@ function buildLocalTrackStatus(
 export function PulseOpsProvider({
   children,
   initialSection = "overview",
+  initialSession,
 }: {
   children: React.ReactNode;
   initialSection?: OpsNavSection;
+  initialSession?: string;
 }) {
   const simRef = useRef<SinglePolicySimulator | null>(null);
   if (simRef.current === null) {
@@ -373,8 +377,7 @@ export function PulseOpsProvider({
 
   const shouldWsPlay =
     isLiveTicking &&
-    !settings.reducedMotion &&
-    activeSection !== "simulation-lab";
+    (runtimeMode === "HYBRID" || (!settings.reducedMotion && activeSection !== "simulation-lab"));
   const shouldWsPlayRef = useRef(shouldWsPlay);
   shouldWsPlayRef.current = shouldWsPlay;
 
@@ -418,6 +421,7 @@ export function PulseOpsProvider({
 
   const bootstrapBackendSession = useCallback(
     async (opts?: {
+      attach?: string;
       scenarioId?: ScenarioId;
       mode?: RuntimeMode;
       seed?: number;
@@ -478,7 +482,7 @@ export function PulseOpsProvider({
         setGatewayHealth(gwHealth);
         if (dbStat) setDbHealth(dbStat);
 
-        const created = await pulseApi.createSession(
+        const created = opts?.attach ? await pulseApi.getSession(opts.attach, controller.signal) : await pulseApi.createSession(
           {
             mode: targetMode,
             scenario_id: targetScenario,
@@ -489,6 +493,8 @@ export function PulseOpsProvider({
         );
         if (gen !== sessionGenRef.current) return;
 
+        setRuntimeMode(created.mode);
+        setScenarioId(created.scenario_id as ScenarioId);
         setSessionId(created.session_id);
         setConnectionMode("backend");
         setRawRegime(created.regime);
@@ -505,8 +511,9 @@ export function PulseOpsProvider({
           },
           onSessionNotFound: () => {
             if (gen !== sessionGenRef.current) return;
-            // Gateway restarted or session expired: re-bootstrap cleanly
+            // A shared order link must never reconnect to an unrelated world.
             void bootstrapBackendSession({
+              attach: opts?.attach,
               scenarioId: scenarioIdRef.current,
               mode: runtimeModeRef.current,
             });
@@ -520,7 +527,7 @@ export function PulseOpsProvider({
         wsClientRef.current = client;
         client.connect();
         client.setSpeed(playbackSpeedRef.current);
-        if (targetInitialMin === 0) {
+        if (!opts?.attach && targetInitialMin === 0) {
           client.step(4);
         }
         if (shouldWsPlayRef.current) {
@@ -540,6 +547,8 @@ export function PulseOpsProvider({
         setSessionId(null);
         setConnectionMode("local-fallback");
         setWsStatus("disconnected");
+
+        if (opts?.attach) return;
 
         // Sync local fallback simulator to requested scenario/minute
         const localSim = createSeededOperationalSim(
@@ -561,8 +570,9 @@ export function PulseOpsProvider({
   // Initial backend connection on mount
   useEffect(() => {
     void bootstrapBackendSession({
+      attach: initialSession,
       scenarioId: env.defaultScenarioId,
-      mode: env.defaultRuntimeMode,
+      mode: initialSession ? "HYBRID" : env.defaultRuntimeMode,
       initialSimMin: env.initialDemoMinute,
     });
 
@@ -574,7 +584,7 @@ export function PulseOpsProvider({
         wsClientRef.current = null;
       }
     };
-  }, [bootstrapBackendSession]);
+  }, [bootstrapBackendSession, initialSession]);
 
   // Sync play/pause & playback speed over WebSocket when backend is active
   useEffect(() => {
@@ -708,6 +718,7 @@ export function PulseOpsProvider({
       // Auto-upgrade from local-fallback if backend comes back online
       if (connectionModeRef.current === "local-fallback") {
         await bootstrapBackendSession({
+          attach: initialSession,
           scenarioId: scenarioIdRef.current,
           mode: runtimeModeRef.current,
         });
@@ -718,7 +729,7 @@ export function PulseOpsProvider({
       setBackendError(msg);
       setGatewayHealth(null);
     }
-  }, [bootstrapBackendSession]);
+  }, [bootstrapBackendSession, initialSession]);
 
   // Gently auto-reconnect from local-fallback if Render free tier finishes waking up
   useEffect(() => {
@@ -871,7 +882,7 @@ export function PulseOpsProvider({
 
   const viewEntityOnMap = useCallback((entity: SelectedMapEntity) => {
     setSelectedMapEntity(entity);
-    setActiveSection("live-operations");
+    setActiveSection("street-map");
   }, []);
 
   const estimateCustomerQuote = useCallback(
@@ -1114,10 +1125,17 @@ export function PulseOpsProvider({
     async (
       question: string,
       includeBaselineComparison = true,
+      opts?: {
+        deepExplain?: boolean;
+        incidentPhotoBase64?: string | null;
+        incidentPhotoMimeType?: string;
+      },
     ): Promise<CopilotQueryResult | null> => {
       const trimmed = question.trim();
       if (!trimmed) return null;
 
+      const deepExplain = Boolean(opts?.deepExplain);
+      const hasPhoto = Boolean(opts?.incidentPhotoBase64);
       const exchangeId = `copilot-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       const timestampIso = new Date().toISOString();
 
@@ -1128,6 +1146,10 @@ export function PulseOpsProvider({
           session_id: sessionIdRef.current ?? undefined,
           question: trimmed,
           include_baseline_comparison: includeBaselineComparison,
+          mode: deepExplain ? "deep-explain" : "decision-2",
+          deep_explain: deepExplain,
+          incident_photo_base64: opts?.incidentPhotoBase64 ?? undefined,
+          incident_photo_mime_type: opts?.incidentPhotoMimeType ?? "image/jpeg",
         });
         setCopilotMessages((prev) => [
           ...prev,
@@ -1135,6 +1157,8 @@ export function PulseOpsProvider({
             id: exchangeId,
             question: trimmed,
             timestampIso,
+            hasPhoto,
+            deepExplain,
             result,
             error: null,
           },
@@ -1152,7 +1176,70 @@ export function PulseOpsProvider({
             id: exchangeId,
             question: trimmed,
             timestampIso,
+            hasPhoto,
+            deepExplain,
             result: null,
+            error: msg,
+          },
+        ]);
+        return null;
+      } finally {
+        setCopilotLoading(false);
+      }
+    },
+    [],
+  );
+
+  const evaluateIncidentPhoto = useCallback(
+    async (
+      req: IncidentEvaluateInput,
+    ): Promise<IncidentEvaluateResult | null> => {
+      if (!req.incident_photo_base64.trim()) return null;
+
+      const trimmedNote = req.note?.trim();
+      const label = trimmedNote
+        ? `Inspect incident photo: ${trimmedNote}`
+        : "Inspect attached incident photo";
+      const exchangeId = `incident-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const timestampIso = new Date().toISOString();
+
+      setCopilotLoading(true);
+      setCopilotError(null);
+      try {
+        const incidentResult = await pulseApi.evaluateIncident({
+          ...req,
+          session_id: req.session_id ?? sessionIdRef.current ?? undefined,
+        });
+        setCopilotMessages((prev) => [
+          ...prev,
+          {
+            id: exchangeId,
+            question: label,
+            timestampIso,
+            hasPhoto: true,
+            deepExplain: false,
+            result: null,
+            incidentResult,
+            error: null,
+          },
+        ]);
+        return incidentResult;
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : "Incident photo inspection failed";
+        setCopilotError(msg);
+        setCopilotMessages((prev) => [
+          ...prev,
+          {
+            id: exchangeId,
+            question: label,
+            timestampIso,
+            hasPhoto: true,
+            deepExplain: false,
+            result: null,
+            incidentResult: null,
             error: msg,
           },
         ]);
@@ -1258,6 +1345,7 @@ export function PulseOpsProvider({
     copilotLoading,
     copilotError,
     askCopilot,
+    evaluateIncidentPhoto,
     clearCopilotHistory,
   };
 

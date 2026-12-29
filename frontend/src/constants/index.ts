@@ -8,13 +8,19 @@ export const OPS_NAV_ITEMS: NavItem[] = [
   {
     id: "overview",
     label: "Overview",
-    description: "3D city status & priority incidents",
+    description: "Street map & priority incidents",
     group: "OPERATIONS",
   },
   {
-    id: "live-operations",
+    id: "street-map",
+    label: "Street Map",
+    description: "OpenFreeMap streets with live operations overlays",
+    group: "OPERATIONS",
+  },
+  {
+    id: "city-map",
     label: "Live Map",
-    description: "Geographical route & entity investigation",
+    description: "Simulated 3D city and top-down view",
     group: "OPERATIONS",
   },
   {
@@ -36,9 +42,9 @@ export const OPS_NAV_ITEMS: NavItem[] = [
     group: "OPERATIONS",
   },
   {
-    id: "alerts",
-    label: "Alerts & Recovery",
-    description: "Explainable incidents & decision timelines",
+    id: "engine-xray",
+    label: "Engine X-Ray",
+    description: "Rider assignments, store choices, safety and demand",
     group: "INTELLIGENCE",
   },
   {

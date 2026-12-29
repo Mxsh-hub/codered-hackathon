@@ -1,8 +1,15 @@
 "use client";
 
+import { ResumeJourney } from "@/components/order/ConnectedOrder";
+
 import { useMemo, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertTriangle,
+  Bike,
+  ClipboardList,
+  Package,
+  CircleCheck,
   ArrowRight,
   ChevronRight,
   Clock,
@@ -14,7 +21,8 @@ import {
   Shuffle,
   X,
 } from "lucide-react";
-import { CustomerOrderDemoModal } from "@/components/customer/CustomerOrderDemoModal";
+import Link from "next/link";
+import { DirectoryTable } from "@/components/ui/DirectoryTable";
 import { TELEMETRY_TONE_BADGE } from "@/constants";
 import { cn } from "@/lib";
 import {
@@ -22,8 +30,10 @@ import {
   resolveLocalityForPos,
 } from "@/services/simulation/operationalAdapter";
 import { LOCALITY_FILTERS } from "@/services/simulation/scenarios";
-import type { ActiveOrderState } from "@/services/simulation/types";
+import type { ActiveOrderState, PolicySnapshot } from "@/services/simulation/types";
 import { usePulseOps } from "@/stores/PulseOpsContext";
+
+const RF_EASE = [0.22, 1, 0.36, 1] as const;
 
 type OrderFilterMode =
   | "ALL"
@@ -45,46 +55,66 @@ const STATUS_LABEL: Record<string, string> = {
   CANCELLED_STOCKOUT: "Stock-out cancelled",
 };
 
+// A completed delivery should not turn late as the live simulation clock advances.
+function orderDelay(order: ActiveOrderState, snapshot: PolicySnapshot) {
+  const completed = order.status === "DELIVERED" && order.deliveredMin > 0;
+  return deriveOrderDelayInfo(order, completed ? { ...snapshot, simMin: order.deliveredMin } : snapshot);
+}
+
+function exceptionLabel(order: ActiveOrderState, delay: ReturnType<typeof deriveOrderDelayInfo>) {
+  if (delay.isDelayed) return delay.reason;
+  if (order.wasFailoverStore) return "Failover routed";
+  if (order.wasSubstituted) return "SKU swapped";
+  if (order.wasFlexNudged) return "Flex nudge";
+  return "On schedule";
+}
+
 const PIPELINE_STEPS: Array<{
   filterKey: OrderFilterMode;
   label: string;
   barColor: string;
-  dotColor: string;
+  icon: typeof Package;
+  color: string;
   description: string;
 }> = [
   {
     filterKey: "QUEUED_PICK",
     label: "In queue",
-    barColor: "bg-base",
-    dotColor: "bg-base",
+    barColor: "bg-orange-500",
+    icon: ClipboardList,
+    color: "bg-orange-50 border-orange-100 text-orange-800 hover:border-orange-400",
     description: "Awaiting picker",
   },
   {
     filterKey: "PICKING",
     label: "Picking",
     barColor: "bg-pulse",
-    dotColor: "bg-pulse",
+    icon: ShoppingBag,
+    color: "bg-amber-50 border-amber-100 text-amber-800 hover:border-amber-400",
     description: "In dark-store aisles",
   },
   {
     filterKey: "READY",
     label: "Ready for pickup",
     barColor: "bg-rain",
-    dotColor: "bg-rain",
-    description: "Packed / rider JIT",
+    icon: Package,
+    color: "bg-teal-50 border-teal-100 text-teal-800 hover:border-teal-400",
+    description: "Awaiting pickup",
   },
   {
     filterKey: "OUT_FOR_DELIVERY",
     label: "On the way",
-    barColor: "bg-forest",
-    dotColor: "bg-forest",
+    barColor: "bg-[#a4406b]",
+    icon: Bike,
+    color: "bg-[#f8edf1] border-[#f4e1e8] text-[#772748] hover:border-[#bb658b]",
     description: "Last-mile transit",
   },
   {
     filterKey: "DELIVERED",
     label: "Delivered",
     barColor: "bg-ok",
-    dotColor: "bg-ok",
+    icon: CircleCheck,
+    color: "bg-emerald-50 border-emerald-100 text-emerald-800 hover:border-emerald-400",
     description: "Completed today",
   },
 ];
@@ -100,13 +130,22 @@ export function OrdersModule() {
     setSelectedStoreId,
     setActiveSection,
     viewEntityOnMap,
-    lastCustomerOrderId,
+    sessionId,
+    runtimeMode,
   } = usePulseOps();
 
   const [query, setQuery] = useState("");
   const [filterMode, setFilterMode] = useState<OrderFilterMode>("ALL");
+  const [exceptionFilter, setExceptionFilter] = useState("ALL");
   const [storeFilter, setStoreFilter] = useState<string>("ALL");
-  const [demoModalOpen, setDemoModalOpen] = useState(false);
+
+  function clearFilters() {
+    setQuery("");
+    setFilterMode("ALL");
+    setExceptionFilter("ALL");
+    setStoreFilter("ALL");
+    setSelectedLocality("All locations");
+  }
 
   const allOrders = useMemo<ActiveOrderState[]>(() => {
     const merged = [...snapshot.activeOrders, ...snapshot.recentDelivered];
@@ -181,7 +220,9 @@ export function OrdersModule() {
           return false;
         }
 
-        const delay = deriveOrderDelayInfo(ord, snapshot);
+        const delay = orderDelay(ord, snapshot);
+        const exception = exceptionLabel(ord, delay);
+        if (exceptionFilter !== "ALL" && exception !== exceptionFilter) return false;
 
         if (filterMode === "QUEUED_PICK" && ord.status !== "QUEUED_PICK")
           return false;
@@ -220,20 +261,20 @@ export function OrdersModule() {
           loc.toLowerCase().includes(q) ||
           storeCode.includes(q) ||
           ord.status.toLowerCase().includes(q) ||
-          delay.reason.toLowerCase().includes(q) ||
+          exception.toLowerCase().includes(q) ||
+          STATUS_LABEL[ord.status]?.toLowerCase().includes(q) ||
           (ord.customerLabel?.toLowerCase().includes(q) ?? false)
         );
-      })
-      .slice(0, 60);
-  }, [allOrders, query, selectedLocality, storeFilter, filterMode, snapshot]);
+      });
+  }, [allOrders, query, selectedLocality, storeFilter, filterMode, exceptionFilter, snapshot]);
 
   const inspectedOrder = useMemo(() => {
     if (selectedOrderId === null) return null;
     const ord = allOrders.find((o) => o.id === selectedOrderId);
     if (!ord) return null;
-    const delay = deriveOrderDelayInfo(ord, snapshot);
+    const delay = orderDelay(ord, snapshot);
     const store = snapshot.stores.find((s) => s.id === ord.assignedStoreId);
-    const rider = ord.riderId
+    const rider = ord.riderId !== null
       ? snapshot.riders.find((r) => r.id === ord.riderId)
       : undefined;
 
@@ -263,35 +304,38 @@ export function OrdersModule() {
       {/* 1. Order-Centric Page Header + Customer Demo CTA */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="font-display text-[20px] font-semibold text-surface">
-            Fulfilment pipeline &amp; order exceptions
-          </h2>
           <p className="text-[13px] text-soft-dark">
-            Track progression from dark-store pick queues to doorstep delivery, surface SLA exceptions, and test live customer checkout.
+            Track picking, dispatch and delivery across the store network.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setDemoModalOpen(true)}
-          className="inline-flex h-10 items-center gap-2 rounded-[10px] bg-pulse px-4 text-[14px] font-semibold text-ink transition-colors hover:bg-pulse-deep hover:text-[#F4F5F0]"
-        >
-          <ShoppingBag className="h-4 w-4" />
-          {lastCustomerOrderId
-            ? `Customer demo (track #${lastCustomerOrderId})`
-            : "Place customer demo order"}
-        </button>
+        <div className="flex items-center gap-3">
+          <Link
+            href={runtimeMode === "HYBRID" && sessionId
+              ? `/order?journey=1&session_id=${encodeURIComponent(sessionId)}` : "/order"}
+            target="_blank"
+            className="inline-flex h-10 items-center gap-2 rounded-[10px] bg-pulse px-4 text-[14px] font-semibold text-ink transition-colors hover:bg-pulse-deep hover:text-[#F4F5F0]"
+          >
+            <ShoppingBag className="h-4 w-4" />
+            {runtimeMode === "HYBRID" ? "Place order in this simulation" : "Open checkout"}
+          </Link>
+        </div>
       </div>
 
+      <ResumeJourney role="ops" sessionId={sessionId} />
+
       {/* 2. Visual Fulfilment Pipeline (Primary Top Process Centrepiece) */}
-      <section
+      <motion.section
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.24, ease: RF_EASE }}
         aria-label="Order fulfilment stages pipeline"
         className="rounded-[14px] border border-rule-dark bg-panel-dark p-5 shadow-[0_1px_2px_rgba(25,44,38,0.04)]"
       >
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="font-display text-[16px] font-semibold text-surface">
-              End-to-end fulfilment flow
+              Fulfilment pipeline
             </h3>
             <p className="text-[13px] text-soft-dark">
               {snapshot.activeOrders.length} active orders in pipeline ·{" "}
@@ -302,7 +346,7 @@ export function OrdersModule() {
           {filterMode !== "ALL" && (
             <button
               type="button"
-              onClick={() => setFilterMode("ALL")}
+              onClick={clearFilters}
               className="rounded-[9px] border border-rule-dark bg-track-dark px-3 py-1 text-[12px] font-medium text-surface hover:border-forest"
             >
               Show all orders
@@ -312,7 +356,7 @@ export function OrdersModule() {
 
         {/* Continuous Stage Proportion Bar across Active Pipeline */}
         <div
-          className="mb-4 flex h-2.5 overflow-hidden rounded-full bg-track-dark"
+          className="mb-4 flex h-1.5 overflow-hidden rounded-full bg-track-dark"
           aria-hidden="true"
         >
           {PIPELINE_STEPS.slice(0, 4).map((step) => {
@@ -333,7 +377,7 @@ export function OrdersModule() {
         </div>
 
         {/* Connected 5-Stage Horizontal Process Cards */}
-        <div className="grid grid-cols-1 gap-2.5 md:grid-cols-5">
+        <div className="grid grid-cols-2 gap-2.5 md:grid-cols-5">
           {PIPELINE_STEPS.map((step, idx) => {
             const count = pipelineMetrics.counts[step.filterKey];
             const isSelected = filterMode === step.filterKey;
@@ -343,33 +387,37 @@ export function OrdersModule() {
               ]?.slice(0, 2) ?? [];
 
             return (
-              <div key={step.filterKey} className="relative flex items-stretch">
-                <button
+              <div key={step.filterKey} className="relative flex items-stretch last:col-span-2 md:last:col-span-1">
+                <motion.button
                   type="button"
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.22, delay: idx * 0.04, ease: RF_EASE }}
+                  whileHover={{ y: -2 }}
+                  whileTap={{ scale: 0.985 }}
+                  aria-pressed={isSelected}
                   onClick={() =>
                     setFilterMode(isSelected ? "ALL" : step.filterKey)
                   }
                   className={cn(
-                    "flex w-full flex-col justify-between rounded-[12px] border p-3.5 text-left transition-colors",
+                    "flex w-full flex-col justify-between rounded-[12px] border p-3.5 text-left transition-all duration-200",
                     isSelected
-                      ? "border-forest bg-mint/75 ring-1 ring-forest"
-                      : "border-rule-dark bg-track-dark/65 hover:border-soft-dark hover:bg-track-dark",
+                      ? "border-forest bg-pulse-wash ring-1 ring-forest"
+                      : step.color,
                   )}
                 >
                   <div>
                     <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-soft-dark">
-                        <span
-                          className={cn("h-2 w-2 rounded-full", step.dotColor)}
-                        />
+                      <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold md:max-xl:min-h-10">
+                        <step.icon size={16} className="shrink-0" aria-hidden="true" />
                         {step.label}
                       </span>
-                      <span className="text-[11px] text-muted-dark">
+                      <span className="hidden font-mono text-[11px] opacity-70 xl:block">
                         0{idx + 1}
                       </span>
                     </div>
 
-                    <p className="mt-2 font-display text-[28px] font-semibold leading-none tabular-nums text-surface">
+                    <p className="mt-2 font-display text-[31px] font-bold leading-none tabular-nums text-surface">
                       {count.toLocaleString("en-IN")}
                     </p>
                     <p className="mt-1 text-[12px] text-soft-dark">
@@ -389,7 +437,7 @@ export function OrdersModule() {
                       ))}
                     </div>
                   )}
-                </button>
+                </motion.button>
 
                 {idx < PIPELINE_STEPS.length - 1 && (
                   <ArrowRight
@@ -401,12 +449,15 @@ export function OrdersModule() {
             );
           })}
         </div>
-      </section>
+      </motion.section>
 
       {/* 3. Exceptions & Disruption Strip (Muted Mint / Terracotta highlight) */}
-      <section
+      <motion.section
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.24, delay: 0.08, ease: RF_EASE }}
         aria-label="Order exceptions and disruption summary"
-        className="rounded-[14px] border border-rule-dark bg-mint p-4 shadow-[0_1px_2px_rgba(25,44,38,0.04)]"
+        className="rounded-[14px]"
       >
         <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
           <button
@@ -485,10 +536,15 @@ export function OrdersModule() {
             </span>
           </div>
         </div>
-      </section>
+      </motion.section>
 
       {/* 4. Order Directory Table & 5. Order Detail Drawer */}
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+      <motion.div
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.24, delay: 0.12, ease: RF_EASE }}
+        className="grid grid-cols-1 gap-4 xl:grid-cols-12"
+      >
         <div
           className={cn(
             "overflow-hidden rounded-[14px] border border-rule-dark bg-panel-dark shadow-[0_1px_2px_rgba(25,44,38,0.04)]",
@@ -502,12 +558,12 @@ export function OrdersModule() {
                 Order directory
               </h3>
               <span className="rounded-full bg-track-dark px-2.5 py-0.5 text-[12px] font-medium tabular-nums text-soft-dark">
-                {filteredOrders.length} shown
+                {filteredOrders.length} {filteredOrders.length === 1 ? "match" : "matches"}
               </span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative min-w-[200px] sm:w-56">
+            <div className="flex w-full flex-wrap items-center gap-2 [&>select]:max-w-full [&>select]:grow">
+              <div className="relative min-w-[180px] flex-1 basis-56">
                 <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-soft-dark" />
                 <input
                   type="search"
@@ -519,6 +575,34 @@ export function OrdersModule() {
                 />
               </div>
 
+              <select
+                aria-label="Filter orders by exception status"
+                value={exceptionFilter}
+                onChange={(e) => setExceptionFilter(e.target.value)}
+                className="h-8 max-w-full rounded-lg border border-rule-dark bg-track-dark px-2.5 text-xs"
+              >
+                <option value="ALL">All exception statuses</option>
+                {["On schedule", "Traffic congestion", "Weather slowdown", "Weather slowdown + store failover",
+                  "Store pickup delay", "Store pickup / stock-out failover", "Batching-related delay",
+                  "Rider unavailable", "Failover routed", "SKU swapped", "Flex nudge"].map(reason =>
+                  <option key={reason}>{reason}</option>
+                )}
+              </select>
+              <select
+                aria-label="Filter orders by stage"
+                value={filterMode}
+                onChange={(e) => setFilterMode(e.target.value as OrderFilterMode)}
+                className="h-8 rounded-lg border border-rule-dark bg-track-dark px-2.5 text-xs"
+              >
+                <option value="ALL">All stages</option>
+                {PIPELINE_STEPS.map(step => (
+                  <option key={step.filterKey} value={step.filterKey}>
+                    {step.filterKey === "READY" ? "Ready / assigned" : step.label}
+                  </option>
+                ))}
+                <option value="DELAYED">Delayed / SLA risk</option>
+                <option value="DISRUPTED">Disruptions</option>
+              </select>
               <select
                 aria-label="Filter orders by locality"
                 value={selectedLocality}
@@ -538,155 +622,130 @@ export function OrdersModule() {
                 onChange={(e) => setStoreFilter(e.target.value)}
                 className="h-8 rounded-[8px] border border-rule-dark bg-track-dark px-2.5 text-[12px] text-surface focus:outline-none"
               >
-                <option value="ALL">All hubs</option>
+                <option value="ALL">All dark stores</option>
                 {snapshot.stores.map((s) => (
                   <option key={s.id} value={String(s.id)}>
                     {s.code} · {s.name}
                   </option>
                 ))}
               </select>
+              <button type="button" onClick={clearFilters} className="h-8 px-2 text-xs font-semibold text-teal-text hover:underline">
+                Clear filters
+              </button>
             </div>
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-[13px]">
-              <thead>
-                <tr className="border-b border-rule-dark bg-track-dark text-[12px] font-medium text-soft-dark">
-                  <th className="px-4 py-3">Order</th>
-                  <th className="px-4 py-3">Stage</th>
-                  <th className="px-4 py-3">Fulfilment hub</th>
-                  <th className="px-4 py-3">Basket</th>
-                  <th className="px-4 py-3">Rider</th>
-                  <th className="px-4 py-3">ETA / SLA</th>
-                  <th className="px-4 py-3">Exception status</th>
-                  <th className="px-4 py-3 text-right">Details</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-rule-dark/80">
-                {filteredOrders.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan={8}
-                      className="px-4 py-10 text-center text-[13px] text-soft-dark"
-                    >
-                      No orders match the current stage or search filters.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredOrders.map((ord) => {
-                    const delay = deriveOrderDelayInfo(ord, snapshot);
-                    const store = snapshot.stores.find(
-                      (s) => s.id === ord.assignedStoreId,
-                    );
-                    const rider = ord.riderId
-                      ? snapshot.riders.find((r) => r.id === ord.riderId)
-                      : undefined;
-                    const loc = resolveLocalityForPos(
-                      ord.pos,
-                      ord.assignedStoreId,
-                    );
-                    const selected = selectedOrderId === ord.id;
+          <DirectoryTable
+            key={JSON.stringify([sessionId, query, selectedLocality, storeFilter, filterMode, exceptionFilter])}
+            label="Orders"
+            columns={["Order", "Stage", "Dark store", "Basket", "Rider", "Time / SLA", "Exception status", "Details"]}
+            rows={filteredOrders}
+          >
+            {(ord) => {
+              const delay = orderDelay(ord, snapshot);
+              const store = snapshot.stores.find(
+                (s) => s.id === ord.assignedStoreId,
+              );
+              const rider = ord.riderId !== null
+                ? snapshot.riders.find((r) => r.id === ord.riderId)
+                : undefined;
+              const loc = resolveLocalityForPos(
+                ord.pos,
+                ord.assignedStoreId,
+              );
+              const selected = selectedOrderId === ord.id;
 
-                    return (
-                      <tr
-                        key={ord.id}
-                        onClick={() => setSelectedOrderId(ord.id)}
-                        className={cn(
-                          "cursor-pointer transition-colors hover:bg-track-dark/70",
-                          selected && "bg-mint/45",
-                        )}
-                      >
-                        <td className="px-4 py-3.5 font-semibold tabular-nums text-surface">
-                          #{ord.id}
-                          {ord.isCustomerInjected && (
-                            <span className="ml-1.5 rounded-full bg-pulse-wash px-2 py-0.5 text-[11px] font-medium text-amber-text">
-                              Demo
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3.5">
-                          <span
-                            className={cn(
-                              "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[12px] font-medium",
-                              ord.status === "DELIVERED"
-                                ? TELEMETRY_TONE_BADGE.healthy
-                                : ord.status === "OUT_FOR_DELIVERY"
-                                  ? TELEMETRY_TONE_BADGE.warning
-                                  : TELEMETRY_TONE_BADGE.neutral,
-                            )}
-                          >
-                            <span
-                              className={cn(
-                                "h-1.5 w-1.5 rounded-full",
-                                ord.status === "DELIVERED"
-                                  ? "bg-ok"
-                                  : ord.status === "OUT_FOR_DELIVERY"
-                                    ? "bg-pulse"
-                                    : "bg-rain",
-                              )}
-                            />
-                            {STATUS_LABEL[ord.status] ?? ord.status}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3.5">
-                          <span className="font-medium text-surface">
-                            {store?.code ?? `DS-${ord.assignedStoreId + 1}`}
-                          </span>
-                          <span className="block text-[12px] text-soft-dark">
-                            {loc}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3.5 tabular-nums text-soft-dark">
-                          {ord.itemCount} items · ₹{ord.basketValueInr}
-                        </td>
-                        <td className="px-4 py-3.5 tabular-nums text-surface">
-                          {rider?.name ?? "Queued"}
-                        </td>
-                        <td className="px-4 py-3.5 tabular-nums text-surface">
-                          {ord.status === "DELIVERED"
-                            ? `${(ord.deliveredMin - ord.placedMin).toFixed(1)}m actual`
-                            : `${ord.predictedEtaMin.toFixed(0)}m (SLA ${ord.promisedSlaMin}m)`}
-                        </td>
-                        <td className="px-4 py-3.5">
-                          {delay.isDelayed ? (
-                            <span className="font-medium text-alarm-text">
-                              +{delay.delayMinutes}m · {delay.reason}
-                            </span>
-                          ) : ord.wasFailoverStore ? (
-                            <span className="text-teal-text">
-                              Failover routed
-                            </span>
-                          ) : ord.wasSubstituted ? (
-                            <span className="text-amber-text">SKU swapped</span>
-                          ) : (
-                            <span className="text-ok-text">On schedule</span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3.5 text-right">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedOrderId(ord.id);
-                            }}
-                            className="inline-flex h-7 items-center gap-1 rounded-[7px] border border-rule-dark bg-track-dark px-2.5 text-[12px] font-medium text-surface hover:border-forest"
-                          >
-                            Inspect
-                            <ChevronRight className="h-3 w-3" />
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
+              return (
+                <tr
+                  key={ord.id}
+                  onClick={() => setSelectedOrderId(ord.id)}
+                  className={cn(
+                    "cursor-pointer transition-colors hover:bg-mint/40",
+                    selected ? "bg-mint/60 shadow-[inset_3px_0_0_#E5AD48]" : "even:bg-track-dark/50",
+                  )}
+                >
+                  <td className="px-4 py-2.5 font-semibold tabular-nums text-surface">
+                    #{ord.id}
+                    {ord.isCustomerInjected && (
+                      <span className="ml-1.5 rounded-full bg-pulse-wash px-2 py-0.5 text-[11px] font-medium text-amber-text">
+                        Demo
+                      </span>
+                    )}
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <span
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[12px] font-medium",
+                        ord.status === "DELIVERED" ? TELEMETRY_TONE_BADGE.healthy
+                          : ord.status === "OUT_FOR_DELIVERY" ? "bg-[#f8edf1] text-[#772748]"
+                          : ord.status === "PICKING" ? "bg-amber-50 text-amber-800"
+                          : ord.status === "QUEUED_PICK" ? "bg-orange-50 text-orange-800"
+                          : ord.status === "CANCELLED_STOCKOUT" ? TELEMETRY_TONE_BADGE.critical
+                          : "bg-teal-50 text-teal-800",
+                      )}
+                    >
+                      <span className="size-1.5 shrink-0 rounded-full bg-current" />
+                      {STATUS_LABEL[ord.status] ?? ord.status}
+                    </span>
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <span className="font-medium text-surface">
+                      {store?.code ?? `DS-${ord.assignedStoreId + 1}`}
+                    </span>
+                    <span className="block text-[12px] text-soft-dark">
+                      {loc}
+                    </span>
+                  </td>
+                  <td className="px-4 py-2.5 tabular-nums text-soft-dark">
+                    <span className="font-medium text-surface">₹{ord.basketValueInr.toFixed(2)}</span>
+                    <span className="block text-xs">{ord.itemCount} {ord.itemCount === 1 ? "item" : "items"}</span>
+                  </td>
+                  <td className="px-4 py-2.5 tabular-nums text-surface">
+                    {rider?.name ?? "Queued"}
+                  </td>
+                  <td className="px-4 py-2.5 tabular-nums text-surface">
+                    {ord.status === "DELIVERED"
+                      ? `${(ord.deliveredMin - ord.placedMin).toFixed(1)} min actual`
+                      : `${ord.predictedEtaMin.toFixed(1)} min ETA`}
+                    <span className="block text-xs text-soft-dark">SLA {ord.promisedSlaMin} min</span>
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <span className={cn("font-medium", delay.isDelayed ? "text-alarm-text" :
+                      ord.wasFailoverStore || ord.wasSubstituted || ord.wasFlexNudged ? "text-teal-text" : "text-ok-text")}>
+                      {exceptionLabel(ord, delay)}
+                      {delay.isDelayed && <span className="block text-xs">+{delay.delayMinutes} min</span>}
+                    </span>
+                  </td>
+                  <td className="px-4 py-2.5 text-right">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedOrderId(ord.id);
+                      }}
+                      className="inline-flex h-7 items-center gap-1 rounded-[7px] border border-rule-dark bg-track-dark px-2.5 text-[12px] font-medium text-surface hover:border-forest"
+                    >
+                      Inspect
+                      <ChevronRight className="h-3 w-3" />
+                    </button>
+                  </td>
+                </tr>
+              );
+            }}
+          </DirectoryTable>
         </div>
 
         {/* 5. Order Detail Drawer */}
-        {inspectedOrder && (
-          <aside className="space-y-4 rounded-[14px] border border-rule-dark bg-panel-dark p-5 shadow-[0_1px_2px_rgba(25,44,38,0.04)] xl:col-span-4">
+        <AnimatePresence mode="wait">
+          {inspectedOrder && (
+            <motion.aside
+              key={`order-drawer-${inspectedOrder.ord.id}`}
+              initial={{ opacity: 0, x: 14 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: 10 }}
+              transition={{ duration: 0.22, ease: RF_EASE }}
+              className="space-y-4 rounded-[14px] border border-rule-dark bg-panel-dark p-5 shadow-[0_8px_24px_rgba(25,44,38,0.06)] xl:col-span-4"
+            >
             <div className="flex items-start justify-between border-b border-rule-dark pb-3">
               <div>
                 <span className="text-[12px] font-medium text-amber-text">
@@ -839,19 +898,16 @@ export function OrdersModule() {
               onClick={() =>
                 viewEntityOnMap({ type: "order", id: inspectedOrder.ord.id })
               }
-              className="flex h-9 w-full items-center justify-center gap-1.5 rounded-[9px] border border-rule-dark bg-track-dark text-[13px] font-medium text-surface transition-colors hover:border-forest"
+              className="flex h-9 w-full items-center justify-center gap-1.5 rounded-[9px] border border-rule-dark bg-track-dark text-[13px] font-medium text-surface transition-colors hover:border-forest active:scale-[0.99]"
             >
               <Compass className="h-3.5 w-3.5 text-teal-text" />
-              View route context on live map
+              View route on Street Map
             </button>
-          </aside>
-        )}
-      </div>
+          </motion.aside>
+          )}
+        </AnimatePresence>
+      </motion.div>
 
-      <CustomerOrderDemoModal
-        open={demoModalOpen}
-        onClose={() => setDemoModalOpen(false)}
-      />
     </div>
   );
 }

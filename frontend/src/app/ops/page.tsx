@@ -9,12 +9,12 @@ export const metadata: Metadata = {
 };
 
 interface OpsPageProps {
-  searchParams: Promise<{ tab?: string }>;
+  searchParams: Promise<{ tab?: string; session_id?: string }>;
 }
 
 async function OpsContent({ searchParams }: OpsPageProps) {
   const resolved = await searchParams;
-  return <OpsControlTowerClient initialTab={resolved.tab} />;
+  return <OpsControlTowerClient initialTab={resolved.tab} initialSession={resolved.session_id} />;
 }
 
 export default function OpsPage(props: OpsPageProps) {

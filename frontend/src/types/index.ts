@@ -17,11 +17,12 @@ export type EntityId = string;
 
 export type OpsNavSection =
   | "overview"
-  | "live-operations"
+  | "city-map"
+  | "street-map"
   | "orders"
   | "riders"
   | "dark-stores"
-  | "alerts"
+  | "engine-xray"
   | "simulation-lab"
   | "settings";
 
@@ -329,6 +330,12 @@ export interface BackendWsStoreSummary {
 }
 
 export interface BackendWsRiderSummary {
+  leg?: {
+    origin: [number, number];
+    destination: [number, number];
+    progress: number;
+    remaining_drop_ids: number[];
+  } | null;
   id: number;
   name: string;
   lat: number;
@@ -535,6 +542,7 @@ export interface DecomposedStages {
 }
 
 export interface StockoutSwapItem {
+  substitute_price_inr?: number;
   original_sku_id: string;
   substitute_sku_id: string;
   original_name?: string | null;
@@ -569,6 +577,7 @@ export interface CheckoutQuoteInput {
 }
 
 export interface CheckoutQuoteResult {
+  promised_sla_min?: number;
   session_id: string | null;
   store_id: number;
   store_name: string;
@@ -858,10 +867,76 @@ export interface PersistRunResult {
   database_synced: boolean;
 }
 
+export type CopilotEngineMode = "gemini-decision-2" | "offline-rubric-fallback";
+
+export interface DecisionRubricProbability {
+  label: string;
+  probability: number;
+  kind?: "choice" | "noul" | "score";
+}
+
+export interface DecisionRubricPayload {
+  choice?: string;
+  choice_probabilities?: Record<string, number>;
+  noul_probability?: number;
+  noul?: number;
+  escalation_noul?: number;
+  score?: number;
+  score_raw?: number;
+  score_label?: string;
+  score_probabilities?: Record<string, number>;
+  playbook_choice?: string;
+  playbook_probabilities?: Record<string, number>;
+  probabilities?: DecisionRubricProbability[];
+  usage_output_tokens?: number | null;
+  fallback_reason?: string | null;
+  raw?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export interface IncidentEvaluateInput {
+  session_id?: string;
+  incident_photo_base64: string;
+  incident_photo_mime_type: string;
+  note?: string;
+  rider_id?: number;
+  order_id?: number;
+}
+
+export interface IncidentEvaluateResult {
+  session_id: string | null;
+  engine_mode: CopilotEngineMode | string;
+  model: string;
+  incident_category: string;
+  category_probabilities: Record<string, number>;
+  waterlogging_verified: boolean;
+  waterlogging_probability: number;
+  damage_severity: number;
+  damage_severity_label: string;
+  damage_severity_probabilities: Record<string, number>;
+  auto_approve_refund: boolean;
+  auto_approve_refund_probability: number;
+  trigger_rescue_dispatch: boolean;
+  trigger_rescue_dispatch_probability: number;
+  requires_rescue: boolean;
+  severity_score: number;
+  payload_bytes: number;
+  mime_type: string;
+  summary: string;
+  latency_ms: number | null;
+  usage_output_tokens: number | null;
+  fallback_reason: string | null;
+  advisory_only: boolean;
+}
+
 export interface CopilotQueryInput {
   session_id?: string;
   question: string;
   include_baseline_comparison?: boolean;
+  mode?: "decision-2" | "deep-explain";
+  deep_explain?: boolean;
+  incident_photo_base64?: string | null;
+  incident_photo_mime_type?: string;
 }
 
 export interface CopilotCitedMetricItem {
@@ -889,7 +964,7 @@ export interface CopilotRawInsight {
 export interface CopilotQueryResult {
   session_id: string;
   question: string;
-  mode: "gemini" | "offline_fallback";
+  mode: "gemini" | "offline_fallback" | "decision-2" | "deep-explain";
   model: string;
   summary: string;
   root_causes: string[];
@@ -897,14 +972,358 @@ export interface CopilotQueryResult {
   cited_metrics: Record<string, unknown>;
   advisory_only: boolean;
   raw_insight: CopilotRawInsight | null;
+  // Gemini Decision 2 additions (optional for backward compatibility)
+  engine_mode?: CopilotEngineMode | string;
+  decision_rubric?: DecisionRubricPayload | null;
+  playbook_summary?: string | null;
+  latency_ms?: number | null;
+  multimodal_incident?: Record<string, unknown> | null;
 }
 
 export interface CopilotExchange {
   id: string;
   question: string;
   timestampIso: string;
+  hasPhoto?: boolean;
+  deepExplain?: boolean;
   result: CopilotQueryResult | null;
+  incidentResult?: IncidentEvaluateResult | null;
   error?: string | null;
+}
+
+// ---------------------------------------------------------------------------
+// CFO Unit Economics & BYO-CSV Replay Contracts
+// ---------------------------------------------------------------------------
+export type EconomicsProvenanceKey =
+  | "synthetic_benchmark"
+  | "uploaded_replay"
+  | "live";
+
+export interface CfoAssumptionsPayload {
+  realized_capture_pct: number;
+  aov_inr: number;
+  sla_penalty_inr: number;
+  rider_hourly_cost_inr: number;
+  fuel_cost_per_km_inr: number;
+  co2_kg_per_km: number;
+  orders_per_store_per_day: number;
+  stores_count: number;
+  currency_code?: string;
+}
+
+export interface UnitEconomicsRequestPayload {
+  assumptions?: Partial<CfoAssumptionsPayload>;
+  baseline_cost_per_order_inr: number;
+  rapid_flow_cost_per_order_inr: number;
+  baseline_km_per_order: number;
+  rapid_flow_km_per_order: number;
+  baseline_sla_pct: number;
+  rapid_flow_sla_pct: number;
+  baseline_cancel_rate_pct: number;
+  rapid_flow_cancel_rate_pct: number;
+  provenance: EconomicsProvenanceKey;
+}
+
+export interface CfoPnlApiResponse {
+  provenance: EconomicsProvenanceKey;
+  currency_code?: string;
+  assumptions: CfoAssumptionsPayload;
+  baseline_cost_per_order_inr?: number;
+  rapid_flow_cost_per_order_inr?: number;
+  baseline_km_per_order?: number;
+  rapid_flow_km_per_order?: number;
+  baseline_sla_pct?: number;
+  rapid_flow_sla_pct?: number;
+  baseline_cancel_rate_pct?: number;
+  rapid_flow_cancel_rate_pct?: number;
+  raw_op_cost_savings_per_order_inr?: number;
+  captured_op_cost_savings_per_order_inr?: number;
+  captured_sla_penalty_saved_per_order_inr?: number;
+  captured_recovered_margin_per_order_inr?: number;
+  total_lift_per_order_inr?: number;
+  dead_km_saved_per_order?: number;
+  co2_kg_saved_per_order?: number;
+  orders_per_store_month?: number;
+  monthly_lift_per_store_inr?: number;
+  annual_lift_per_store_inr?: number;
+  monthly_cost_savings_per_store_inr?: number;
+  monthly_sla_penalty_saved_per_store_inr?: number;
+  monthly_recovered_margin_per_store_inr?: number;
+  dead_km_saved_per_store_month?: number;
+  co2_kg_saved_per_store_month?: number;
+  monthly_lift_network_inr?: number;
+  annual_lift_network_inr?: number;
+  dead_km_saved_network_month?: number;
+  dead_km_saved_network_year?: number;
+  co2_kg_saved_network_month?: number;
+  co2_kg_saved_network_year?: number;
+  repricing_note?: string;
+  [key: string]: unknown;
+}
+
+export interface ReplayPresetItem {
+  preset_id: string;
+  title?: string;
+  name?: string;
+  description?: string;
+  row_count?: number;
+  orders_count?: number;
+  rain_window_label?: string;
+  duration_hours?: number;
+  filename?: string;
+  [key: string]: unknown;
+}
+
+export interface ReplaySlaComparison {
+  baseline_strict_10min_pct?: number;
+  rapid_flow_strict_10min_pct?: number;
+  strict_10min_delta_pp?: number;
+  baseline_rain_14min_pct?: number;
+  rapid_flow_rain_14min_pct?: number;
+  rain_14min_delta_pp?: number;
+  baseline_all_14min_pct?: number;
+  rapid_flow_all_14min_pct?: number;
+  rain_order_count?: number;
+  baseline_within_sla_pct?: number;
+  rapid_flow_within_sla_pct?: number;
+  rapid_flow_flex_nudged_count?: number;
+  baseline_flex_nudged_count?: number;
+  flex_nudged_count?: number;
+  flex_uptake_pct?: number;
+  fairness_note?: string;
+  [key: string]: unknown;
+}
+
+export interface ReplayPilotCta {
+  label: string;
+  target: string;
+}
+
+export interface ReplayJobResponse {
+  job_id: string;
+  tenant_id?: string;
+  status: "pending" | "running" | "completed" | "failed";
+  progress_pct?: number;
+  source_name?: string;
+  preset_id?: string | null;
+  orders_count?: number;
+  elapsed_sec?: number;
+  input_sha256?: string | null;
+  stream_sha256?: string | null;
+  artifact_uri?: string | null;
+  actuals_summary?: Record<string, unknown> | null;
+  baseline_kpis?: Record<string, unknown> | null;
+  rapid_flow_kpis?: Record<string, unknown> | null;
+  sla_comparison?: ReplaySlaComparison | null;
+  unit_economics?: CfoPnlApiResponse | null;
+  warnings?: string[];
+  errors?: string[];
+  error?: string | null;
+  pilot_cta?: ReplayPilotCta;
+  created_at_utc?: string;
+  completed_at_utc?: string | null;
+  [key: string]: unknown;
+}
+
+export interface ReplayCompactReport {
+  job_id: string;
+  tenant_id?: string;
+  status: "pending" | "running" | "completed" | "failed";
+  provenance?: EconomicsProvenanceKey | string;
+  source_name?: string;
+  preset_id?: string | null;
+  orders_count?: number;
+  duration_min?: number;
+  input_sha256?: string | null;
+  stream_sha256?: string | null;
+  artifact_uri?: string | null;
+  sla_comparison?: ReplaySlaComparison | null;
+  pnl_summary?: Record<string, unknown> | null;
+  warnings?: string[];
+  pilot_cta?: ReplayPilotCta;
+  [key: string]: unknown;
+}
+
+export interface TenantCostConfig {
+  tenant_id?: string;
+  currency_code: string;
+  rider_shift_base_per_hr: number;
+  fuel_running_per_km: number;
+  batch_extra_stop_bonus: number;
+  picker_labor_per_order: number;
+  flex_nudge_credit: number;
+  cancelled_order_loss: number;
+  co2_kg_per_km: number;
+  gross_margin_pct: number;
+  max_speed_dry_kmh?: number;
+  max_speed_rain_kmh?: number;
+  operating_speed_dry_kmh?: number;
+  operating_speed_rain_kmh?: number;
+  max_continuous_work_min?: number;
+  mandatory_break_trigger_min?: number;
+  trip_safety_lookahead_cap_min?: number;
+  mandatory_break_min?: number;
+  max_batch_dry?: number;
+  max_batch_rain?: number;
+  road_detour_factor?: number;
+  updated_at?: string | null;
+  [key: string]: unknown;
+}
+
+export interface EconomicsPnlSummaryQuery {
+  replay_job_id?: string;
+  session_id?: string;
+  realized_capture_pct?: number;
+  stores_count?: number;
+  orders_per_store_per_day?: number;
+  currency_code?: string;
+}
+
+export interface EconomicsPnlSummary {
+  tenant_id?: string;
+  provenance: EconomicsProvenanceKey | string;
+  currency_code: string;
+  source_id?: string | null;
+  source_label?: string | null;
+  replay_job_id?: string | null;
+  session_id?: string | null;
+  cost_config?: Partial<TenantCostConfig> | null;
+  pnl_report?: CfoPnlApiResponse | null;
+  monthly_lift_per_store_inr?: number;
+  annual_lift_per_store_inr?: number;
+  monthly_lift_network_inr?: number;
+  annual_lift_network_inr?: number;
+  co2_kg_saved_network_month?: number;
+  co2_kg_saved_network_year?: number;
+  dead_km_saved_network_month?: number;
+  dead_km_saved_network_year?: number;
+  warnings?: string[];
+  pilot_cta?: ReplayPilotCta;
+  [key: string]: unknown;
+}
+
+// ---------------------------------------------------------------------------
+// Phase 4: Multi-City Onboarding, Pitch Storyboard, Shift Forecast & Picker
+// ---------------------------------------------------------------------------
+export type StorageClass = "AMBIENT" | "CHILLED_4C" | "FROZEN_MINUS18C";
+
+export interface CityStoreItem {
+  store_id: number;
+  code: string;
+  name: string;
+  zone?: string;
+  lat: number;
+  lon: number;
+  x_km?: number;
+  z_km?: number;
+  h3_cell?: string;
+  pickers_normal?: number;
+  pickers_peak?: number;
+  demand_weight?: number;
+  gated_society_share?: number;
+}
+
+export interface CityConfigItem {
+  city_id: string;
+  tenant_id?: string;
+  display_name: string;
+  center_lat: number;
+  center_lon: number;
+  circuity_factor: number;
+  timezone: string;
+  h3_resolution: number;
+  is_preset: boolean;
+  stores: CityStoreItem[];
+  peak_windows?: Array<[number, number]>;
+  default_start_hour?: number;
+  created_at?: string | null;
+}
+
+export interface CreateCityInput {
+  city_id: string;
+  display_name: string;
+  center_lat?: number;
+  center_lon?: number;
+  circuity_factor?: number;
+  timezone?: string;
+  h3_resolution?: number;
+  stores: CityStoreItem[];
+}
+
+export interface UploadCityStoresInput {
+  file: File;
+  city_id: string;
+  display_name: string;
+  circuity_factor?: number;
+  timezone?: string;
+}
+
+export interface PitchStoryboardAct {
+  act_number: number;
+  title: string;
+  duration_sec: number;
+  narrative: string;
+  key_metric_label: string;
+  key_metric_value: string;
+  action_hint: string;
+}
+
+export interface PitchStoryboardResponse {
+  session_id: string;
+  provenance: string;
+  total_duration_sec: number;
+  acts: PitchStoryboardAct[];
+}
+
+export interface ShiftForecastAdvisoryItem {
+  store_id: number;
+  store_code: string;
+  store_name: string;
+  horizon_min: number;
+  expected_orders_30m: number;
+  peak_arrival_rate_per_min: number;
+  current_pickers: number;
+  required_pickers: number;
+  recommended_flex_pickers: number;
+  lead_time_min: number;
+  urgency: string;
+  advisory: string;
+}
+
+export interface ShiftForecastResponse {
+  session_id: string;
+  sim_time_min: number;
+  advisories: ShiftForecastAdvisoryItem[];
+}
+
+export interface PickerQueueItem {
+  order_id: number | string;
+  sku_id: string;
+  sku_name: string;
+  storage_class: StorageClass | string;
+  shelf_life_hours_remaining: number;
+  thermal_cap_min: number | null;
+  fefo_boost: number;
+  effective_slack_min: number;
+  swap_suggestion: string | null;
+}
+
+export interface NearExpiryBundleItem {
+  bundle_id: string;
+  primary_sku_id: string;
+  primary_sku_name: string;
+  pair_with_name: string;
+  markdown_pct: number;
+  shelf_life_hours_remaining: number;
+  reason: string;
+}
+
+export interface PickerQueueResponse {
+  session_id: string;
+  store_id: number | null;
+  sim_time_min: number;
+  items: PickerQueueItem[];
+  near_expiry_bundles: NearExpiryBundleItem[];
 }
 
 // ---------------------------------------------------------------------------
@@ -1028,6 +1447,241 @@ export interface PulseOpsContextValue {
   askCopilot: (
     question: string,
     includeBaselineComparison?: boolean,
+    opts?: {
+      deepExplain?: boolean;
+      incidentPhotoBase64?: string | null;
+      incidentPhotoMimeType?: string;
+    },
   ) => Promise<CopilotQueryResult | null>;
+  evaluateIncidentPhoto: (
+    req: IncidentEvaluateInput,
+  ) => Promise<IncidentEvaluateResult | null>;
   clearCopilotHistory: () => void;
+}
+
+// ---------------------------------------------------------------------------
+// Engine X-Ray Trace Contracts
+// ---------------------------------------------------------------------------
+export type EngineTraceStageStatus = "ok" | "clamped" | "alert";
+
+export interface EngineTraceStage {
+  id: string;
+  label: string;
+  latency_ms: number;
+  items_in: number;
+  items_out: number;
+  status: EngineTraceStageStatus;
+  detail: string;
+}
+
+export interface EngineTraceBatchItem {
+  rider_id: number;
+  rider_name: string;
+  store_id: number;
+  store_code: string;
+  order_ids: number[];
+  route_stop_order_ids: number[];
+  batch_size: number;
+  estimated_trip_min: number;
+  dispatch_cost: number;
+  bearing_spread_deg: number;
+  distance_saved_km: number;
+  is_enroute_lookahead: boolean;
+  is_batched: boolean;
+}
+
+export interface EngineTraceStoreCandidate {
+  store_id: number;
+  store_code: string;
+  store_name: string;
+  distance_km: number;
+  travel_min: number;
+  queue_wait_min: number;
+  hysteresis_bonus_min: number;
+  scarcity_penalty_min: number;
+  total_score: number;
+  rejected: boolean;
+  reject_reason: string | null;
+  selected: boolean;
+}
+
+export interface EngineTraceSubstitution {
+  missing_sku: string;
+  substitute_sku: string;
+}
+
+export interface EngineTraceOrderRouting {
+  order_id: number;
+  customer_label: string;
+  home_store_id: number;
+  selected_store_id: number;
+  selected_store_code: string;
+  was_failover: boolean;
+  stockout_detected: boolean;
+  bulky_throttled: boolean;
+  substitutions: EngineTraceSubstitution[];
+  reason: string;
+  candidates: EngineTraceStoreCandidate[];
+}
+
+export interface EngineTraceSafetyGauge {
+  id:
+    | "speed_cap"
+    | "batch_cap"
+    | "max_consec_work"
+    | "frozen_thermal_cap"
+    | string;
+  label: string;
+  current: number;
+  ceiling: number;
+  unit: string;
+  clamped_mode: "DRY" | "RAIN" | "NORMAL" | "ALERT";
+  compliant: boolean;
+  note: string;
+}
+
+export interface EngineTraceFeatureDriver {
+  name: string;
+  label: string;
+  importance_pct: number;
+  direction?: "up" | "down";
+}
+
+export interface EngineTraceHawkesPoint {
+  t_min: number;
+  lambda: number;
+  ml_p50?: number;
+  ml_p90?: number;
+}
+
+export type EngineTraceIntensityPoint = EngineTraceHawkesPoint;
+
+export interface EngineTraceHawkesStore {
+  store_id: number;
+  store_code: string;
+  store_name: string;
+  expected_orders_30m: number;
+  peak_rate_per_min: number;
+  current_pickers: number;
+  required_pickers: number;
+  recommended_flex_pickers: number;
+  urgency: "CALM" | "WATCH" | "SURGE" | "CRITICAL";
+  advisory: string;
+  intensity_curve: EngineTraceHawkesPoint[];
+  ml_p50_orders_30m?: number;
+  ml_p90_orders_30m?: number;
+  surge_probability?: number;
+  ml_model_loaded?: boolean;
+  weather_rain_prob_30m?: number;
+  hawkes_mle_alpha?: number;
+  hawkes_mle_beta?: number;
+  top_features?: EngineTraceFeatureDriver[];
+}
+
+export interface EngineTraceMlDemandMetrics {
+  loaded: boolean;
+  model_name: string;
+  wape_pct: number | null;
+  p90_coverage_pct: number | null;
+  mae: number | null;
+  inference_ms: number | null;
+  weather_source: string;
+  cost_per_order_inr: string;
+}
+
+export interface DemandBaselineMetrics {
+  mae: number;
+  wape_pct: number;
+  tweedie_deviance: number;
+  p90_coverage_pct: number | null;
+}
+
+export interface DemandFeatureDriver {
+  name: string;
+  label: string;
+  importance_pct: number;
+}
+
+export interface DemandTrainResponse {
+  status: string;
+  tenant_id: string;
+  source_name: string;
+  rows_used: number;
+  buckets_built: number;
+  train_ms: number;
+  onnx_size_kb: number;
+  model_name: string;
+  metrics: {
+    lightgbm_tweedie: DemandBaselineMetrics;
+    naive_seasonal: DemandBaselineMetrics;
+    ewma: DemandBaselineMetrics;
+    fixed_hawkes: DemandBaselineMetrics;
+  };
+  top_features: DemandFeatureDriver[];
+  hawkes_mle_summary: {
+    avg_mu: number;
+    avg_alpha: number;
+    avg_beta: number;
+    stores_fitted: number;
+  };
+  notes: string[];
+}
+
+export interface EngineTraceH3Cell {
+  h3_cell: string;
+  x_km: number;
+  z_km: number;
+  intensity: number;
+  speed_mult: number;
+  kind: "demand" | "waterlog" | "gridlock";
+}
+
+export type EngineTraceEventType =
+  | "BATCH_FORMED"
+  | "ORDER_DEFERRED"
+  | "FAILOVER_TRIGGERED"
+  | "SKU_SUBSTITUTED"
+  | "RESCUE_DISPATCHED"
+  | "RAIN_CAP_ENGAGED"
+  | "REPOSITION_CMD"
+  | "THERMAL_CLAMP";
+
+export interface EngineTraceEvent {
+  id: string;
+  sim_min: number;
+  clock: string;
+  type: EngineTraceEventType;
+  severity: "info" | "warning" | "critical" | "success";
+  title: string;
+  detail: string;
+  target_type: "store" | "rider" | "order" | null;
+  target_id: number | null;
+}
+
+export interface EngineTraceResponse {
+  session_id: string;
+  tenant_id: string;
+  city_id: string;
+  sim_min: number;
+  clock: string;
+  source: "backend_engine" | "local_twin_trace";
+  regime: string;
+  is_raining: boolean;
+  solver_backend: string;
+  solver_latency_ms: number;
+  max_batch_cap: number;
+  active_order_count: number;
+  deferred_order_ids: number[];
+  stages: EngineTraceStage[];
+  batches: EngineTraceBatchItem[];
+  candidate_batch_count: number;
+  singleton_count: number;
+  batched_order_count: number;
+  routing_decisions: EngineTraceOrderRouting[];
+  safety_gauges: EngineTraceSafetyGauge[];
+  hawkes_stores: EngineTraceHawkesStore[];
+  h3_cells: EngineTraceH3Cell[];
+  h3_forecast_cells?: EngineTraceH3Cell[];
+  ml_demand_metrics?: EngineTraceMlDemandMetrics;
+  events: EngineTraceEvent[];
 }

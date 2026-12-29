@@ -8,23 +8,16 @@ function trimTrailingSlash(url: string): string {
   return url.replace(/\/+$/, "");
 }
 
-function inferBrowserLocalHost(fallbackUrl: string, ws = false): string {
+function inferBrowserWsUrl(): string {
   if (typeof window === "undefined") {
-    return fallbackUrl;
+    return DEFAULT_WS_BASE_URL;
   }
   const host = window.location.hostname;
   if (host === "127.0.0.1" || host === "localhost") {
-    const proto =
-      window.location.protocol === "https:"
-        ? ws
-          ? "wss:"
-          : "https:"
-        : ws
-          ? "ws:"
-          : "http:";
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
     return `${proto}//${host}:8000`;
   }
-  return fallbackUrl;
+  return DEFAULT_WS_BASE_URL;
 }
 
 export function resolveApiBaseUrl(): string {
@@ -32,7 +25,8 @@ export function resolveApiBaseUrl(): string {
   if (configured) {
     return trimTrailingSlash(configured);
   }
-  return trimTrailingSlash(inferBrowserLocalHost(DEFAULT_API_BASE_URL, false));
+  // The Next.js rewrites forward browser requests to the gateway on any frontend port.
+  return typeof window === "undefined" ? DEFAULT_API_BASE_URL : window.location.origin;
 }
 
 export function resolveWsBaseUrl(): string {
@@ -44,7 +38,7 @@ export function resolveWsBaseUrl(): string {
   if (apiConfigured) {
     return trimTrailingSlash(apiConfigured.replace(/^http/i, "ws"));
   }
-  return trimTrailingSlash(inferBrowserLocalHost(DEFAULT_WS_BASE_URL, true));
+  return inferBrowserWsUrl();
 }
 
 export const env = {
@@ -59,8 +53,9 @@ export const env = {
   initialDemoMinute: 0,
   localFallbackDemoMinute: 708,
   apiTimeoutMs: 45_000,
+  decisionTimeoutMs: 12_000,
   copilotTimeoutMs: 65_000,
-  benchmarkTimeoutMs: 30_000,
+  benchmarkTimeoutMs: 60_000,
   wsReconnectBaseMs: 800,
   wsReconnectMaxMs: 12_000,
   wsHeartbeatIntervalMs: 15_000,

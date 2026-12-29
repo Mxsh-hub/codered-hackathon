@@ -1,3 +1,4 @@
+import { VERIFIED_BENCHMARK_RESULTS } from "@/services/simulation/verifiedBenchmarks";
 import type {
   CustomerOrderNode,
   DarkStoreNode,
@@ -18,8 +19,9 @@ import type {
  * Operations Control Tower data module.
  *
  * Data provenance:
- * 1. VERIFIED_SC01_BENCHMARKS: Verified evaluation figures from SC-01 (Seed 2026,
- *    3,229 orders) comparing BaselinePolicy vs PULSE in codered_context.md.
+ * 1. VERIFIED_SC01_BENCHMARKS: Derived directly from VERIFIED_BENCHMARK_RESULTS["SC-01"]
+ *    (5-seed Python evaluation, seeds 2026–2030, mean ± sample std ddof=1, 3,596±52 orders,
+ *    routing_mode="haversine_1.32x", H3 repositioning defaulted OFF) from results/scorecard.json.
  * 2. MOCK_* datasets: Illustrative mid-shift operational snapshot and relative
  *    schematic topology for UI layout and interaction testing — NOT live telemetry,
  *    actual GPS coordinates, or backend API responses.
@@ -29,7 +31,7 @@ export const MOCK_KPI_METRICS: KpiMetric[] = [
   {
     id: "total-orders",
     label: "Total orders",
-    value: "3,229",
+    value: "3,596",
     sublabel: "SC-01 daily order scale",
     deltaLabel: "Mock snapshot",
     tone: "healthy",
@@ -369,7 +371,7 @@ export const MOCK_ORDER_STAGES: OrderStageSummary[] = [
     label: "Delivered",
     count: 2840,
     sharePercent: 100,
-    avgTimeLabel: "9.57m SC-01 avg",
+    avgTimeLabel: "10.10m SC-01 avg",
     tone: "healthy",
   },
 ];
@@ -630,44 +632,31 @@ export const MOCK_RIDER_UTILIZATION: RiderUtilizationBand[] = [
 ];
 
 /**
- * Verified SC-01 Benchmark Results (Seed 2026, 3,229 orders) from codered_context.md.
- * Displayed separately from simulated mid-shift operational tables.
+ * Verified 5-seed Python SC-01 Benchmark Results (seeds 2026–2030, 3,596±52 orders, haversine_1.32x),
+ * derived directly from VERIFIED_BENCHMARK_RESULTS["SC-01"] with zero duplicated literals.
+ * Identical-clock SLAs (strict <= 10.0m, rain <= 14.0m) are reported for both arms.
  */
-export const VERIFIED_SC01_BENCHMARKS: VerifiedBenchmarkMetric[] = [
-  {
-    id: "sc01-avg",
-    label: "Average delivery time",
-    baselineValue: "20.00 min",
-    pulseValue: "9.57 min",
-    deltaLabel: "-52.2%",
-    baselineBarPercent: 100,
-    pulseBarPercent: 48,
-  },
-  {
-    id: "sc01-sla",
-    label: "On-time within-SLA rate",
-    baselineValue: "54.56%",
-    pulseValue: "78.48%",
-    deltaLabel: "+43.8% rel",
-    baselineBarPercent: 55,
-    pulseBarPercent: 78,
-  },
-  {
-    id: "sc01-rain",
-    label: "Monsoon rain average",
-    baselineValue: "39.06 min",
-    pulseValue: "16.59 min",
-    deltaLabel: "46.42% SLA vs 2.44%",
-    baselineBarPercent: 100,
-    pulseBarPercent: 42,
-  },
-  {
-    id: "sc01-mae",
-    label: "Checkout ETA MAE",
-    baselineValue: "14.37 min",
-    pulseValue: "1.88 min",
-    deltaLabel: "-86.9%",
-    baselineBarPercent: 100,
-    pulseBarPercent: 13,
-  },
+const SC01_METRIC_SPEC: Array<{ metricId: string; id: string; label: string }> = [
+  { metricId: "avg-deliv", id: "sc01-avg", label: "Average delivery time (5-seed)" },
+  { metricId: "strict-sla", id: "sc01-sla", label: "Strict ≤ 10.0m SLA (both)" },
+  { metricId: "rain-14", id: "sc01-rain", label: "Rain ≤ 14.0m SLA (both)" },
+  { metricId: "mae", id: "sc01-mae", label: "Checkout ETA MAE" },
 ];
+
+export const VERIFIED_SC01_BENCHMARKS: VerifiedBenchmarkMetric[] = SC01_METRIC_SPEC.flatMap(
+  ({ metricId, id, label }) => {
+    const m = VERIFIED_BENCHMARK_RESULTS["SC-01"].metrics.find((item) => item.id === metricId);
+    if (!m) return [];
+    return [
+      {
+        id,
+        label,
+        baselineValue: m.baseline,
+        pulseValue: m.pulse,
+        deltaLabel: m.delta,
+        baselineBarPercent: m.baselinePct,
+        pulseBarPercent: m.pulsePct,
+      },
+    ];
+  },
+);

@@ -24,7 +24,11 @@ def rewrite_sql_schema(sql: str, target_schema: str) -> str:
         return sql
     # Replace qualified identifiers `pulse.foo`, `SCHEMA pulse`, and `search_path = pulse`
     rewritten = re.sub(r"\bpulse\.", f"{target_schema}.", sql)
-    rewritten = re.sub(r"\bSCHEMA\s+pulse\b", f"SCHEMA {target_schema}", rewritten)
+    rewritten = re.sub(
+        r"\b(SCHEMA\s+(?:IF\s+NOT\s+EXISTS\s+)?)pulse\b",
+        rf"\1{target_schema}",
+        rewritten,
+    )
     rewritten = re.sub(r"\bsearch_path\s*=\s*pulse\b", f"search_path = {target_schema}", rewritten)
     return rewritten
 

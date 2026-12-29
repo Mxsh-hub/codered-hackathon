@@ -54,6 +54,7 @@ from api.schemas import (
     WsHourlyBucket,
     WsKpiSummary,
     WsOrderSummary,
+    WsRiderLeg,
     WsRiderSummary,
     WsStoreSummary,
 )
@@ -72,6 +73,7 @@ from db.pulse_db.repositories import (
     runs as runs_repo,
     sessions as sessions_repo,
 )
+from engine.core.pulse_engine import PulseCoreEngine
 from engine.core.sku_graph import SKUGraph
 from engine.evaluation.kpi import SimulationKPIs, compute_kpis
 from engine.evaluation.safety_audit import export_run_artifacts, verify_safety_audit
@@ -91,7 +93,12 @@ from engine.shared.contracts import (
     RuntimeMode,
     WorldSnapshot,
 )
-from engine.shared.geo import latlon_to_local_km, local_km_to_latlon
+from engine.shared.geo import (
+    BENGALURU_DARK_STORES,
+    latlon_to_local_km,
+    local_km_to_h3,
+    local_km_to_latlon,
+)
 from engine.shared.ports import (
     STREAM_DISRUPTIONS,
     STREAM_ORDERS,
@@ -142,6 +149,7 @@ class ManagedSession:
     mode: RuntimeMode
     scenario_id: str
     seed: int
+    tenant_id: str = "default"
     async_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     playback: PlaybackState = field(default_factory=PlaybackState)
     subscribers: Set[WebSocket] = field(default_factory=set)
@@ -153,6 +161,17 @@ class ManagedSession:
     last_plan: Optional[DispatchPlan] = None
     live_orders: Dict[int, OrderEvent] = field(default_factory=dict)
     order_swaps: Dict[int, List[StockoutSwapItem]] = field(default_factory=dict)
+    checkouts: Dict[str, Tuple[str, int]] = field(default_factory=dict)
+    checkout_eta: Dict[int, float] = field(default_factory=dict)
+    playback_error: Optional[str] = None
+    business_id: Optional[str] = None
+
+    def pending_checkout(self) -> bool:
+        """Keep time advancing while a shopper is waiting, even without an Ops socket."""
+        twin = self.controller.pulse_twin
+        return bool(twin and self.checkout_eta and any(
+            order.order_id in self.checkout_eta for order in twin.active_orders
+        ))
 
 
 # ---------------------------------------------------------------------------
@@ -444,8 +463,10 @@ class GatewaySessionManager:
         self._parquet_dir: Path = Path(parquet_dir or settings.PARQUET_OUTPUT_DIR)
 
         self._sku_graph: SKUGraph = SKUGraph(seed=settings.DEFAULT_SCENARIO_SEED)
+        self._readonly_engine: Optional[PulseCoreEngine] = None
         self._registry_lock = threading.RLock()
         self._sessions: Dict[str, ManagedSession] = {}
+        self.checkout_lock = asyncio.Lock()
         self._default_session_id: Optional[str] = None
         self._order_session_map: Dict[int, str] = {}
         self._next_live_order_id: int = 95001
@@ -575,32 +596,251 @@ class GatewaySessionManager:
             self._owns_async_http = True
         return self._async_http
 
-    def _get_session(self, session_id: str) -> ManagedSession:
-        """Lookup active ManagedSession by ID or raise SessionNotFoundError."""
+    def _get_session(
+        self,
+        session_id: str,
+        tenant_id: Optional[str] = None,
+    ) -> ManagedSession:
+        """Lookup active ManagedSession by ID and optional tenant ownership."""
         with self._registry_lock:
             session = self._sessions.get(session_id)
-        if session is None:
+        if session is None or (tenant_id is not None and session.tenant_id != tenant_id):
             raise SessionNotFoundError(f"Session '{session_id}' not found")
         return session
 
-    async def _resolve_or_create_session(
-        self, session_id: Optional[str] = None
-    ) -> ManagedSession:
-        """Return explicit session, current default session, or auto-create HYBRID session."""
-        if session_id is not None:
-            return self._get_session(session_id)
+    def _resolve_existing_session(
+        self,
+        session_id: Optional[str] = None,
+        tenant_id: Optional[str] = None,
+    ) -> Optional[ManagedSession]:
+        """Return matching active session without ever creating a new session."""
         with self._registry_lock:
+            if session_id is not None:
+                session = self._sessions.get(session_id)
+                if session is None:
+                    return None
+                if tenant_id is not None and session.tenant_id != tenant_id:
+                    return None
+                return session
+
             if self._default_session_id and self._default_session_id in self._sessions:
-                return self._sessions[self._default_session_id]
-            if self._sessions:
-                first_id = next(iter(self._sessions))
-                self._default_session_id = first_id
-                return self._sessions[first_id]
+                default_sess = self._sessions[self._default_session_id]
+                if tenant_id is None or default_sess.tenant_id == tenant_id:
+                    return default_sess
+
+            for cand in self._sessions.values():
+                if tenant_id is None or cand.tenant_id == tenant_id:
+                    return cand
+        return None
+
+    def _get_readonly_engine(self) -> PulseCoreEngine:
+        """Lazily create a stateless PulseCoreEngine for read-only checkout quotes."""
+        if self._readonly_engine is None:
+            self._readonly_engine = PulseCoreEngine(sku_graph=self._sku_graph)
+        return self._readonly_engine
+
+    def _stateless_quote_checkout(
+        self,
+        req: CheckoutQuoteRequest,
+        t0: float,
+    ) -> CheckoutQuoteResponse:
+        """Compute a stateless read-only quote against canonical stores with no session mutation."""
+        if req.x_km is not None and req.z_km is not None:
+            x_km, z_km = float(req.x_km), float(req.z_km)
+            lat, lon = local_km_to_latlon(x_km, z_km)
+        elif req.lat is not None and req.lon is not None:
+            lat, lon = float(req.lat), float(req.lon)
+            x_km, z_km = latlon_to_local_km(lat, lon)
+        else:
+            x_km, z_km = 0.0, 0.0
+            lat, lon = local_km_to_latlon(0.0, 0.0)
+
+        stores = [
+            DarkStoreState(
+                store_id=cfg.store_id,
+                code=cfg.code,
+                name=cfg.name,
+                zone=cfg.zone,
+                x_km=cfg.x_km,
+                z_km=cfg.z_km,
+                lat=cfg.lat,
+                lon=cfg.lon,
+                h3_cell=cfg.h3_cell,
+                pickers_normal=cfg.pickers_normal,
+                pickers_peak=cfg.pickers_peak,
+                active_pickers=cfg.pickers_normal,
+            )
+            for cfg in BENGALURU_DARK_STORES
+        ]
+        nearest_store_id = min(
+            stores, key=lambda s: math.hypot(x_km - s.x_km, z_km - s.z_km)
+        ).store_id
+        sku_ids = list(req.sku_ids)
+        weight_kg = (
+            float(req.basket_weight_kg)
+            if req.basket_weight_kg is not None
+            else round(
+                max(
+                    0.2,
+                    sum(
+                        (s.weight_kg if (s := self._sku_graph.get_sku(sid)) else 0.5)
+                        for sid in sku_ids
+                    ),
+                ),
+                3,
+            )
+        )
+        order = OrderEvent(
+            order_id=0,
+            placed_min=0.0,
+            x_km=x_km,
+            z_km=z_km,
+            lat=lat,
+            lon=lon,
+            h3_cell=local_km_to_h3(x_km, z_km),
+            nearest_store_id=nearest_store_id,
+            sku_ids=sku_ids,
+            item_count=req.item_count or max(1, len(sku_ids)),
+            basket_value_inr=req.basket_value_inr,
+            basket_weight_kg=weight_kg,
+            is_gated_society=req.is_gated_society,
+            accepts_substitution=req.accepts_substitution,
+            promised_sla_min=req.promised_sla_min,
+        )
+        snapshot = WorldSnapshot(
+            session_id="stateless",
+            runtime_mode=RuntimeMode.LIVE,
+            sim_min=0.0,
+            clock="07:00:00",
+            stores=stores,
+        )
+        details = self._get_readonly_engine().quote_checkout_with_details(
+            order=order,
+            snapshot=snapshot,
+            use_routing_provider=req.use_routing_provider,
+        )
+        store_id = details.routing.store_id if details.routing.store_id >= 0 else nearest_store_id
+        store_name = next((s.name for s in stores if s.store_id == store_id), "")
+        swaps = self._build_swap_items(details.substitutions_applied)
+        nudge: Optional[FlexSlotNudgeSchema] = None
+        if details.eta.flex_nudge_available:
+            extra_min = int(details.flex_nudge_extra_min or 6)
+            credit_inr = float(details.flex_nudge_credit_inr or 10.0)
+            nudge = FlexSlotNudgeSchema(
+                available=True,
+                extra_min=extra_min,
+                credit_inr=credit_inr,
+                label=f"+{extra_min} min flexible delivery (+Rs {credit_inr:.0f} credit)",
+            )
+
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        return CheckoutQuoteResponse(
+            session_id=None,
+            store_id=store_id,
+            store_name=store_name,
+            eta_point_min=float(details.eta.total_min),
+            eta_low_min=float(details.eta.low_min),
+            eta_high_min=float(details.eta.high_min),
+            decomposed_stages=DecomposedStagesSchema(
+                pick_queue_min=float(details.eta.pick_queue_min),
+                pick_pack_min=float(details.eta.pick_pack_min),
+                rider_sync_min=float(details.eta.rider_sync_min),
+                transit_min=float(details.eta.transit_min),
+                handover_min=float(details.eta.handover_min),
+                residual_adjust_min=float(details.eta.residual_adjust_min),
+            ),
+            stockout_swaps=swaps,
+            flex_slot_nudge=nudge,
+            bulky_throttled=bool(details.routing.bulky_throttled),
+            was_failover=bool(details.routing.was_failover),
+            regime=details.regime,
+            reason=str(details.routing.reason or "stateless_readonly_quote"),
+            quote_latency_ms=round(elapsed_ms, 3),
+        )
+
+    def _empty_copilot_context(self, session_id: Optional[str] = None) -> Dict[str, Any]:
+        """Build a safe empty read-only telemetry context without creating a session."""
+        return {
+            "session_id": session_id or "none",
+            "mode": None,
+            "scenario_id": None,
+            "seed": None,
+            "telemetry_available": False,
+            "sim_time_min": "insufficient telemetry",
+            "clock": "insufficient telemetry",
+            "regime": "UNKNOWN",
+            "is_raining": False,
+            "rain_speed_cap_kmh": None,
+            "fleet_drop_active": False,
+            "overrides": {},
+            "kpis": {
+                "pulse": None,
+                "baseline": None,
+            },
+            "stores": [],
+            "rider_summary": {
+                "active_count": 0,
+                "status_counts": {},
+                "max_consec_work_min": None,
+                "avg_moving_speed_kmh": 0.0,
+            },
+            "active_obstacles": [],
+            "alerts": [],
+        }
+
+    async def _resolve_or_create_session(
+        self,
+        session_id: Optional[str] = None,
+        tenant_id: str = "default",
+    ) -> ManagedSession:
+        """Return explicit session, tenant default session, or auto-create HYBRID session."""
+        if session_id is not None:
+            return self._get_session(session_id, tenant_id=tenant_id)
+        existing = self._resolve_existing_session(session_id=None, tenant_id=tenant_id)
+        if existing is not None:
+            with self._registry_lock:
+                self._default_session_id = existing.session_id
+            return existing
 
         summary = await self.create_session(
-            CreateEngineSessionRequest(mode=RuntimeMode.HYBRID, scenario_id="SC-01")
+            CreateEngineSessionRequest(mode=RuntimeMode.HYBRID, scenario_id="SC-01"),
+            tenant_id=tenant_id,
         )
-        return self._get_session(summary.session_id)
+        return self._get_session(summary.session_id, tenant_id=tenant_id)
+
+    async def business_session(self, tenant: str, business_id: str) -> ManagedSession:
+        """Reconnect the storefront to its own active checkout simulation."""
+        async with self.checkout_lock:
+            with self._registry_lock:
+                for session in reversed(self._sessions.values()):
+                    if (session.tenant_id == tenant and session.business_id == business_id
+                            and session.controller.pulse_twin.sim_min < session.controller.scenario_cfg.duration_min):
+                        return session
+            summary = await self.create_session(
+                CreateEngineSessionRequest(mode=RuntimeMode.HYBRID, scenario_id="SC-01"),
+                tenant_id=tenant, business_id=business_id,
+            )
+            return self._get_session(summary.session_id, tenant)
+
+    async def shopping_session(self, tenant: str, sid: Optional[str]) -> ManagedSession:
+        """Use the requested HYBRID world or share the newest active one per tenant."""
+        async with self.checkout_lock:
+            if sid:
+                found = self._resolve_existing_session(sid, tenant)
+                if not found or found.mode != RuntimeMode.HYBRID:
+                    raise SessionNotFoundError(sid)
+                return found
+            with self._registry_lock:
+                for session in reversed(self._sessions.values()):
+                    if (session.tenant_id == tenant and session.mode == RuntimeMode.HYBRID
+                            and session.business_id is None
+                            and session.controller.pulse_twin.sim_min < session.controller.scenario_cfg.duration_min):
+                        return session
+            summary = await self.create_session(
+                CreateEngineSessionRequest(mode=RuntimeMode.HYBRID, scenario_id="SC-01"),
+                tenant_id=tenant,
+            )
+            return self._get_session(summary.session_id, tenant)
 
     def active_session_count(self) -> int:
         """Return count of currently active gateway sessions."""
@@ -621,7 +861,10 @@ class GatewaySessionManager:
     # Session Lifecycle
     # ------------------------------------------------------------------
     async def create_session(
-        self, req: CreateEngineSessionRequest
+        self,
+        req: CreateEngineSessionRequest,
+        tenant_id: str = "default",
+        business_id: Optional[str] = None,
     ) -> SessionSummaryResponse:
         """Create a new gateway session backed by DualLockstepController on Port 8001."""
         scenario_cfg = ScenarioLoader.load(req.scenario_id)
@@ -632,7 +875,7 @@ class GatewaySessionManager:
                 update={"stochastic_fluctuations": merged_fluct}
             )
 
-        def _init_controller() -> DualLockstepController:
+        def _init_controller() -> Tuple[DualLockstepController, Optional[DispatchPlan]]:
             """Instantiate DualLockstepController and jump to initial_sim_min if set."""
             ctrl = DualLockstepController(
                 scenario=scenario_cfg,
@@ -641,23 +884,33 @@ class GatewaySessionManager:
                 session_id=req.session_id,
                 core_engine_url=self.core_engine_url,
             )
+            init_plan: Optional[DispatchPlan] = None
             if req.initial_sim_min > 0.0 and ctrl.mode != RuntimeMode.LIVE:
-                ctrl.jump_to_minute(req.initial_sim_min)
-            return ctrl
+                jump_res = ctrl.jump_to_minute(req.initial_sim_min)
+                raw_plan = jump_res.get("last_plan") if isinstance(jump_res, dict) else None
+                if isinstance(raw_plan, DispatchPlan):
+                    init_plan = raw_plan
+            return ctrl, init_plan
 
-        controller = await asyncio.to_thread(_init_controller)
+        controller, initial_plan = await asyncio.to_thread(_init_controller)
         session = ManagedSession(
             session_id=controller.session_id,
             controller=controller,
             mode=controller.mode,
             scenario_id=controller.scenario_cfg.scenario_id,
             seed=controller.seed,
+            tenant_id=tenant_id,
+            business_id=business_id,
             playback=PlaybackState(
                 playing=False,
                 speed=1.0,
                 ticks_executed=controller._ticks_executed,
                 mode=controller.mode,
             ),
+            last_solver_latency_ms=(
+                float(initial_plan.solver_latency_ms) if initial_plan is not None else 0.0
+            ),
+            last_plan=initial_plan,
         )
 
         # Mirror initial snapshot, SKU stock ledgers, and obstacles into gateway StateStore
@@ -700,7 +953,7 @@ class GatewaySessionManager:
 
         self._spawn_db_task(_persist_session_and_run(), "create_session")
 
-        return await self.get_session_summary(session.session_id)
+        return await self.get_session_summary(session.session_id, tenant_id=tenant_id)
 
     async def _sync_gateway_state_store(
         self, session: ManagedSession, seed_stocks: bool = False
@@ -732,9 +985,13 @@ class GatewaySessionManager:
             await self.state_store.upsert_obstacle(session.session_id, obs)
         return snap
 
-    async def get_session_summary(self, session_id: str) -> SessionSummaryResponse:
+    async def get_session_summary(
+        self,
+        session_id: str,
+        tenant_id: Optional[str] = None,
+    ) -> SessionSummaryResponse:
         """Build SessionSummaryResponse for an active session."""
-        session = self._get_session(session_id)
+        session = self._get_session(session_id, tenant_id=tenant_id)
         ctrl = session.controller
         async with session.async_lock:
             if ctrl.pulse_twin is not None:
@@ -766,9 +1023,13 @@ class GatewaySessionManager:
                 overrides=dict(ctrl._active_overrides),
             )
 
-    async def delete_session(self, session_id: str) -> Dict[str, str]:
+    async def delete_session(
+        self,
+        session_id: str,
+        tenant_id: Optional[str] = None,
+    ) -> Dict[str, str]:
         """Stop playback ticker, close Port 8001 session, and delete from registry."""
-        session = self._get_session(session_id)
+        session = self._get_session(session_id, tenant_id=tenant_id)
         if session.ticker_task is not None and not session.ticker_task.done():
             session.ticker_task.cancel()
             try:
@@ -828,11 +1089,15 @@ class GatewaySessionManager:
         return dict(resp.json())
 
     async def quote_checkout(
-        self, req: CheckoutQuoteRequest
+        self,
+        req: CheckoutQuoteRequest,
+        tenant_id: Optional[str] = None,
     ) -> CheckoutQuoteResponse:
-        """Compute sub-60ms decomposed checkout quote via Port 8001."""
+        """Compute sub-60ms decomposed checkout quote via Port 8001 or stateless fallback."""
         t0 = time.perf_counter()
-        session = await self._resolve_or_create_session(req.session_id)
+        session = self._resolve_existing_session(req.session_id, tenant_id=tenant_id)
+        if session is None:
+            return self._stateless_quote_checkout(req, t0)
         ctrl = session.controller
 
         payload: Dict[str, Any] = {
@@ -892,9 +1157,13 @@ class GatewaySessionManager:
             quote_latency_ms=round(elapsed_ms, 3),
         )
 
-    async def place_order(self, req: PlaceOrderRequest) -> PlaceOrderResponse:
+    async def place_order(
+        self,
+        req: PlaceOrderRequest,
+        tenant_id: str = "default",
+    ) -> PlaceOrderResponse:
         """Atomically decrement SKUs in StateStore and inject order into active session."""
-        session = await self._resolve_or_create_session(req.session_id)
+        session = await self._resolve_or_create_session(req.session_id, tenant_id=tenant_id)
         ctrl = session.controller
 
         async with session.async_lock:
@@ -912,7 +1181,7 @@ class GatewaySessionManager:
                 accepts_substitution=req.accepts_substitution,
                 promised_sla_min=req.promised_sla_min,
             )
-            quote = await self.quote_checkout(quote_req)
+            quote = await self.quote_checkout(quote_req, tenant_id=tenant_id)
             target_store = max(0, quote.store_id)
             swap_map = {s.original_sku_id: s.substitute_sku_id for s in quote.stockout_swaps}
 
@@ -1167,17 +1436,24 @@ class GatewaySessionManager:
         return (session.live_orders.get(order_id), None, None, session.controller._live_sim_min)
 
     async def track_order(
-        self, order_id: int, session_id: Optional[str] = None
+        self,
+        order_id: int,
+        session_id: Optional[str] = None,
+        tenant_id: Optional[str] = None,
     ) -> OrderTrackResponse:
         """Return live order stage timestamps, rider GPS, and remaining ETA."""
         target_sid = session_id or self._order_session_map.get(order_id)
         session: Optional[ManagedSession] = None
 
         if target_sid is not None:
-            session = self._get_session(target_sid)
+            session = self._get_session(target_sid, tenant_id=tenant_id)
         else:
             with self._registry_lock:
-                candidates = list(self._sessions.values())
+                candidates = [
+                    cand
+                    for cand in self._sessions.values()
+                    if tenant_id is None or cand.tenant_id == tenant_id
+                ]
             for cand in candidates:
                 ord_obj, _, _, _ = self._find_order_in_session(cand, order_id)
                 if ord_obj is not None:
@@ -1291,10 +1567,13 @@ class GatewaySessionManager:
         return snap.regime
 
     async def toggle_disruption(
-        self, session_id: str, req: DisruptionToggleRequest
+        self,
+        session_id: str,
+        req: DisruptionToggleRequest,
+        tenant_id: Optional[str] = None,
     ) -> DisruptionToggleResponse:
         """Toggle quick ops disruption (RAIN, STOCKOUT, FLEET_DROP) on or off."""
-        session = self._get_session(session_id)
+        session = self._get_session(session_id, tenant_id=tenant_id)
         async with session.async_lock:
             sim_min = self._current_sim_min(session)
             store_id = 0 if req.store_id is None else int(req.store_id)
@@ -1373,10 +1652,13 @@ class GatewaySessionManager:
         )
 
     async def apply_override(
-        self, session_id: str, req: OperatorOverrideRequest
+        self,
+        session_id: str,
+        req: OperatorOverrideRequest,
+        tenant_id: Optional[str] = None,
     ) -> OperatorOverrideResponse:
         """Apply operator kill-switch, batch cap, nudge credit, or forced rebalance."""
-        session = self._get_session(session_id)
+        session = self._get_session(session_id, tenant_id=tenant_id)
         async with session.async_lock:
             kwargs: Dict[str, Any] = {}
             for field_name in req.model_fields_set:
@@ -1719,10 +2001,15 @@ class GatewaySessionManager:
     # Live Telemetry & WMS Inventory Webhooks
     # ------------------------------------------------------------------
     async def ingest_rider_telemetry(
-        self, rider_id: int, req: RiderTelemetryRequest
+        self,
+        rider_id: int,
+        req: RiderTelemetryRequest,
+        tenant_id: Optional[str] = None,
     ) -> RiderTelemetryResponse:
         """Ingest live rider GPS/status or breakdown incident into Port 8001 and Twin."""
-        session = await self._resolve_or_create_session(req.session_id)
+        session = await self._resolve_or_create_session(
+            req.session_id, tenant_id=tenant_id or "default"
+        )
         async with session.async_lock:
             sim_min = self._current_sim_min(session)
             is_incident = bool(req.incident or req.status == RiderStatus.BROKEN_DOWN)
@@ -1804,10 +2091,15 @@ class GatewaySessionManager:
         )
 
     async def update_store_inventory(
-        self, store_id: int, req: StoreInventoryUpdateRequest
+        self,
+        store_id: int,
+        req: StoreInventoryUpdateRequest,
+        tenant_id: Optional[str] = None,
     ) -> StoreInventoryUpdateResponse:
         """Apply live WMS SKU stock delta/overwrite to StateStore, Port 8001, and Twin."""
-        session = await self._resolve_or_create_session(req.session_id)
+        session = await self._resolve_or_create_session(
+            req.session_id, tenant_id=tenant_id or "default"
+        )
         async with session.async_lock:
             sim_min = self._current_sim_min(session)
             current = await self.state_store.get_sku_stock(session.session_id, store_id)
@@ -1938,9 +2230,28 @@ class GatewaySessionManager:
                 )
                 for s in snap.stores
             ]
+
+            def current_leg(rider_id: int) -> Optional[WsRiderLeg]:
+                """Report progress along the current trip segment for street map playback."""
+                if ctrl.pulse_twin is None:
+                    return None
+                runtime = ctrl.pulse_twin._rider_rt.get(rider_id)
+                if runtime is None or runtime.leg_kind == "NONE":
+                    return None
+                trip = runtime.active_trip
+                remaining = trip.stop_order_ids[runtime.active_drop_idx:] if trip else []
+                fraction = runtime.leg_remaining_km / runtime.leg_total_km if runtime.leg_total_km else 0
+                return WsRiderLeg(
+                    origin=(runtime.leg_from_x, runtime.leg_from_z),
+                    destination=(runtime.leg_to_x, runtime.leg_to_z),
+                    progress=round(max(0.0, min(1.0, 1.0 - fraction)), 6),
+                    remaining_drop_ids=remaining,
+                )
+
             riders = [
                 WsRiderSummary(
                     id=r.rider_id,
+                    leg=current_leg(r.rider_id),
                     name=r.name,
                     lat=r.lat,
                     lon=r.lon,
@@ -1966,7 +2277,7 @@ class GatewaySessionManager:
             ]
             active_orders = [
                 _order_to_ws_summary(o)
-                for o in snap.active_orders
+                for o in sorted(snap.active_orders, key=lambda o: not o.is_customer_injected)
                 if o.status not in (OrderStatus.DELIVERED, OrderStatus.CANCELLED_STOCKOUT)
             ][:150]
             if ctrl.pulse_twin is not None:
@@ -2070,6 +2381,7 @@ class GatewaySessionManager:
         """Ensure background playback asyncio.Task is running for session."""
         if session.ticker_task is not None and not session.ticker_task.done():
             return
+        session.playback_error = None
         session.ticker_task = asyncio.create_task(
             self._playback_loop(session.session_id)
         )
@@ -2083,7 +2395,13 @@ class GatewaySessionManager:
                 if session is None:
                     return
 
-                if not session.playback.playing or not session.subscribers:
+                if not session.subscribers and not session.pending_checkout():
+                    if session.checkout_eta:
+                        session.playback.playing = False
+                        return
+                    await asyncio.sleep(0.1)
+                    continue
+                if not session.playback.playing:
                     await asyncio.sleep(0.1)
                     continue
 
@@ -2103,6 +2421,7 @@ class GatewaySessionManager:
                     if (
                         ctrl.pulse_twin is not None
                         and ctrl.pulse_twin.sim_min >= ctrl.scenario_cfg.duration_min
+                        and not session.pending_checkout()
                     ):
                         session.playback.playing = False
                     else:
@@ -2122,6 +2441,11 @@ class GatewaySessionManager:
         except asyncio.CancelledError:
             return
 
+        except Exception:
+            logger.exception("Playback failed in session %s", session_id)
+            session.playback.playing = False
+            session.playback_error = "Simulation stopped. Check the core engine and resume in Ops."
+
     async def register_ws(self, session_id: str, websocket: WebSocket) -> OpsWsSnapshot:
         """Register a WebSocket subscriber and auto-start ticker unless paused."""
         session = self._get_session(session_id)
@@ -2137,6 +2461,10 @@ class GatewaySessionManager:
             session = self._sessions.get(session_id)
         if session is not None:
             session.subscribers.discard(websocket)
+            if not session.subscribers and session.pending_checkout() and session.manually_paused:
+                session.manually_paused = False
+                session.playback.playing = True
+                self._ensure_ticker_running(session)
 
     async def handle_ws_control_frame(
         self, session_id: str, raw_text: str
@@ -2175,6 +2503,9 @@ class GatewaySessionManager:
                     session.last_plan = plan
                     session.last_solver_latency_ms = float(plan.solver_latency_ms)
                 session.playback.ticks_executed = session.controller._ticks_executed
+            elif action == "jump" and session.checkout_eta:
+                # Rebuilding the world would erase customer orders and recycle IDs.
+                pass
             elif action == "jump" and frame.get("target_min") is not None:
                 target_min = float(frame["target_min"])
                 preserve = bool(frame.get("preserve_obstacles", True))
@@ -2458,9 +2789,12 @@ class GatewaySessionManager:
         self,
         session_id: Optional[str] = None,
         include_baseline_comparison: bool = True,
+        tenant_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Extract a strictly read-only operational snapshot for the Advisory Copilot."""
-        session = await self._resolve_or_create_session(session_id)
+        session = self._resolve_existing_session(session_id, tenant_id=tenant_id)
+        if session is None:
+            return self._empty_copilot_context(session_id)
         ctrl = session.controller
 
         async with session.async_lock:

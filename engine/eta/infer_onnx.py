@@ -7,7 +7,11 @@ from pathlib import Path
 from typing import Any, Dict, Mapping, Optional, Sequence, Tuple, Union
 
 import numpy as np
-import onnxruntime as ort
+
+try:
+    import onnxruntime as ort
+except ImportError:  # pragma: no cover - optional on runtimes without onnxruntime wheels
+    ort = None  # type: ignore[assignment]
 
 from engine.shared.config import settings
 from engine.shared.contracts import OperationalRegime
@@ -57,7 +61,7 @@ class OnnxETAModel:
         self.global_halfwidth_min: float = 1.65
         self.regime_halfwidths_min: Dict[str, float] = {}
         self.calibrator_metadata: Dict[str, Any] = {}
-        self._session: Optional[ort.InferenceSession] = None
+        self._session: Optional[Any] = None
 
         self._load_calibrator()
         self._load_session()
@@ -90,7 +94,7 @@ class OnnxETAModel:
 
     def _load_session(self) -> None:
         """Load single-threaded CPU ONNX Runtime session for sub-millisecond inference."""
-        if not self.model_path.is_file():
+        if ort is None or not self.model_path.is_file():
             self.is_loaded = False
             return
         try:

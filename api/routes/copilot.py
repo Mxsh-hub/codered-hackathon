@@ -13,9 +13,10 @@ from uuid import UUID
 
 import asyncpg
 import httpx
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from google import genai
 
+from api.auth import TenantContext, get_tenant_context
 from api.copilot_instructions import (
     COPILOT_TEMPERATURE,
     GEMINI_OPS_SYSTEM_INSTRUCTION,
@@ -26,8 +27,21 @@ from api.copilot_instructions import (
     build_gemini_config,
     parse_copilot_insight_json,
 )
+from api.decision_engine import (
+    evaluate_incident_photo_async,
+    evaluate_ops_decision_async,
+    resolve_gemini_api_key,
+    resolve_openrouter_decision_api_key,
+    sanitize_telemetry_for_model,
+    synthesize_copilot_insight_from_decision,
+)
 from api.routes import get_session_manager, run_gateway_call
-from api.schemas import CopilotQueryRequest, CopilotQueryResponse
+from api.schemas import (
+    CopilotQueryRequest,
+    CopilotQueryResponse,
+    IncidentEvaluateRequest,
+    IncidentEvaluateResponse,
+)
 from api.session_manager import GatewaySessionManager
 from db.pulse_db.config import get_settings as get_db_settings, validate_schema_name
 from db.pulse_db.pool import _build_ssl_ctx
@@ -42,7 +56,11 @@ _PLACEHOLDER_KEYS = {"", "MY_GEMINI_API_KEY", "YOUR_API_KEY", "REPLACE_ME"}
 
 
 def _resolve_api_key() -> Optional[str]:
-    """Return configured Gemini/OpenRouter Copilot API key from env or settings."""
+    """Return configured Gemini/OpenRouter Copilot API key from env or settings.
+
+    Prefers native ``GEMINI_API_KEY`` (fast ``gemini-2.5-flash`` ~2.4s) when set,
+    falling back seamlessly to ``COPILOT_LLM_API_KEY`` (OpenRouter Nemotron).
+    """
     for env_key in ("GEMINI_API_KEY", "COPILOT_LLM_API_KEY"):
         if env_key in os.environ:
             candidate = os.environ.get(env_key)
@@ -55,16 +73,46 @@ def _resolve_api_key() -> Optional[str]:
     return None
 
 
+def _resolve_gemini_generative_key() -> Optional[str]:
+    """Return a native Google Gemini API key (non-OpenRouter) if configured."""
+    if "GEMINI_API_KEY" in os.environ:
+        candidate = os.environ.get("GEMINI_API_KEY")
+    else:
+        candidate = getattr(settings, "GEMINI_API_KEY", None)
+    if not candidate:
+        return None
+    cleaned = str(candidate).strip()
+    if not cleaned or cleaned in _PLACEHOLDER_KEYS or cleaned.startswith("sk-or-v1-"):
+        return None
+    return cleaned
+
+
+def _resolve_openrouter_key() -> Optional[str]:
+    """Return configured OpenRouter ``sk-or-v1-*`` key if present."""
+    for env_key in ("COPILOT_LLM_API_KEY", "GEMINI_API_KEY"):
+        if env_key in os.environ:
+            candidate = os.environ.get(env_key)
+        else:
+            candidate = getattr(settings, env_key, None)
+        if candidate:
+            cleaned = str(candidate).strip()
+            if cleaned and cleaned not in _PLACEHOLDER_KEYS and cleaned.startswith("sk-or-v1-"):
+                return cleaned
+    return None
+
+
+_GEMINI_FAST_FALLBACK_MODELS = (
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-2.5-flash",
+)
+
+
 def _resolve_openrouter_model(model_name: Optional[str]) -> str:
-    """Resolve a model slug suitable for OpenRouter chat completions."""
+    """Resolve a strictly FREE model slug suitable for OpenRouter chat completions."""
     raw = (model_name or "").strip()
-    if raw.endswith(":free") or "/" in raw:
+    if raw == "openrouter/free" or raw.endswith(":free"):
         return raw
-    normalized = build_gemini_config(raw or "gemini-4-hydrogen")["model"]
-    if "/" in normalized:
-        return normalized
-    if normalized.startswith("gemini-"):
-        return f"google/{normalized}"
     return "nvidia/nemotron-3.5-super-vl:free"
 
 
@@ -73,8 +121,8 @@ _OPENROUTER_FREE_FALLBACK_MODELS = (
     "nvidia/nemotron-3.5-lightning:free",
     "openrouter/free",
 )
-_COPILOT_TOTAL_LLM_BUDGET_SEC = 50.0
-_COPILOT_ATTEMPT_TIMEOUT_SEC = 38.0
+_COPILOT_TOTAL_LLM_BUDGET_SEC = 38.0
+_COPILOT_ATTEMPT_TIMEOUT_SEC = 28.0
 
 
 class _OpenRouterSimpleResponse:
@@ -105,7 +153,8 @@ class _OpenRouterAsyncModels:
         """Invoke OpenRouter chat completions with automatic free-tier fallback on HTTP 402."""
         or_model = _resolve_openrouter_model(model)
         schema_hint = (
-            "\n\nReturn ONLY a single valid JSON object matching this JSON Schema:\n"
+            "\n\nKeep every string concise (1-2 short sentences, <=280 chars) so JSON never truncates.\n"
+            "Return ONLY a single valid JSON object matching this JSON Schema:\n"
             + str(CopilotInsight.model_json_schema())
         )
         sys_prompt = getattr(config, "system_instruction", None) or GEMINI_OPS_SYSTEM_INSTRUCTION
@@ -128,6 +177,9 @@ class _OpenRouterAsyncModels:
         timeout_exc_type = getattr(httpx, "TimeoutException", TimeoutError)
         async with httpx.AsyncClient(timeout=_COPILOT_ATTEMPT_TIMEOUT_SEC) as client:
             for candidate_model in candidates:
+                # Hard safety guard: only free OpenRouter models are permitted.
+                if not (candidate_model == "openrouter/free" or candidate_model.endswith(":free")):
+                    continue
                 remaining = deadline - time.monotonic()
                 if remaining <= 1.0:
                     break
@@ -136,13 +188,14 @@ class _OpenRouterAsyncModels:
                     "model": candidate_model,
                     "temperature": COPILOT_TEMPERATURE if temp is None else float(temp),
                     "response_format": {"type": "json_object"},
+                    "max_tokens": 4096,
                     "messages": [
                         {"role": "system", "content": f"{sys_prompt}{schema_hint}"},
                         {"role": "user", "content": contents},
                     ],
                 }
-                if not candidate_model.endswith(":free") and candidate_model != "openrouter/free":
-                    payload["max_tokens"] = 4096
+                if "nemotron" in candidate_model.lower() or candidate_model.endswith(":free"):
+                    payload["reasoning"] = {"effort": "none"}
                 try:
                     resp = await asyncio.wait_for(
                         client.post(
@@ -156,6 +209,7 @@ class _OpenRouterAsyncModels:
                         rem_retry = deadline - time.monotonic()
                         if rem_retry > 1.0:
                             payload.pop("response_format", None)
+                            payload.pop("reasoning", None)
                             resp = await asyncio.wait_for(
                                 client.post(
                                     f"{self._base_url}/chat/completions",
@@ -192,6 +246,10 @@ class _OpenRouterAsyncModels:
                         if isinstance(part, dict)
                     )
                 text_out = str(msg_content).strip()
+                if not text_out:
+                    reasoning_txt = choices[0].get("message", {}).get("reasoning") or ""
+                    if reasoning_txt and "{" in str(reasoning_txt) and "}" in str(reasoning_txt):
+                        text_out = str(reasoning_txt).strip()
                 if not text_out:
                     if candidate_model != candidates[-1]:
                         continue
@@ -236,6 +294,16 @@ def get_genai_client(request: Request) -> Optional[Any]:
     return genai.Client(api_key=api_key)
 
 
+def get_decision_client(request: Request) -> Optional[Any]:
+    """FastAPI dependency returning an optional injected Decision 2 client override.
+
+    Checks ``request.app.state.copilot_decision_client`` and returns ``None`` by
+    default so ``api.decision_engine`` resolves real environment/REST/offline
+    logic without colliding with mocked generative ``get_genai_client`` overrides.
+    """
+    return getattr(request.app.state, "copilot_decision_client", None)
+
+
 def _kpi_value(kpi_dict: Optional[Dict[str, Any]], *keys: str) -> Optional[float]:
     """Extract the first numeric value matching any candidate KPI field name."""
     if not isinstance(kpi_dict, dict):
@@ -266,6 +334,11 @@ def _insight_to_response(
     model: str,
     insight: CopilotInsight,
     context_bundle: Dict[str, Any],
+    engine_mode: Optional[str] = None,
+    decision_rubric: Optional[Dict[str, Any]] = None,
+    playbook_summary: Optional[str] = None,
+    latency_ms: Optional[float] = None,
+    multimodal_incident: Optional[Dict[str, Any]] = None,
 ) -> CopilotQueryResponse:
     """Map a CopilotInsight and grounded context into CopilotQueryResponse."""
     root_causes: List[str] = []
@@ -298,6 +371,11 @@ def _insight_to_response(
         cited_metrics=cited,
         advisory_only=True,
         raw_insight=insight.model_dump(mode="json"),
+        engine_mode=engine_mode,  # type: ignore[arg-type]
+        decision_rubric=decision_rubric,
+        playbook_summary=playbook_summary,
+        latency_ms=latency_ms,
+        multimodal_incident=multimodal_incident,
     )
 
 
@@ -574,28 +652,67 @@ async def _enrich_context_from_readonly_db(
     return context_bundle
 
 
-@router.post("/query", response_model=CopilotQueryResponse)
-async def query_ops_copilot(
+async def _run_decision2_query(
+    *,
     req: CopilotQueryRequest,
-    manager: GatewaySessionManager = Depends(get_session_manager),
-    genai_client: Optional[Any] = Depends(get_genai_client),
+    resolved_session_id: str,
+    context_bundle: Dict[str, Any],
+    decision_client: Optional[Any],
 ) -> CopilotQueryResponse:
-    """Run an async, strictly read-only root-cause query against live telemetry.
-
-    Uses ``google.genai.Client.aio.models.generate_content`` with
-    ``GEMINI_OPS_SYSTEM_INSTRUCTION`` and ``CopilotInsight`` when a Gemini API key
-    or injected client is present, and falls back deterministically offline otherwise.
-    """
-    context_bundle = await run_gateway_call(
-        manager.build_copilot_context(
-            session_id=req.session_id,
-            include_baseline_comparison=req.include_baseline_comparison,
+    """Execute the Decision 2 structured triage path and map to CopilotQueryResponse."""
+    try:
+        result = await evaluate_ops_decision_async(
+            req.question,
+            context_bundle,
+            incident_photo_base64=req.incident_photo_base64,
+            incident_photo_mime_type=req.incident_photo_mime_type,
+            client=decision_client,
         )
-    )
-    context_bundle = await _enrich_context_from_readonly_db(context_bundle)
-    resolved_session_id = str(context_bundle.get("session_id") or req.session_id or "default")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    fallback_reason: Optional[str] = None
+    insight = synthesize_copilot_insight_from_decision(req.question, context_bundle, result)
+    response_mode = "decision-2" if result.engine_mode == "gemini-decision-2" else "offline_fallback"
+    rubric_payload = result.rubric.to_api_payload(
+        usage_output_tokens=result.usage_output_tokens,
+        fallback_reason=result.fallback_reason,
+    )
+    incident_payload = (
+        result.multimodal_incident.model_dump(mode="json")
+        if result.multimodal_incident is not None
+        else None
+    )
+    return _insight_to_response(
+        session_id=resolved_session_id,
+        question=req.question,
+        mode=response_mode,
+        model=result.model,
+        insight=insight,
+        context_bundle=context_bundle,
+        engine_mode=result.engine_mode,
+        decision_rubric=rubric_payload,
+        playbook_summary=result.playbook_summary,
+        latency_ms=result.latency_ms,
+        multimodal_incident=incident_payload,
+    )
+
+
+async def _run_generative_query(
+    *,
+    req: CopilotQueryRequest,
+    resolved_session_id: str,
+    context_bundle: Dict[str, Any],
+    genai_client: Optional[Any],
+    success_mode: str,
+) -> CopilotQueryResponse:
+    """Execute generative narrative with OpenRouter -> Gemini fallback chain."""
+    t0 = time.perf_counter()
+    errors: List[str] = []
+    generate_config = build_genai_generate_config()
+    user_prompt = build_copilot_user_prompt(req.question, context_bundle)
+
+    # Build ordered provider attempts: keep injected test mocks isolated first.
+    attempts: List[tuple[Any, str]] = []
     if genai_client is not None:
         gemini_cfg = build_gemini_config(settings.COPILOT_LLM_MODEL)
         native_model = str(gemini_cfg["model"])
@@ -606,41 +723,88 @@ async def query_ops_copilot(
             if isinstance(genai_client, OpenRouterGenAIClient)
             else native_model
         )
-        generate_config = build_genai_generate_config()
-        user_prompt = build_copilot_user_prompt(req.question, context_bundle)
+        attempts.append((genai_client, effective_model))
+
+        # Only add cross-provider real-key fallbacks when not using a unit-test mock.
+        if isinstance(genai_client, (OpenRouterGenAIClient, genai.Client)):
+            if isinstance(genai_client, OpenRouterGenAIClient):
+                g_key = _resolve_gemini_generative_key()
+                if g_key:
+                    g_client = genai.Client(api_key=g_key)
+                    for gm in _GEMINI_FAST_FALLBACK_MODELS:
+                        attempts.append((g_client, gm))
+            else:
+                # Prefer ultra-fast healthy Flash-Lite models ahead of overloaded previews.
+                attempts = [(genai_client, gm) for gm in _GEMINI_FAST_FALLBACK_MODELS]
+                or_key = _resolve_openrouter_key()
+                if or_key:
+                    attempts.append(
+                        (
+                            OpenRouterGenAIClient(api_key=or_key),
+                            _resolve_openrouter_model(settings.COPILOT_LLM_MODEL),
+                        )
+                    )
+
+    for attempt_client, attempt_model in attempts:
         try:
+            call_config = generate_config
+            if (
+                isinstance(attempt_client, genai.Client)
+                and "flash" in attempt_model
+            ):
+                try:
+                    from google.genai import types as genai_types
+
+                    call_config = build_genai_generate_config()
+                    if "2.5" in attempt_model:
+                        call_config.thinking_config = genai_types.ThinkingConfig(
+                            thinking_budget=0
+                        )
+                except Exception:
+                    call_config = generate_config
             response = await asyncio.wait_for(
-                genai_client.aio.models.generate_content(
-                    model=effective_model,
+                attempt_client.aio.models.generate_content(
+                    model=attempt_model,
                     contents=user_prompt,
-                    config=generate_config,
+                    config=call_config,
                 ),
-                timeout=_COPILOT_TOTAL_LLM_BUDGET_SEC + 4.0,
+                timeout=(
+                    _COPILOT_TOTAL_LLM_BUDGET_SEC + 2.0
+                    if isinstance(attempt_client, OpenRouterGenAIClient)
+                    else 9.0
+                ),
             )
             insight = _extract_insight_from_response(response)
             raw_used_model = getattr(response, "used_model", None)
             actual_model = (
                 raw_used_model
                 if isinstance(raw_used_model, str) and raw_used_model
-                else effective_model
+                else attempt_model
             )
+            latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
             return _insight_to_response(
                 session_id=resolved_session_id,
                 question=req.question,
-                mode="gemini",
+                mode=success_mode,
                 model=actual_model,
                 insight=insight,
                 context_bundle=context_bundle,
+                latency_ms=latency_ms,
             )
         except Exception as exc:
-            logger.warning("Gemini Copilot invocation failed; falling back offline: %s", exc)
-            fallback_reason = str(exc) or type(exc).__name__
+            err_msg = str(exc) or type(exc).__name__
+            logger.warning(
+                "Copilot narrative attempt (%s) failed: %s", attempt_model, err_msg
+            )
+            errors.append(f"{attempt_model}: {err_msg}")
 
+    fallback_reason = "; ".join(errors) if errors else None
     offline_insight = analyze_offline_telemetry(
         req.question,
         context_bundle,
         fallback_reason=fallback_reason,
     )
+    latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     return _insight_to_response(
         session_id=resolved_session_id,
         question=req.question,
@@ -648,4 +812,147 @@ async def query_ops_copilot(
         model="deterministic-offline-analyzer",
         insight=offline_insight,
         context_bundle=context_bundle,
+        latency_ms=latency_ms,
+    )
+
+
+@router.post("/query", response_model=CopilotQueryResponse)
+async def query_ops_copilot(
+    req: CopilotQueryRequest,
+    manager: GatewaySessionManager = Depends(get_session_manager),
+    genai_client: Optional[Any] = Depends(get_genai_client),
+    decision_client: Optional[Any] = Depends(get_decision_client),
+    tenant_ctx: TenantContext = Depends(get_tenant_context),
+) -> CopilotQueryResponse:
+    """Run an async, strictly read-only root-cause query against live telemetry.
+
+    Routes between Gemini Decision 2 structured triage and the deep-explain
+    generative narrative path (OpenRouter/Gemini 4) while staying backward
+    compatible with legacy callers that omit ``mode`` and ``deep_explain``.
+    """
+    context_bundle = await run_gateway_call(
+        manager.build_copilot_context(
+            session_id=req.session_id,
+            include_baseline_comparison=req.include_baseline_comparison,
+            tenant_id=tenant_ctx.tenant_id,
+        )
+    )
+    if context_bundle.get("telemetry_available") is not False:
+        context_bundle = await _enrich_context_from_readonly_db(context_bundle)
+    context_bundle = sanitize_telemetry_for_model(context_bundle)
+    resolved_session_id = str(context_bundle.get("session_id") or req.session_id or "default")
+
+    # 1. Explicit deep-explain request -> generative narrative path only.
+    if req.deep_explain is True or req.mode == "deep-explain":
+        return await _run_generative_query(
+            req=req,
+            resolved_session_id=resolved_session_id,
+            context_bundle=context_bundle,
+            genai_client=genai_client,
+            success_mode="deep-explain",
+        )
+
+    # 2. Explicit Decision 2 request -> Decision 2 structured triage pipeline.
+    if req.mode == "decision-2" or req.deep_explain is False:
+        return await _run_decision2_query(
+            req=req,
+            resolved_session_id=resolved_session_id,
+            context_bundle=context_bundle,
+            decision_client=decision_client,
+        )
+
+    # 3. Legacy callers (mode=None and deep_explain=None): prefer Decision 2 when
+    #    configured, otherwise honor an injected/configured generative client,
+    #    falling back to deterministic Decision 2 offline rubric.
+    decision_configured = (
+        decision_client is not None
+        or resolve_gemini_api_key() is not None
+        or resolve_openrouter_decision_api_key() is not None
+    )
+    if decision_configured:
+        return await _run_decision2_query(
+            req=req,
+            resolved_session_id=resolved_session_id,
+            context_bundle=context_bundle,
+            decision_client=decision_client,
+        )
+
+    if genai_client is not None:
+        return await _run_generative_query(
+            req=req,
+            resolved_session_id=resolved_session_id,
+            context_bundle=context_bundle,
+            genai_client=genai_client,
+            success_mode="gemini",
+        )
+
+    return await _run_decision2_query(
+        req=req,
+        resolved_session_id=resolved_session_id,
+        context_bundle=context_bundle,
+        decision_client=None,
+    )
+
+
+@router.post("/evaluate-incident", response_model=IncidentEvaluateResponse)
+async def evaluate_incident_photo_route(
+    req: IncidentEvaluateRequest,
+    manager: GatewaySessionManager = Depends(get_session_manager),
+    decision_client: Optional[Any] = Depends(get_decision_client),
+    tenant_ctx: TenantContext = Depends(get_tenant_context),
+) -> IncidentEvaluateResponse:
+    """Evaluate a field incident photo via Decision 2 in strictly advisory-only mode.
+
+    Performs a read-only session context lookup only when ``session_id`` is
+    supplied (never creating a session), validates the uploaded image payload,
+    and returns calibrated probabilities without issuing any dispatch or refund.
+    """
+    context_bundle: Optional[Dict[str, Any]] = None
+    resolved_session_id = req.session_id or "none"
+    if req.session_id:
+        raw_context = await run_gateway_call(
+            manager.build_copilot_context(
+                session_id=req.session_id,
+                include_baseline_comparison=False,
+                tenant_id=tenant_ctx.tenant_id,
+            )
+        )
+        context_bundle = sanitize_telemetry_for_model(raw_context)
+        resolved_session_id = str(context_bundle.get("session_id") or req.session_id)
+
+    try:
+        assessment = await evaluate_incident_photo_async(
+            req.incident_photo_base64,
+            mime_type=req.incident_photo_mime_type,
+            note=req.note,
+            context_bundle=context_bundle,
+            client=decision_client,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    return IncidentEvaluateResponse(
+        session_id=resolved_session_id,
+        engine_mode=assessment.engine_mode,
+        model=assessment.model,
+        incident_category=assessment.incident_category,
+        category_probabilities=dict(assessment.category_probabilities),
+        waterlogging_verified=assessment.waterlogging_verified,
+        waterlogging_probability=assessment.waterlogging_probability,
+        damage_severity=assessment.damage_severity,
+        damage_severity_label=assessment.damage_severity_label,
+        damage_severity_probabilities=dict(assessment.damage_severity_probabilities),
+        auto_approve_refund=assessment.auto_approve_refund,
+        auto_approve_refund_probability=assessment.auto_approve_refund_probability,
+        trigger_rescue_dispatch=assessment.trigger_rescue_dispatch,
+        trigger_rescue_dispatch_probability=assessment.trigger_rescue_dispatch_probability,
+        requires_rescue=assessment.requires_rescue,
+        severity_score=assessment.severity_score,
+        payload_bytes=assessment.payload_bytes,
+        mime_type=assessment.mime_type,
+        summary=assessment.summary,
+        latency_ms=assessment.latency_ms,
+        usage_output_tokens=assessment.usage_output_tokens,
+        fallback_reason=assessment.fallback_reason,
+        advisory_only=True,
     )

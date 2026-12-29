@@ -1,3 +1,7 @@
+"use client";
+
+import { motion } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { TONE_BADGE_CLASSES, TONE_DOT_CLASSES } from "@/constants";
 import { cn } from "@/lib";
 import type { KpiMetric } from "@/types";
@@ -41,30 +45,48 @@ function KpiMetricIcon({ id }: { id: string }) {
 }
 
 export function KpiCardsGrid({ metrics }: KpiCardsGridProps) {
+  const prefersReducedMotion = useReducedMotion();
+
   return (
     <section aria-label="Operational shift snapshot metrics">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {metrics.map((metric) => (
-          <article
+        {metrics.map((metric, idx) => (
+          <motion.article
             key={metric.id}
-            className="flex flex-col justify-between rounded-[6px] border border-rule-dark bg-panel-dark p-4 transition-colors hover:border-soft-dark/50"
+            initial={
+              prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 10 }
+            }
+            animate={{ opacity: 1, y: 0 }}
+            transition={{
+              duration: prefersReducedMotion ? 0 : 0.28,
+              delay: prefersReducedMotion ? 0 : idx * 0.045,
+              ease: [0.22, 1, 0.36, 1],
+            }}
+            className="group relative flex flex-col justify-between overflow-hidden rounded-[14px] border border-rule-dark bg-panel-dark p-4 shadow-[0_1px_2px_rgba(25,44,38,0.04)] transition-[transform,border-color,box-shadow] duration-200 hover:-translate-y-0.5 hover:border-forest/30 hover:shadow-[0_8px_20px_rgba(25,44,38,0.08)]"
           >
-            <div className="flex items-start justify-between gap-3">
+            <span
+              className={cn(
+                "pointer-events-none absolute inset-x-0 top-0 h-[2.5px] opacity-80 transition-opacity duration-200 group-hover:opacity-100",
+                TONE_DOT_CLASSES[metric.tone],
+              )}
+              aria-hidden="true"
+            />
+            <div className="flex items-start justify-between gap-3 pt-0.5">
               <div>
                 <p className="text-[13px] font-medium text-soft-dark">
                   {metric.label}
                 </p>
-                <p className="mt-2 font-display text-[28px] font-semibold leading-none tracking-tight text-surface">
+                <p className="mt-2 font-display text-[28px] font-semibold leading-none tracking-tight tabular-nums text-surface">
                   {metric.value}
                 </p>
               </div>
 
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] border border-rule-dark bg-track-dark text-pulse">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] border border-rule-dark bg-track-dark text-pulse transition-transform duration-200 group-hover:scale-105">
                 <KpiMetricIcon id={metric.id} />
               </div>
             </div>
 
-            <div className="mt-4 flex items-center justify-between gap-2 border-t border-rule-dark pt-3">
+            <div className="mt-4 flex items-center justify-between gap-2 border-t border-rule-dark/80 pt-3">
               <span className="inline-flex items-center gap-1.5 text-xs text-soft-dark">
                 <span
                   className={cn(
@@ -77,14 +99,14 @@ export function KpiCardsGrid({ metrics }: KpiCardsGridProps) {
 
               <span
                 className={cn(
-                  "rounded-full border px-2.5 py-0.5 text-[11px] font-medium",
+                  "rounded-full border px-2.5 py-0.5 text-[11px] font-medium tabular-nums",
                   TONE_BADGE_CLASSES[metric.tone],
                 )}
               >
                 {metric.deltaLabel}
               </span>
             </div>
-          </article>
+          </motion.article>
         ))}
       </div>
     </section>

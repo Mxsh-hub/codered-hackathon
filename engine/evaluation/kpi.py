@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
 from pydantic import BaseModel, ConfigDict, Field
 
 from engine.evaluation.unit_economics import (
+    FLEX_NUDGE_CREDIT_INR,
     UnitEconomicsBreakdown,
     compute_unit_economics,
 )
@@ -19,6 +20,7 @@ from engine.shared.config import (
     MAX_CONTINUOUS_WORK_MIN,
     MAX_SPEED_DRY_KMH,
     MAX_SPEED_RAIN_KMH,
+    ROAD_DETOUR_FACTOR,
 )
 from engine.shared.contracts import ObstacleType
 
@@ -52,22 +54,59 @@ class SimulationKPIs(BaseModel):
     max_backlog: int = 0
     avg_delivery_min: float = 0.0
     p90_delivery_min: float = 0.0
-    within_sla_pct: float = 100.0
-    strict_10min_pct: float = 100.0
+    within_sla_pct: float = Field(
+        default=100.0,
+        description="Percentage of completed orders delivered within order.promised_sla_min (includes rain=14m and opt-in flex extensions).",
+    )
+    strict_10min_pct: float = Field(
+        default=100.0,
+        description="Percentage of completed orders delivered within strict 10.0 min wall-clock SLA (excludes flex and rain extensions).",
+    )
+    fill_rate_pct: float = Field(
+        default=100.0,
+        description="Stock-availability order fill rate: ((total_placed - cancelled_orders) / total_placed) * 100.0.",
+    )
+    completed_fulfillment_pct: float = Field(
+        default=100.0,
+        description="Completed-and-delivered share of all placed orders: (completed_orders / total_placed) * 100.0.",
+    )
     peak_avg_delivery_min: float = 0.0
     peak_sla_pct: float = 100.0
+    rain_order_count: int = 0
     rain_avg_delivery_min: float = 0.0
     rain_sla_pct: float = 0.0
+    rain_14min_pct: float = 0.0
     eta_mae_min: float = 0.0
     cost_per_order_inr: float = 0.0
     cost_breakdown: UnitEconomicsBreakdown
     km_per_order: float = 0.0
     orders_per_rider_hour: float = 0.0
+    rider_utilization_pct: float = Field(
+        default=0.0,
+        ge=0.0,
+        le=100.0,
+        description="Active rider duty time (total_active_min) divided by total available shift rider-minutes, capped at 100.0%.",
+    )
     avg_batch_size: float = 1.0
     rain_avg_batch_size: float = 1.0
     substituted_count: int = 0
     failover_count: int = 0
     flex_nudged_count: int = 0
+    flex_uptake_pct: float = 0.0
+    flex_nudge_cost_inr: float = Field(
+        default=0.0,
+        ge=0.0,
+        description="Exact total INR billed across all accepted flex-nudge orders using each order's actual offered nudge_credit_inr.",
+    )
+    avg_flex_nudge_credit_inr: float = Field(
+        default=0.0,
+        ge=0.0,
+        description="Average INR credit billed per accepted flex-nudge order.",
+    )
+    routing_mode: str = Field(
+        default=f"haversine_{ROAD_DETOUR_FACTOR:.2f}x",
+        description="Honest distance/routing mode used during the run ('haversine_1.32x' when OSRM is not active).",
+    )
     gini_fairness: float = 0.0
     max_consec_work_min: float = 0.0
     mandatory_breaks_enforced: int = 0
@@ -275,10 +314,12 @@ def compute_kpis(twin: "SimPyWorldTwin | Any") -> SimulationKPIs:
     rain_sum = 0.0
     rain_count = 0
     rain_sla_hits = 0
+    rain_14_hits = 0
     eta_errors: List[float] = []
     substituted_count = 0
     failover_count = 0
     flex_nudged_count = 0
+    flex_nudge_cost_inr = 0.0
 
     for order in completed:
         placed = float(getattr(order, "placed_min", 0.0))
@@ -303,6 +344,11 @@ def compute_kpis(twin: "SimPyWorldTwin | Any") -> SimulationKPIs:
             failover_count += 1
         if bool(getattr(order, "was_flex_nudged", False)):
             flex_nudged_count += 1
+            raw_credit = getattr(order, "nudge_credit_inr", None)
+            if raw_credit is not None and float(raw_credit) > 0.0:
+                flex_nudge_cost_inr += float(raw_credit)
+            else:
+                flex_nudge_cost_inr += FLEX_NUDGE_CREDIT_INR
 
         clock_hour = start_hour + placed / 60.0
         if 18.0 <= clock_hour < 21.0:
@@ -319,6 +365,8 @@ def compute_kpis(twin: "SimPyWorldTwin | Any") -> SimulationKPIs:
             rain_count += 1
             if is_sla_hit:
                 rain_sla_hits += 1
+            if deliv <= 14.0:
+                rain_14_hits += 1
 
         bucket_h = int(start_hour + math.floor(placed / 60.0))
         if bucket_h in hourly_acc:
@@ -333,6 +381,7 @@ def compute_kpis(twin: "SimPyWorldTwin | Any") -> SimulationKPIs:
     deliv_times.sort()
 
     total_km = 0.0
+    total_active_rider_min = 0.0
     computed_rider_hours = 0.0
     max_consec_work_min = 0.0
     mandatory_breaks_enforced = 0
@@ -342,6 +391,7 @@ def compute_kpis(twin: "SimPyWorldTwin | Any") -> SimulationKPIs:
 
     for rider in riders:
         total_km += float(getattr(rider, "total_km", 0.0))
+        total_active_rider_min += max(0.0, float(getattr(rider, "total_active_min", 0.0)))
         shift_start = float(getattr(rider, "shift_start_min", 0.0))
         shift_end = float(getattr(rider, "shift_end_min", sim_min))
         elapsed_shift_min = max(0.0, min(sim_min, shift_end) - shift_start)
@@ -390,7 +440,23 @@ def compute_kpis(twin: "SimPyWorldTwin | Any") -> SimulationKPIs:
         completed_orders=n_comp,
         accepted_nudges=flex_nudged_count,
         cancelled_orders=n_cancelled,
+        nudge_credit_total_inr=flex_nudge_cost_inr,
     )
+
+    shift_rider_min = eff_rider_hrs * 60.0
+    rider_utilization_pct = (
+        min(100.0, max(0.0, (total_active_rider_min / shift_rider_min) * 100.0))
+        if shift_rider_min > 0.0
+        else 0.0
+    )
+
+    raw_routing_mode = getattr(twin, "routing_mode", None)
+    osrm_active = bool(getattr(twin, "osrm_active", False))
+    detour = float(getattr(twin, "detour_factor", ROAD_DETOUR_FACTOR))
+    if raw_routing_mode and (str(raw_routing_mode).lower() != "osrm" or osrm_active):
+        routing_mode = str(raw_routing_mode)
+    else:
+        routing_mode = f"haversine_{detour:.2f}x"
 
     latencies = sorted(
         float(ms) for ms in (getattr(twin, "decision_latencies_ms", []) or [])
@@ -436,6 +502,19 @@ def compute_kpis(twin: "SimPyWorldTwin | Any") -> SimulationKPIs:
         )
 
     denom = max(1, n_comp)
+    fill_rate_pct = (
+        min(100.0, max(0.0, ((total_placed - n_cancelled) / total_placed) * 100.0))
+        if total_placed > 0
+        else 100.0
+    )
+    completed_fulfillment_pct = (
+        min(100.0, max(0.0, (n_comp / total_placed) * 100.0))
+        if total_placed > 0
+        else 100.0
+    )
+    avg_flex_credit = (
+        flex_nudge_cost_inr / flex_nudged_count if flex_nudged_count > 0 else 0.0
+    )
     return SimulationKPIs(
         total_placed=total_placed,
         completed_orders=n_comp,
@@ -446,20 +525,29 @@ def compute_kpis(twin: "SimPyWorldTwin | Any") -> SimulationKPIs:
         p90_delivery_min=round(_percentile(deliv_times, 90.0), 2),
         within_sla_pct=round((sla_hits / n_comp) * 100.0, 2) if n_comp > 0 else 100.0,
         strict_10min_pct=round((strict_10_hits / n_comp) * 100.0, 2) if n_comp > 0 else 100.0,
+        fill_rate_pct=round(fill_rate_pct, 2),
+        completed_fulfillment_pct=round(completed_fulfillment_pct, 2),
         peak_avg_delivery_min=round(peak_sum / peak_count, 2) if peak_count > 0 else 0.0,
         peak_sla_pct=round((peak_sla_hits / peak_count) * 100.0, 2) if peak_count > 0 else 100.0,
+        rain_order_count=rain_count,
         rain_avg_delivery_min=round(rain_sum / rain_count, 2) if rain_count > 0 else 0.0,
         rain_sla_pct=round((rain_sla_hits / rain_count) * 100.0, 2) if rain_count > 0 else 0.0,
+        rain_14min_pct=round((rain_14_hits / rain_count) * 100.0, 2) if rain_count > 0 else 0.0,
         eta_mae_min=round(eta_mae, 3),
         cost_per_order_inr=round(unit_econ.cost_per_order_inr, 2),
         cost_breakdown=unit_econ,
         km_per_order=round(total_km / denom, 3),
         orders_per_rider_hour=round(n_comp / eff_rider_hrs, 2) if eff_rider_hrs > 0.0 else 0.0,
+        rider_utilization_pct=round(rider_utilization_pct, 2),
         avg_batch_size=round(avg_batch_size, 2),
         rain_avg_batch_size=round(rain_avg_batch_size, 2),
         substituted_count=substituted_count,
         failover_count=failover_count,
         flex_nudged_count=flex_nudged_count,
+        flex_uptake_pct=round((flex_nudged_count / n_comp) * 100.0, 2) if n_comp > 0 else 0.0,
+        flex_nudge_cost_inr=round(flex_nudge_cost_inr, 2),
+        avg_flex_nudge_credit_inr=round(avg_flex_credit, 2),
+        routing_mode=routing_mode,
         gini_fairness=round(compute_gini(rider_delivery_counts), 3),
         max_consec_work_min=round(max_consec_work_min, 2),
         mandatory_breaks_enforced=mandatory_breaks_enforced,

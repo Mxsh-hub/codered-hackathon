@@ -41,7 +41,7 @@ export interface EnrichedIncident {
   recoveryStatus: string;
   measurableImpact: string;
   timeline: Array<{ time: string; step: string; detail: string }>;
-  targetView?: "live-map" | "orders" | "riders" | "dark-stores";
+  targetView?: "street-map" | "orders" | "riders" | "dark-stores";
   targetId?: number;
 }
 
@@ -364,7 +364,7 @@ export function buildOperationalIncidents(
           detail: "Active riders dispatching in rain-safe micro-batches.",
         },
       ],
-      targetView: "live-map",
+      targetView: "street-map",
     });
   }
 

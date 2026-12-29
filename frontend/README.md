@@ -1,5 +1,15 @@
 This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
 
+## Automatic customer delivery
+
+From the repository root start the core service with `python3 -m engine.core.service` on port 8001 and the API gateway with `python3 -m api.main` on port 8000. Start the frontend from `frontend/` with `npm run dev`. Restart older gateway processes only after saving any active simulations.
+
+1. Open [checkout](http://localhost:3000/order). Check the basket and approve any suggested substitutions or remove the missing item.
+2. Place the order. The server reserves stock once and advances the HYBRID simulation through picking, assignment, collection and delivery. The customer view follows the accelerated simulation clock and shows a schematic of simulated positions.
+3. Use **View this simulation in Ops** to inspect that same session or inject a disruption. The original promise stays fixed. The standalone picker and rider consoles are optional.
+
+A fresh checkout uses the latest available HYBRID world for the tenant or creates one. Use **Place another order** to stay in the current world. The gateway keeps active sessions in memory. Refreshing a tracking link works while the gateway session exists. A gateway restart clears the simulation. Old manual demo records are separate and are not imported into simulation metrics.
+
 ## Getting Started
 
 First, run the development server:

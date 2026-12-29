@@ -134,7 +134,7 @@ export function buildNeighbourhoods(
     const low = !office && rng.next() < (z > 0 || x < -20 ? 0.72 : 0.45);
     const h = low ? rng.range(1.35, 2.25) : office ? rng.range(4.5, 9.8) : rng.range(2.6, 4.45);
     const body = office ? offices : low ? homes : apartments;
-    const tint = office ? pick([0xd7eeff, 0xd2eae5, 0xadc0ca]) :
+    const tint = office ? pick([0xffe5ca, 0xe3eedb, 0xd0c0b1]) :
       pick([0xf2e3cc, 0xe5ceb4, 0xe7ebdf, 0xe5d2cb, 0xd0dcd7, 0xe6e1d2, 0xd4bd99]);
     body.add(x, 0, z, w, h, d, tint);
     details.add(x, h, z, w + 0.12, 0.13, d + 0.12, 0xe8e4d8);

@@ -314,6 +314,8 @@ class SimPyWorldTwin:
 
         self.dt_min: float = max(0.05, float(self.scenario.tick_sec) / 60.0)
         self.detour_factor: float = float(self.scenario.road_detour_factor)
+        self.routing_mode: str = f"haversine_{self.detour_factor:.2f}x"
+        self.osrm_active: bool = False
         self.safety: SafetyConstants = self._build_safety_constants()
         self.h3_grid: Tuple[str, ...] = tuple(cluster_h3_grid())
 
@@ -419,6 +421,7 @@ class SimPyWorldTwin:
         self.riders: List[RiderState] = []
         self._rider_by_id: Dict[int, RiderState] = {}
         self._rider_rt: Dict[int, _RiderRuntime] = {}
+        self.customer_arrivals: Dict[int, float] = {}
         self._init_fleet(login_jitter_min=float(ops_cfg.get("rider_login_jitter_min", 8.0)))
 
         self.active_orders: List[OrderEvent] = []
@@ -720,6 +723,7 @@ class SimPyWorldTwin:
                 "ambient_speed_kmh": self.safety.operating_speed_dry_kmh,
                 "scenario_id": self.scenario.scenario_id,
                 "seed": self.seed,
+                "routing_mode": self.routing_mode,
             },
         )
 
@@ -1362,6 +1366,8 @@ class SimPyWorldTwin:
                 d_km = road_distance_km(cur_x, cur_z, ord_obj.x_km, ord_obj.z_km, self.detour_factor)
                 rem_min += (d_km / max(4.0, v_est)) * 60.0 + ord_obj.handover_min
             cur_x, cur_z = ord_obj.x_km, ord_obj.z_km
+            if ord_obj.is_customer_injected:
+                self.customer_arrivals[ord_obj.order_id] = self.sim_min + rem_min
 
         rider.busy_until_min = round(self.sim_min + rem_min, 3)
         rider.next_free_x_km = cur_x
@@ -1705,7 +1711,7 @@ class SimPyWorldTwin:
             self._onboard_order(order, cached_snap=cached_snap)
 
     def _onboard_order(
-        self, order: OrderEvent, cached_snap: Optional[WorldSnapshot] = None
+        self, order: OrderEvent, cached_snap: Optional[WorldSnapshot] = None, checkout_quote: Any = None
     ) -> OrderEvent:
         """Route, quote ETA, decrement inventory, and enqueue order into active or cancelled."""
         self.total_placed += 1
@@ -1728,8 +1734,8 @@ class SimPyWorldTwin:
         flex_extra_min: int = 0
         is_pulse_intake: bool = False
 
-        if self.intake_callback is not None:
-            res = self.intake_callback(order, snap, self.store_stocks)
+        if checkout_quote is not None or self.intake_callback is not None:
+            res = checkout_quote if checkout_quote is not None else self.intake_callback(order, snap, self.store_stocks)
             if isinstance(res, OrderEvent):
                 order = res
                 assigned_store_id = (
@@ -1836,11 +1842,16 @@ class SimPyWorldTwin:
                     target_stock[sid] -= 1
             self._dirty_stock_stores.add(assigned_store_id)
 
-        # Apply transparent Rain SLA & opt-in Flexible Slot Nudge for PULSE orders
-        base_sla = 14.0 if (is_pulse_intake and is_raining) else SLA_TARGET_MIN
-        if is_pulse_intake and flex_nudge_available and order.accepts_flex_nudge:
+        # Apply identical base Rain SLA clock to BOTH arms; track opt-in flex nudges transparently
+        base_sla = 14.0 if is_raining else SLA_TARGET_MIN
+        if (
+            is_pulse_intake
+            and flex_nudge_available
+            and flex_credit > 0.0
+            and order.accepts_flex_nudge
+        ):
             order.was_flex_nudged = True
-            order.nudge_credit_inr = flex_credit if flex_credit > 0.0 else 10.0
+            order.nudge_credit_inr = round(flex_credit, 2)
             order.promised_sla_min = base_sla + (flex_extra_min if flex_extra_min > 0 else 6)
         else:
             order.promised_sla_min = base_sla
@@ -1877,6 +1888,7 @@ class SimPyWorldTwin:
         label: Optional[str] = None,
         has_high_vel_sku: bool = False,
         order_id: Optional[int] = None,
+        checkout_quote: Any = None,
     ) -> OrderEvent:
         """Inject a live customer order directly into the running Twin at current sim_min."""
         if x_km is not None and z_km is not None:
@@ -1932,7 +1944,7 @@ class SimPyWorldTwin:
             is_customer_injected=True,
             customer_label=customer_label or label,
         )
-        return self._onboard_order(order)
+        return self._onboard_order(order, checkout_quote=checkout_quote)
 
     def _update_picking_and_order_counts(self) -> None:
         """Advance dark-store pickers according to pick_priorities and refresh store counts."""

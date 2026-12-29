@@ -1,12 +1,15 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   Activity,
   BarChart3,
   CheckCircle2,
+  CloudRain,
   Database,
-  FlaskConical,
+  PackageX,
   Pause,
   Play,
   RefreshCw,
@@ -14,8 +17,14 @@ import {
   Server,
   Sliders,
   Sparkles,
+  TrendingUp,
+  Truck,
+  WifiOff,
 } from "lucide-react";
+import { SimulationDisruptionControls } from "./SimulationDisruptionControls";
+import { CfoUnitEconomicsCard } from "@/components/dashboard/CfoUnitEconomicsCard";
 import { PerformanceAnalyticsSection } from "@/components/dashboard/PerformanceAnalyticsSection";
+import { ReplayAuditPanel } from "@/components/simulation/ReplayAuditPanel";
 import {
   PulseSegmented,
   PulseTrendLineChart,
@@ -38,10 +47,21 @@ import type {
   ScenarioId,
   SimulationKPIs,
 } from "@/services/simulation/types";
-import { VERIFIED_BENCHMARK_RESULTS } from "@/services/simulation/verifiedBenchmarks";
+import {
+  VERIFIED_BENCHMARK_RESULTS,
+  VERIFIED_SC01_ABLATION,
+} from "@/services/simulation/verifiedBenchmarks";
 import { usePulseOps } from "@/stores/PulseOpsContext";
-import type { OrderDbItem, TickTelemetryPoint } from "@/types";
-import { BengaluruCity3D } from "@/three/BengaluruCity3D";
+import type { ActiveObstacleItem, OrderDbItem, SelectedMapEntity, TickTelemetryPoint } from "@/types";
+import type { StreetMapLayers } from "@/services/simulation/streetMapOverlay";
+
+const StreetMapCanvas = dynamic(() => import("@/components/maps/StreetMapCanvas"), {
+  ssr: false,
+  loading: () => <div role="status" className="absolute inset-0 grid place-content-center bg-track-dark text-sm">Loading street map…</div>,
+});
+
+// Lab replays have their own simulation state, independent of live Ops incidents.
+const replayObstacles: ActiveObstacleItem[] = [];
 
 function readKpiNum(
   rec: Record<string, unknown> | null | undefined,
@@ -67,16 +87,24 @@ interface LabConfig {
   durationMin: number;
 }
 
+const RF_EASE = [0.22, 1, 0.36, 1] as const;
+
 const PRESET_EXPERIMENTS: Array<{
   id: string;
   label: string;
   subtitle: string;
+  badge: string;
+  icon: typeof TrendingUp;
+  iconTone: string;
   apply: (prev: LabConfig) => LabConfig;
 }> = [
   {
     id: "peak-surge",
     label: "Evening peak surge",
     subtitle: "High demand wave across all 5 Bengaluru hubs",
+    badge: "+20% demand",
+    icon: TrendingUp,
+    iconTone: "bg-pulse-wash text-amber-text",
     apply: () => ({
       scenarioId: "SC-01",
       seed: 2026,
@@ -91,6 +119,9 @@ const PRESET_EXPERIMENTS: Array<{
     id: "monsoon",
     label: "Monsoon corridor slowdown",
     subtitle: "Reduced corridor speeds + wet-road rider attrition",
+    badge: "Rain 16 km/h",
+    icon: CloudRain,
+    iconTone: "bg-rain-wash text-teal-text",
     apply: () => ({
       scenarioId: "SC-02",
       seed: 2027,
@@ -105,6 +136,9 @@ const PRESET_EXPERIMENTS: Array<{
     id: "cold-chain",
     label: "Cold-chain stock-out",
     subtitle: "DS-1 Koramangala SKU shock with neighbour failover",
+    badge: "DS-1 shock",
+    icon: PackageX,
+    iconTone: "bg-alarm-wash text-alarm-text",
     apply: () => ({
       scenarioId: "SC-01",
       seed: 2026,
@@ -119,6 +153,9 @@ const PRESET_EXPERIMENTS: Array<{
     id: "constrained-fleet",
     label: "Constrained-fleet experiment",
     subtitle: "Full 5 dark stores with -30% fewer riders + +15% demand",
+    badge: "70% fleet",
+    icon: Truck,
+    iconTone: "bg-mint text-surface",
     apply: () => ({
       scenarioId: "SC-03",
       seed: 2028,
@@ -163,7 +200,19 @@ export function SimulationLabModule() {
   });
 
   const controllerRef = useRef<DualSimulationController | null>(null);
-  const playbackSnapshotRef = useRef<PolicySnapshot | null>(null);
+  const [mapSelection, setMapSelection] = useState<SelectedMapEntity | null>(null);
+  const mapLayers = useMemo<StreetMapLayers>(() => ({
+    showStores: true,
+    showRiders: true,
+    showDestinations: true,
+    showRoutes: settings.showRoutesByDefault,
+    showBatchedOnly: false,
+    showDelayedOnly: false,
+    showDisruptions: true,
+    showLabels: settings.showMapLabels,
+    showBatchArcs: true,
+    showH3Heatmap: false,
+  }), [settings.showRoutesByDefault, settings.showMapLabels]);
   const [playbackMode, setPlaybackMode] = useState<PolicyMode>("pulse");
   const [isPlaying, setIsPlaying] = useState(false);
   const [speedMultiplier, setSpeedMultiplier] = useState<number>(
@@ -200,27 +249,13 @@ export function SimulationLabModule() {
   } | null>(null);
   const [loadingTelemetry, setLoadingTelemetry] = useState(false);
   const [resultsChartTab, setResultsChartTab] = useState(0);
-  const [simAnalyzing, setSimAnalyzing] = useState(false);
-  const [simElapsedMs, setSimElapsedMs] = useState(0);
-  const simIntervalRef = useRef<number | null>(null);
-  const simTimeoutRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (simIntervalRef.current !== null) {
-        window.clearInterval(simIntervalRef.current);
-      }
-      if (simTimeoutRef.current !== null) {
-        window.clearTimeout(simTimeoutRef.current);
-      }
-    };
-  }, []);
+  const [activePresetId, setActivePresetId] = useState<string | null>(null);
 
   useEffect(() => {
     const ctrl = new DualSimulationController(config.scenarioId);
     ctrl.jumpToMinute(685);
     controllerRef.current = ctrl;
-    playbackSnapshotRef.current = ctrl.getSnapshot().pulse;
+    setMapSelection(null);
     setPlaybackTickVersion((v) => v + 1);
   }, [config.scenarioId]);
 
@@ -235,14 +270,11 @@ export function SimulationLabModule() {
         return;
       }
       ctrl.stepTicks(speedMultiplier === 1 ? 1 : speedMultiplier === 5 ? 2 : 4);
-      const snap = ctrl.getSnapshot();
-      playbackSnapshotRef.current =
-        playbackMode === "pulse" ? snap.pulse : snap.baseline;
       setPlaybackTickVersion((v) => v + 1);
     }, 550);
 
     return () => window.clearInterval(timer);
-  }, [stage, isPlaying, speedMultiplier, playbackMode]);
+  }, [stage, isPlaying, speedMultiplier]);
 
   const currentPlaybackSnap = useMemo(() => {
     void playbackTickVersion;
@@ -250,7 +282,6 @@ export function SimulationLabModule() {
     if (!ctrl) return null;
     const full = ctrl.getSnapshot();
     const active = playbackMode === "pulse" ? full.pulse : full.baseline;
-    playbackSnapshotRef.current = active;
     return { full, active };
   }, [playbackTickVersion, playbackMode]);
 
@@ -285,47 +316,15 @@ export function SimulationLabModule() {
         forceFleetDrop: config.fleetScale < 0.9 ? true : null,
       };
       controllerRef.current.jumpToMinute(685);
-      playbackSnapshotRef.current = controllerRef.current.getSnapshot().pulse;
+      setMapSelection(null);
       setPlaybackTickVersion((v) => v + 1);
     }
 
     setStage(targetStage);
   };
 
-  const handleRunCustomSimulation = (targetStage: LabStage = "results") => {
-    if (simAnalyzing) return;
-    if (targetStage !== "results") {
-      executeCustomSimulation(targetStage);
-      return;
-    }
-
-    if (simIntervalRef.current !== null) {
-      window.clearInterval(simIntervalRef.current);
-    }
-    if (simTimeoutRef.current !== null) {
-      window.clearTimeout(simTimeoutRef.current);
-    }
-
-    const durationMs = 5000;
-    const startedAt = performance.now();
-    setSimAnalyzing(true);
-    setSimElapsedMs(0);
-
-    simIntervalRef.current = window.setInterval(() => {
-      const elapsed = Math.min(durationMs, performance.now() - startedAt);
-      setSimElapsedMs(elapsed);
-    }, 50);
-
-    simTimeoutRef.current = window.setTimeout(() => {
-      if (simIntervalRef.current !== null) {
-        window.clearInterval(simIntervalRef.current);
-        simIntervalRef.current = null;
-      }
-      simTimeoutRef.current = null;
-      setSimElapsedMs(durationMs);
-      executeCustomSimulation("results");
-      setSimAnalyzing(false);
-    }, durationMs);
+  const handleInstantOfflinePreview = (targetStage: LabStage = "results") => {
+    executeCustomSimulation(targetStage);
   };
 
   const handleRunLiveBenchmark = () => {
@@ -337,19 +336,30 @@ export function SimulationLabModule() {
     }, 30);
   };
 
-  const handleRunBackendBenchmark = async (scenarios: ScenarioId[]) => {
+  const handleRunBackendBenchmark = async (
+    scenarios: ScenarioId[],
+    targetStage?: LabStage,
+  ) => {
+    if (backendBenchLoading) return;
     setBackendBenchLoading(true);
     setBackendBenchError(null);
     try {
-      await runBackendBenchmark({
+      const job = await runBackendBenchmark({
         scenarios,
         seed: config.seed,
         mode: "AB",
         verify_safety: true,
       });
+      if (job.status === "failed") {
+        setBackendBenchError(job.error ?? "Backend benchmark run failed.");
+      } else if (targetStage) {
+        setStage(targetStage);
+      }
     } catch (err) {
       setBackendBenchError(
-        err instanceof Error ? err.message : "Backend benchmark run failed",
+        err instanceof Error
+          ? `${err.message} — use "Instant Offline Preview" below for browser-only fallback.`
+          : "Backend benchmark run failed — use Instant Offline Preview below.",
       );
     } finally {
       setBackendBenchLoading(false);
@@ -439,90 +449,166 @@ export function SimulationLabModule() {
 
   return (
     <div className="space-y-4">
-      {/* Structured 4-Workspace Lab Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-rule-dark bg-panel-dark p-4 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
-        <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-[10px] bg-forest text-pulse">
-            <FlaskConical className="h-4 w-4" />
-          </div>
-          <div>
-            <h2 className="font-display text-[16px] font-semibold text-surface">
-              Digital twin simulation lab
-            </h2>
-            <p className="text-[13px] text-soft-dark">
-              Configure, run, observe 3D replay, analyze results, and verify SC-01–SC-03 benchmarks.
-            </p>
-          </div>
-        </div>
-
-        <nav
-          aria-label="Simulation lab workflow stages"
-          className="flex flex-wrap items-center gap-1.5"
-        >
-          {(
-            [
-              ["configure", "1. Configure & presets", Sliders],
-              ["playback", "2. 3D playback & events", Play],
-              ["results", "3. Simulation results", BarChart3],
-              ["benchmarks", "4. Benchmark comparisons", Sparkles],
-            ] as const
-          ).map(([id, label, Icon]) => (
+      <nav
+        aria-label="Simulation lab workflow stages"
+        className="grid gap-1.5 rounded-panel border border-rule-dark bg-panel-dark p-2 sm:grid-cols-2 lg:grid-cols-4"
+      >
+        {(
+          [
+            ["configure", "1. Configure & presets", Sliders],
+            ["playback", "2. Street map playback & events", Play],
+            ["results", "3. Simulation results", BarChart3],
+            ["benchmarks", "4. Benchmark comparisons", Sparkles],
+          ] as const
+        ).map(([id, label, Icon]) => {
+          const active = stage === id;
+          return (
             <button
               key={id}
               type="button"
+              aria-current={active ? "step" : undefined}
               onClick={() => setStage(id)}
               className={cn(
-                "inline-flex h-8 items-center gap-1.5 rounded-[9px] border px-3 text-[12px] font-medium transition-colors",
-                stage === id
-                  ? "border-forest bg-forest text-sidebar-ink"
-                  : "border-rule-dark bg-track-dark text-soft-dark hover:text-surface",
+                "relative inline-flex min-h-10 items-center justify-start gap-2 rounded-lg border px-3 py-2 text-left text-[13px] font-semibold transition-colors lg:justify-center",
+                active
+                  ? "border-forest text-sidebar-ink"
+                  : "border-transparent text-soft-dark hover:bg-pulse-wash hover:text-surface",
               )}
             >
-              <Icon className="h-3.5 w-3.5" />
-              {label}
+              {active && (
+                <motion.span
+                  layoutId="sim-lab-stage-pill"
+                  transition={{ type: "spring", stiffness: 420, damping: 34 }}
+                  className="absolute inset-0 rounded-[6px] bg-forest"
+                  aria-hidden="true"
+                />
+              )}
+              <Icon
+                className={cn(
+                  "relative z-10 h-3.5 w-3.5 transition-colors",
+                  active ? "text-pulse" : "",
+                )}
+              />
+              <span className="relative z-10">{label}</span>
             </button>
-          ))}
-        </nav>
-      </div>
+          );
+        })}
+      </nav>
 
+      <AnimatePresence mode="wait" initial={false}>
       {/* STAGE 1: CONFIGURE */}
       {stage === "configure" && (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <motion.div
+          key="stage-configure"
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -6 }}
+          transition={{ duration: 0.22, ease: RF_EASE }}
+          className="grid grid-cols-1 gap-4 lg:grid-cols-12"
+        >
+          <div className="lg:col-span-12">
+            <SimulationDisruptionControls />
+          </div>
           <div className="space-y-3 lg:col-span-5">
             <div className="space-y-3 rounded-[14px] border border-rule-dark bg-panel-dark p-5 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
-              <h3 className="font-display text-[15px] font-semibold text-surface">
-                Experiment presets
-              </h3>
-              <div className="space-y-2">
-                {PRESET_EXPERIMENTS.map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => setConfig(preset.apply)}
-                    className="block w-full rounded-[10px] border border-rule-dark bg-track-dark p-3 text-left transition-colors hover:border-forest"
-                  >
-                    <p className="text-[14px] font-medium text-surface">
-                      {preset.label}
-                    </p>
-                    <p className="mt-0.5 text-[12px] text-soft-dark">
-                      {preset.subtitle}
-                    </p>
-                  </button>
-                ))}
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="font-display text-[15px] font-semibold text-surface">
+                  Experiment presets
+                </h3>
+                <span className="rounded-full bg-track-dark px-2 py-0.5 text-[11px] font-medium text-soft-dark">
+                  2×2 quick start
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {PRESET_EXPERIMENTS.map((preset, idx) => {
+                  const Icon = preset.icon;
+                  const isActive = activePresetId === preset.id;
+                  return (
+                    <motion.button
+                      key={preset.id}
+                      type="button"
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{
+                        duration: 0.24,
+                        delay: idx * 0.04,
+                        ease: RF_EASE,
+                      }}
+                      whileHover={{ y: -2 }}
+                      whileTap={{ scale: 0.98 }}
+                      onClick={() => {
+                        setActivePresetId(preset.id);
+                        setConfig(preset.apply);
+                      }}
+                      className={cn(
+                        "group flex h-full flex-col justify-between rounded-[12px] border p-3.5 text-left transition-all duration-200",
+                        isActive
+                          ? "border-pulse bg-mint/45 shadow-[0_6px_18px_rgba(229,173,72,0.18)] ring-2 ring-pulse/55"
+                          : "border-rule-dark bg-track-dark hover:border-forest/70 hover:bg-panel-dark hover:shadow-[0_6px_16px_rgba(25,44,38,0.07)]",
+                      )}
+                    >
+                      <div className="space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <span
+                            className={cn(
+                              "flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] transition-transform duration-200 group-hover:scale-105",
+                              preset.iconTone,
+                            )}
+                          >
+                            <Icon className="h-4 w-4" />
+                          </span>
+                          <span
+                            className={cn(
+                              "whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold",
+                              isActive
+                                ? "bg-pulse text-ink"
+                                : "bg-panel-dark text-soft-dark",
+                            )}
+                          >
+                            {preset.badge}
+                          </span>
+                        </div>
+                        <div>
+                          <p className="font-display text-[13.5px] font-semibold leading-snug text-surface">
+                            {preset.label}
+                          </p>
+                          <p className="mt-1 text-[11.5px] leading-snug text-soft-dark">
+                            {preset.subtitle}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="mt-2.5 flex items-center justify-between text-[11px] font-medium">
+                        <span
+                          className={cn(
+                            isActive ? "text-amber-text" : "text-teal-text",
+                          )}
+                        >
+                          {isActive ? "Active preset" : "Apply preset"}
+                        </span>
+                        <span
+                          className={cn(
+                            "h-1.5 w-1.5 rounded-full transition-colors",
+                            isActive ? "bg-pulse" : "bg-rule-dark group-hover:bg-forest",
+                          )}
+                        />
+                      </div>
+                    </motion.button>
+                  );
+                })}
               </div>
             </div>
 
-            <div className="space-y-1.5 rounded-[6px] border border-rule-dark bg-panel-dark p-4 text-[13px]">
+            <div className="space-y-1.5 rounded-[14px] border border-rule-dark bg-panel-dark p-4 text-[13px] shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
               <p className="font-display text-[15px] font-semibold text-surface">
                 Data provenance
               </p>
               <p className="leading-relaxed text-soft-dark">
-                Running an experiment executes the deterministic discrete-event simulator locally in your browser without altering live control-tower state.
+                Runs the deterministic twin locally or via the Python simulation engine with live status polling. The browser simulator provides an explicit offline preview when the simulation engine is unreachable.
               </p>
             </div>
           </div>
 
-          <div className="space-y-5 rounded-[6px] border border-rule-dark bg-panel-dark p-5 lg:col-span-7">
+          <div className="space-y-5 rounded-[14px] border border-rule-dark bg-panel-dark p-5 shadow-[0_1px_2px_rgba(25,44,38,0.04)] lg:col-span-7">
             <div className="border-b border-rule-dark pb-3">
               <h3 className="font-display text-[15px] font-semibold text-surface">
                 Scenario parameters
@@ -710,119 +796,136 @@ export function SimulationLabModule() {
               </div>
             </div>
 
-            {simAnalyzing && (
-              <div className="relative overflow-hidden rounded-[10px] border border-[#2c4038] bg-surface p-4 text-sidebar-ink shadow-sm">
+            <AnimatePresence>
+            {backendBenchLoading && (
+              <motion.div
+                key="backend-bench-loading"
+                initial={{ opacity: 0, y: 6, scale: 0.985 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -4, scale: 0.99 }}
+                transition={{ duration: 0.24, ease: RF_EASE }}
+                className="relative overflow-hidden rounded-[12px] border border-[#2c4038] bg-surface p-4 text-sidebar-ink shadow-[0_8px_24px_rgba(25,44,38,0.18)]"
+              >
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <div className="relative flex h-10 w-10 shrink-0 items-center justify-center">
-                      <span className="absolute inset-0 animate-ping rounded-full bg-pulse/25" />
-                      <span
-                        className="absolute inset-0.5 animate-spin rounded-full border-2 border-transparent border-t-pulse border-r-rain"
-                        style={{ animationDuration: "1.1s" }}
+                    <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-[#243931]">
+                      <motion.span
+                        animate={{ scale: [1, 1.35, 1], opacity: [0.45, 0.08, 0.45] }}
+                        transition={{ duration: 1.6, repeat: Infinity, ease: "easeInOut" }}
+                        className="absolute inset-0 rounded-[10px] bg-pulse/40"
+                        aria-hidden="true"
                       />
-                      <Activity className="relative h-4 w-4 text-pulse" />
+                      <RefreshCw className="relative z-10 h-4 w-4 animate-spin text-pulse" />
                     </div>
                     <div>
                       <p className="font-display text-[14px] font-semibold text-sidebar-ink">
-                        Running {config.scenarioId} digital twin &amp; analyzing telemetry
+                        Running simulation &amp; analyzing results ({benchmarkJob?.status ?? "submitting"})
                       </p>
                       <p className="text-[12px] text-[#a8bab1]">
-                        Seed {config.seed} · {Math.round(config.demandScale * 100)}% demand ·{" "}
-                        {Math.round(66 * config.fleetScale)} riders ·{" "}
-                        {config.rainEnabled ? "Monsoon 16 km/h cap" : "Dry corridor"}
+                        {config.scenarioId} · Seed {config.seed} · A/B Baseline vs. Rapid Flow execution
+                        {benchmarkJob?.job_id
+                          ? ` · job ${benchmarkJob.job_id.slice(0, 8)}`
+                          : ""}
                       </p>
                     </div>
                   </div>
-
-                  <div className="flex items-center gap-2 font-mono text-[12px] tabular-nums">
-                    <span className="rounded-full bg-[#243931] px-2.5 py-1 text-sidebar-ink">
-                      {Math.min(100, Math.round((simElapsedMs / 5000) * 100))}%
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[#243931] px-2.5 py-1 text-[11px] font-medium text-pulse">
+                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-pulse" />
+                      Engine active
                     </span>
                   </div>
                 </div>
-
-                <div className="mt-3.5 h-2 w-full overflow-hidden rounded-full bg-[#243931]">
-                  <div
-                    style={{ width: `${Math.min(100, (simElapsedMs / 5000) * 100)}%` }}
-                    className="h-full rounded-full bg-gradient-to-r from-rain via-pulse to-ok transition-[width] duration-75 ease-linear"
+                <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-[#243931]">
+                  <motion.div
+                    initial={{ x: "-60%" }}
+                    animate={{ x: "160%" }}
+                    transition={{ duration: 1.35, repeat: Infinity, ease: "easeInOut" }}
+                    className="h-full w-2/5 rounded-full bg-gradient-to-r from-transparent via-pulse to-rain"
                   />
                 </div>
+              </motion.div>
+            )}
+            </AnimatePresence>
 
-                <div className="mt-3.5 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                  {[
-                    `Seeding SE-Bengaluru H3 Res-8 demand (seed ${config.seed})`,
-                    `Applying ${config.rainEnabled ? "monsoon speed clamp" : "dry corridor speeds"} & ${config.stockoutStoreId !== null ? `DS-${config.stockoutStoreId + 1} watch` : "balanced inventory"}`,
-                    "Solving OR-Tools MILP dispatch & O(1) SKU swaps",
-                    "Computing LightGBM ETA + conformal P90 bounds",
-                    "Compiling Baseline vs. Rapid Flow delta scorecard",
-                  ].map((stepLabel, idx) => {
-                    const stepDone = simElapsedMs >= (idx + 1) * 950;
-                    const stepActive = !stepDone && simElapsedMs >= idx * 950;
-                    return (
-                      <div
-                        key={stepLabel}
-                        className={cn(
-                          "flex items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-[12px] transition-colors",
-                          stepDone
-                            ? "bg-[#243931]/90 text-sidebar-ink"
-                            : stepActive
-                              ? "bg-[#243931] text-pulse"
-                              : "bg-[#15241f]/70 text-[#7e9288]",
-                        )}
-                      >
-                        {stepDone ? (
-                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-ok" />
-                        ) : stepActive ? (
-                          <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-pulse" />
-                        ) : (
-                          <span className="h-2 w-2 shrink-0 rounded-full bg-[#364d44]" />
-                        )}
-                        <span className="truncate">{stepLabel}</span>
-                      </div>
-                    );
-                  })}
-                </div>
+            {backendBenchError && (
+              <div className="rounded-[10px] border border-alarm/30 bg-alarm-wash px-3.5 py-2.5 text-[12px] text-alarm-text">
+                {backendBenchError}
+              </div>
+            )}
+
+            {connectionMode !== "backend" && (
+              <div className="flex items-center gap-2 rounded-[10px] border border-pulse/40 bg-pulse-wash/50 px-3.5 py-2 text-[12px] text-amber-text">
+                <WifiOff className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  Backend offline — use <strong>Instant Offline Preview</strong> for a browser-only JS estimate, or connect FastAPI for verified Python runs.
+                </span>
               </div>
             )}
 
             <div className="flex flex-wrap items-center gap-3 border-t border-rule-dark pt-4">
               <button
                 type="button"
-                disabled={simAnalyzing}
-                onClick={() => handleRunCustomSimulation("results")}
-                className="inline-flex h-10 items-center gap-2 rounded-[6px] bg-pulse px-4 text-[14px] font-medium text-ink transition-colors hover:bg-pulse-deep hover:text-[#F7F9F8] disabled:cursor-wait disabled:opacity-75"
+                disabled={backendBenchLoading || connectionMode !== "backend"}
+                onClick={() =>
+                  void handleRunBackendBenchmark([config.scenarioId], "benchmarks")
+                }
+                className="inline-flex h-10 items-center gap-2 rounded-[6px] bg-pulse px-4 text-[14px] font-semibold text-ink transition-colors hover:bg-pulse-deep hover:text-[#F7F9F8] disabled:cursor-not-allowed disabled:opacity-55"
               >
-                {simAnalyzing ? (
+                {backendBenchLoading ? (
                   <RefreshCw className="h-4 w-4 animate-spin" />
                 ) : (
-                  <Activity className="h-4 w-4" />
+                  <Server className="h-4 w-4" />
                 )}
-                {simAnalyzing
-                  ? "Simulating & analyzing..."
+                {backendBenchLoading
+                  ? `Running Python ${config.scenarioId}...`
                   : "Run simulation & analyze results"}
               </button>
 
               <button
                 type="button"
-                disabled={simAnalyzing}
-                onClick={() => handleRunCustomSimulation("playback")}
-                className="inline-flex h-10 items-center gap-2 rounded-[6px] border border-rule-dark bg-track-dark px-4 text-[14px] font-medium text-surface hover:border-surface disabled:opacity-50"
+                disabled={backendBenchLoading}
+                onClick={() => handleInstantOfflinePreview("results")}
+                className="inline-flex h-10 items-center gap-2 rounded-[6px] border border-rule-dark bg-track-dark px-3.5 text-[13px] font-medium text-soft-dark transition-colors hover:border-surface hover:text-surface disabled:opacity-50"
+              >
+                <Activity className="h-4 w-4 text-amber-text" />
+                Instant Offline Preview (JS)
+              </button>
+
+              <button
+                type="button"
+                disabled={backendBenchLoading}
+                onClick={() => handleInstantOfflinePreview("playback")}
+                className="inline-flex h-10 items-center gap-2 rounded-[6px] border border-rule-dark bg-track-dark px-3.5 text-[13px] font-medium text-surface hover:border-surface disabled:opacity-50"
               >
                 <Play className="h-4 w-4 text-teal-text" />
-                Launch 3D playback
+                Launch street map playback
               </button>
             </div>
           </div>
-        </div>
+
+          <div className="lg:col-span-12">
+            <ReplayAuditPanel
+              backendConnected={connectionMode === "backend"}
+              defaultSeed={config.seed}
+            />
+          </div>
+        </motion.div>
       )}
 
-      {/* STAGE 2: 3D PLAYBACK & EVENTS */}
+      {/* STAGE 2: STREET MAP PLAYBACK & EVENTS */}
       {stage === "playback" &&
-        currentPlaybackSnap &&
-        playbackSnapshotRef.current && (
-          <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+        currentPlaybackSnap && (
+          <motion.div
+            key="stage-playback"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.22, ease: RF_EASE }}
+            className="grid grid-cols-1 gap-3 lg:grid-cols-12"
+          >
             <div className="space-y-3 lg:col-span-8">
-              <div className="overflow-hidden rounded-[6px] border border-rule-dark bg-panel-dark">
+              <div className="overflow-hidden rounded-[14px] border border-rule-dark bg-panel-dark shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rule-dark px-4 py-2.5 text-[13px]">
                   <div className="flex items-center gap-2">
                     <span className="font-display text-[15px] font-semibold text-surface">
@@ -841,7 +944,10 @@ export function SimulationLabModule() {
                       <button
                         key={m}
                         type="button"
-                        onClick={() => setPlaybackMode(m)}
+                        onClick={() => {
+                          setMapSelection(null);
+                          setPlaybackMode(m);
+                        }}
                         className={cn(
                           "rounded-[4px] px-3 text-[12px] font-medium",
                           playbackMode === m
@@ -855,16 +961,18 @@ export function SimulationLabModule() {
                   </div>
                 </div>
 
-                <div className="relative h-[460px] w-full">
-                  <BengaluruCity3D
-                    snapshotRef={
-                      playbackSnapshotRef as React.MutableRefObject<PolicySnapshot>
-                    }
+                <div className="rf-map-card relative h-[460px] w-full overflow-hidden">
+                  <StreetMapCanvas
+                    sessionId={`lab-${config.scenarioId}-${playbackMode}`}
                     snapshot={currentPlaybackSnap.active}
-                    showLabels={settings.showMapLabels}
-                    showRoutes={settings.showRoutesByDefault}
+                    obstacles={replayObstacles}
+                    locality="All locations"
+                    layers={mapLayers}
+                    selected={mapSelection}
+                    onSelect={setMapSelection}
+                    resetTrigger={0}
+                    zoomStep={null}
                     reducedMotion={settings.reducedMotion}
-                    interactive
                   />
                 </div>
 
@@ -953,7 +1061,7 @@ export function SimulationLabModule() {
             </div>
 
             {/* Alert Feed Event Timeline */}
-            <div className="space-y-3 rounded-[6px] border border-rule-dark bg-panel-dark p-4 lg:col-span-4">
+            <div className="space-y-3 rounded-[14px] border border-rule-dark bg-panel-dark p-4 shadow-[0_1px_2px_rgba(25,44,38,0.04)] lg:col-span-4">
               <div className="border-b border-rule-dark pb-2.5">
                 <h3 className="font-display text-[15px] font-semibold text-surface">
                   Simulation alert feed
@@ -1002,35 +1110,55 @@ export function SimulationLabModule() {
                 )}
               </div>
             </div>
-          </div>
+          </motion.div>
         )}
 
       {/* STAGE 3: SIMULATION RESULTS & CHARTS */}
       {stage === "results" && (
-        <div className="space-y-4">
+        <motion.div
+          key="stage-results"
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -6 }}
+          transition={{ duration: 0.22, ease: RF_EASE }}
+          className="space-y-4"
+        >
           {!runResult ? (
-            <div className="space-y-3 rounded-[6px] border border-rule-dark bg-panel-dark p-8 text-center">
+            <div className="space-y-3 rounded-[14px] border border-rule-dark bg-panel-dark p-8 text-center shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
               <p className="font-display text-[16px] font-semibold text-surface">
                 No custom simulation run executed yet
               </p>
               <p className="text-[13px] text-soft-dark">
                 Run the configured scenario to inspect delivery, rider, store, and cost metrics from a single consistent run.
               </p>
-              <button
-                type="button"
-                onClick={() => handleRunCustomSimulation("results")}
-                className="inline-flex h-10 items-center gap-2 rounded-[6px] bg-pulse px-4 text-[14px] font-medium text-ink hover:bg-pulse-deep hover:text-[#F7F9F8]"
-              >
-                <Activity className="h-4 w-4" />
-                Run selected configuration now
-              </button>
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  disabled={backendBenchLoading || connectionMode !== "backend"}
+                  onClick={() =>
+                    void handleRunBackendBenchmark([config.scenarioId], "benchmarks")
+                  }
+                  className="inline-flex h-10 items-center gap-2 rounded-[6px] bg-pulse px-4 text-[14px] font-semibold text-ink hover:bg-pulse-deep hover:text-[#F7F9F8] disabled:opacity-50"
+                >
+                  <Server className="h-4 w-4" />
+                  Run Python backend {config.scenarioId}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleInstantOfflinePreview("results")}
+                  className="inline-flex h-10 items-center gap-2 rounded-[6px] border border-rule-dark bg-track-dark px-4 text-[13px] font-medium text-surface hover:border-surface"
+                >
+                  <Activity className="h-4 w-4 text-amber-text" />
+                  Instant Offline Preview (JS)
+                </button>
+              </div>
             </div>
           ) : (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-rule-dark bg-panel-dark px-4 py-3 text-[13px]">
                 <div className="flex flex-wrap items-center gap-3">
-                  <span className="rounded-full bg-ok-wash px-2.5 py-0.5 text-[12px] font-medium text-ok-text">
-                    Local deterministic twin · {runResult.executedAt}
+                  <span className="rounded-full bg-pulse-wash px-2.5 py-0.5 text-[12px] font-medium text-amber-text">
+                    Instant Offline Preview (browser JS) · {runResult.executedAt}
                   </span>
                   <span className="font-semibold text-surface">
                     {runResult.scenarioId} · Seed {runResult.seed}
@@ -1043,15 +1171,21 @@ export function SimulationLabModule() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => handleRunCustomSimulation("results")}
+                  onClick={() => handleInstantOfflinePreview("results")}
                   className="h-8 rounded-[6px] border border-rule-dark bg-track-dark px-3 text-[13px] font-medium text-surface hover:border-surface"
                 >
-                  Re-run experiment
+                  Re-run offline preview
                 </button>
               </div>
 
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
-                <div className="space-y-2 rounded-[6px] border border-rule-dark bg-panel-dark p-4">
+                <motion.div
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.24, delay: 0.0, ease: RF_EASE }}
+                  whileHover={{ y: -2 }}
+                  className="space-y-2 rounded-[14px] border border-rule-dark bg-panel-dark p-4 shadow-[0_1px_2px_rgba(25,44,38,0.04)] transition-shadow hover:shadow-[0_8px_20px_rgba(25,44,38,0.07)]"
+                >
                   <p className="font-display text-[15px] font-semibold text-surface">
                     Delivery performance
                   </p>
@@ -1081,9 +1215,15 @@ export function SimulationLabModule() {
                       </dd>
                     </div>
                   </dl>
-                </div>
+                </motion.div>
 
-                <div className="space-y-2 rounded-[6px] border border-rule-dark bg-panel-dark p-4">
+                <motion.div
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.24, delay: 0.05, ease: RF_EASE }}
+                  whileHover={{ y: -2 }}
+                  className="space-y-2 rounded-[14px] border border-rule-dark bg-panel-dark p-4 shadow-[0_1px_2px_rgba(25,44,38,0.04)] transition-shadow hover:shadow-[0_8px_20px_rgba(25,44,38,0.07)]"
+                >
                   <p className="font-display text-[15px] font-semibold text-surface">
                     Rider performance
                   </p>
@@ -1115,9 +1255,15 @@ export function SimulationLabModule() {
                       </dd>
                     </div>
                   </dl>
-                </div>
+                </motion.div>
 
-                <div className="space-y-2 rounded-[6px] border border-rule-dark bg-panel-dark p-4">
+                <motion.div
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.24, delay: 0.1, ease: RF_EASE }}
+                  whileHover={{ y: -2 }}
+                  className="space-y-2 rounded-[14px] border border-rule-dark bg-panel-dark p-4 shadow-[0_1px_2px_rgba(25,44,38,0.04)] transition-shadow hover:shadow-[0_8px_20px_rgba(25,44,38,0.07)]"
+                >
                   <p className="font-display text-[15px] font-semibold text-surface">
                     Store recovery
                   </p>
@@ -1147,9 +1293,15 @@ export function SimulationLabModule() {
                       </dd>
                     </div>
                   </dl>
-                </div>
+                </motion.div>
 
-                <div className="space-y-2 rounded-[6px] border border-rule-dark bg-panel-dark p-4">
+                <motion.div
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.24, delay: 0.15, ease: RF_EASE }}
+                  whileHover={{ y: -2 }}
+                  className="space-y-2 rounded-[14px] border border-rule-dark bg-panel-dark p-4 shadow-[0_1px_2px_rgba(25,44,38,0.04)] transition-shadow hover:shadow-[0_8px_20px_rgba(25,44,38,0.07)]"
+                >
                   <p className="font-display text-[15px] font-semibold text-surface">
                     Efficiency &amp; solver
                   </p>
@@ -1181,7 +1333,7 @@ export function SimulationLabModule() {
                       </dd>
                     </div>
                   </dl>
-                </div>
+                </motion.div>
               </div>
 
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
@@ -1232,12 +1384,19 @@ export function SimulationLabModule() {
               </div>
             </>
           )}
-        </div>
+        </motion.div>
       )}
 
       {/* STAGE 4: VERIFIED BENCHMARK COMPARISONS (Style Guide Metric Tiles!) */}
       {stage === "benchmarks" && (
-        <div className="space-y-4">
+        <motion.div
+          key="stage-benchmarks"
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -6 }}
+          transition={{ duration: 0.22, ease: RF_EASE }}
+          className="space-y-4"
+        >
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-rule-dark bg-mint p-5 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
             <div>
               <span className="rounded-full bg-panel-dark px-2.5 py-0.5 text-[12px] font-medium text-ok-text">
@@ -1347,22 +1506,32 @@ export function SimulationLabModule() {
                     <thead>
                       <tr className="border-b border-rule-dark text-[12px] font-medium text-soft-dark">
                         <th className="py-2 pr-4">Scenario</th>
-                        <th className="py-2 pr-4">Rapid Flow SLA</th>
-                        <th className="py-2 pr-4">Baseline SLA</th>
-                        <th className="py-2 pr-4">Rapid Flow Avg Deliv</th>
-                        <th className="py-2 pr-4">Baseline Avg Deliv</th>
+                        <th className="py-2 pr-4">Strict ≤10m (RF / Base)</th>
+                        <th className="py-2 pr-4">Rain ≤14m (RF / Base)</th>
+                        <th className="py-2 pr-4">Avg Deliv (RF / Base)</th>
+                        <th className="py-2 pr-4">Flex Nudged</th>
                         <th className="py-2">Safety</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-rule-dark">
                       {benchmarkJob.results.map((r) => {
-                        const pSla = readKpiNum(r.pulse_kpis, [
+                        const pStrict = readKpiNum(r.pulse_kpis, [
+                          "strict_10min_pct",
                           "within_sla_pct",
                           "sla_pct",
                         ]);
-                        const bSla = readKpiNum(r.baseline_kpis, [
+                        const bStrict = readKpiNum(r.baseline_kpis, [
+                          "strict_10min_pct",
                           "within_sla_pct",
                           "sla_pct",
+                        ]);
+                        const pRain14 = readKpiNum(r.pulse_kpis, [
+                          "rain_14min_pct",
+                          "rain_sla_pct",
+                        ]);
+                        const bRain14 = readKpiNum(r.baseline_kpis, [
+                          "rain_14min_pct",
+                          "rain_sla_pct",
                         ]);
                         const pAvg = readKpiNum(r.pulse_kpis, [
                           "avg_delivery_min",
@@ -1371,6 +1540,9 @@ export function SimulationLabModule() {
                         const bAvg = readKpiNum(r.baseline_kpis, [
                           "avg_delivery_min",
                           "avg_deliv_min",
+                        ]);
+                        const flexCount = readKpiNum(r.pulse_kpis, [
+                          "flex_nudged_count",
                         ]);
                         const safetyOk = Boolean(
                           r.pulse_safety?.passed ??
@@ -1382,17 +1554,30 @@ export function SimulationLabModule() {
                             <td className="py-2.5 pr-4 font-medium text-surface">
                               {r.scenario_id} (seed {r.seed})
                             </td>
-                            <td className="py-2.5 pr-4 font-semibold tabular-nums text-ok-text">
-                              {pSla !== null ? `${pSla.toFixed(2)}%` : "—"}
+                            <td className="py-2.5 pr-4 tabular-nums">
+                              <span className="font-semibold text-ok-text">
+                                {pStrict !== null ? `${pStrict.toFixed(2)}%` : "—"}
+                              </span>
+                              <span className="text-soft-dark">
+                                {" "}/ {bStrict !== null ? `${bStrict.toFixed(2)}%` : "—"}
+                              </span>
                             </td>
-                            <td className="py-2.5 pr-4 tabular-nums text-soft-dark">
-                              {bSla !== null ? `${bSla.toFixed(2)}%` : "—"}
+                            <td className="py-2.5 pr-4 tabular-nums">
+                              <span className="font-semibold text-teal-text">
+                                {pRain14 !== null ? `${pRain14.toFixed(2)}%` : "—"}
+                              </span>
+                              <span className="text-soft-dark">
+                                {" "}/ {bRain14 !== null ? `${bRain14.toFixed(2)}%` : "—"}
+                              </span>
                             </td>
                             <td className="py-2.5 pr-4 tabular-nums text-surface">
                               {pAvg !== null ? `${pAvg.toFixed(2)}m` : "—"}
+                              <span className="text-soft-dark">
+                                {" "}/ {bAvg !== null ? `${bAvg.toFixed(2)}m` : "—"}
+                              </span>
                             </td>
                             <td className="py-2.5 pr-4 tabular-nums text-soft-dark">
-                              {bAvg !== null ? `${bAvg.toFixed(2)}m` : "—"}
+                              {flexCount !== null ? flexCount : 0}
                             </td>
                             <td className="py-2.5">
                               <span
@@ -1416,11 +1601,85 @@ export function SimulationLabModule() {
             </div>
           )}
 
+          {/* Side-by-side Identical-Clock SLA Fairness Strip */}
+          <div className="grid grid-cols-1 gap-3 rounded-[14px] border border-rule-dark bg-panel-dark p-4 md:grid-cols-3">
+            <div className="rounded-[10px] border border-rule-dark bg-track-dark p-3">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-soft-dark">
+                Strict ≤ 10.0 min SLA (both arms)
+              </p>
+              <div className="mt-1.5 flex items-baseline gap-2">
+                <span className="font-display text-[24px] font-semibold tabular-nums text-ok-text">
+                  {verifiedBenchmark.slaFairness.pulseStrict10MinPct.toFixed(2)}%
+                </span>
+                <span className="text-[12px] text-soft-dark">
+                  vs {verifiedBenchmark.slaFairness.baselineStrict10MinPct.toFixed(2)}% base
+                </span>
+              </div>
+              <p className="mt-1 text-[11px] text-soft-dark">
+                Promised incl. flex: {verifiedBenchmark.slaFairness.pulsePromisedSlaPct.toFixed(2)}% vs{" "}
+                {verifiedBenchmark.slaFairness.baselinePromisedSlaPct.toFixed(2)}%
+              </p>
+            </div>
+
+            <div className="rounded-[10px] border border-rule-dark bg-track-dark p-3">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-soft-dark">
+                Rain ≤ 14.0 min SLA (both arms)
+              </p>
+              <div className="mt-1.5 flex items-baseline gap-2">
+                {verifiedBenchmark.slaFairness.pulseRain14MinPct !== null ? (
+                  <>
+                    <span className="font-display text-[24px] font-semibold tabular-nums text-teal-text">
+                      {verifiedBenchmark.slaFairness.pulseRain14MinPct.toFixed(2)}%
+                    </span>
+                    <span className="text-[12px] text-soft-dark">
+                      vs {verifiedBenchmark.slaFairness.baselineRain14MinPct?.toFixed(2)}% base
+                    </span>
+                  </>
+                ) : (
+                  <span className="font-display text-[20px] font-semibold text-soft-dark">
+                    N/A (dry scenario)
+                  </span>
+                )}
+              </div>
+              <p className="mt-1 text-[11px] text-soft-dark">
+                {verifiedBenchmark.slaFairness.pulseRainOrders > 0
+                  ? `Rain orders: ${verifiedBenchmark.slaFairness.pulseRainOrders} RF / ${verifiedBenchmark.slaFairness.baselineRainOrders} Base`
+                  : "Zero monsoon rain windows in SC-02"}
+              </p>
+            </div>
+
+            <div className="rounded-[10px] border border-rule-dark bg-track-dark p-3">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-soft-dark">
+                Flex-slot nudges &amp; safety audit
+              </p>
+              <div className="mt-1.5 flex items-baseline gap-2">
+                <span className="font-display text-[24px] font-semibold tabular-nums text-amber-text">
+                  {verifiedBenchmark.slaFairness.flexNudgedCount}
+                </span>
+                <span className="text-[12px] text-soft-dark">
+                  nudged ({verifiedBenchmark.slaFairness.flexUptakePct.toFixed(2)}%)
+                </span>
+              </div>
+              <p
+                className={cn(
+                  "mt-1 text-[11px] font-medium",
+                  verifiedBenchmark.safetyPassed ? "text-ok-text" : "text-alarm-text",
+                )}
+              >
+                {verifiedBenchmark.safetyNote}
+              </p>
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
-            {verifiedBenchmark.metrics.map((m) => (
-              <div
+            {verifiedBenchmark.metrics.map((m, idx) => (
+              <motion.div
                 key={m.id}
-                className="flex flex-col gap-1.5 rounded-[14px] border border-rule-dark bg-panel-dark p-4 shadow-[0_1px_2px_rgba(25,44,38,0.04)]"
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.24, delay: idx * 0.045, ease: RF_EASE }}
+                whileHover={{ y: -2 }}
+                className="flex flex-col gap-1.5 rounded-[14px] border border-rule-dark bg-panel-dark p-4 shadow-[0_1px_2px_rgba(25,44,38,0.04)] transition-shadow hover:shadow-[0_8px_20px_rgba(25,44,38,0.07)]"
               >
                 <div className="text-[13px] text-soft-dark">{m.label}</div>
                 <div className="flex items-baseline gap-2">
@@ -1436,20 +1695,136 @@ export function SimulationLabModule() {
                 </div>
                 <div className="mt-1 flex flex-col gap-1" aria-hidden="true">
                   <div className="h-1.5 overflow-hidden rounded-full bg-track-dark">
-                    <div
-                      className="h-full rounded-full bg-pulse transition-[width] duration-500"
-                      style={{ width: `${m.pulsePct}%` }}
+                    <motion.div
+                      initial={{ width: 0 }}
+                      animate={{ width: `${m.pulsePct}%` }}
+                      transition={{ duration: 0.55, delay: 0.08 + idx * 0.04, ease: RF_EASE }}
+                      className="h-full rounded-full bg-pulse"
                     />
                   </div>
                   <div className="h-1.5 overflow-hidden rounded-full bg-track-dark">
-                    <div
-                      className="h-full rounded-full bg-base transition-[width] duration-500"
-                      style={{ width: `${m.baselinePct}%` }}
+                    <motion.div
+                      initial={{ width: 0 }}
+                      animate={{ width: `${m.baselinePct}%` }}
+                      transition={{ duration: 0.55, delay: 0.14 + idx * 0.04, ease: RF_EASE }}
+                      className="h-full rounded-full bg-base"
                     />
                   </div>
                 </div>
-              </div>
+              </motion.div>
             ))}
+          </div>
+
+          {/* Real Executed 6-Arm SC-01 Python Ablation Table */}
+          <div className="space-y-3 rounded-[14px] border border-rule-dark bg-panel-dark p-4 shadow-[0_1px_2px_rgba(25,44,38,0.04)]">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rule-dark pb-2.5">
+              <div>
+                <h4 className="font-display text-[15px] font-semibold text-surface">
+                  Real {VERIFIED_BENCHMARK_RESULTS["SC-01"].dataSourceLabel.replace("SC-01", `${VERIFIED_SC01_ABLATION.length}-arm ablation · SC-01`)}
+                </h4>
+                <p className="text-[12px] text-soft-dark">
+                  Source: <code className="font-mono text-surface">results/ablation.json</code> · includes{" "}
+                  <code className="font-mono text-surface">baseline_with_swaps</code> intermediate arm
+                </p>
+              </div>
+              <span className="rounded-full bg-mint px-2.5 py-0.5 text-[11px] font-medium text-teal-text">
+                Identical-clock audit
+              </span>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-left text-[12px]">
+                <thead>
+                  <tr className="border-b border-rule-dark text-[11px] font-medium text-soft-dark">
+                    <th className="py-2 pr-3">Arm</th>
+                    <th className="py-2 pr-3">Avg / P90</th>
+                    <th className="py-2 pr-3">Strict ≤10m</th>
+                    <th className="py-2 pr-3">Rain ≤14m</th>
+                    <th className="py-2 pr-3">Flex</th>
+                    <th className="py-2 pr-3">Swaps / Failover</th>
+                    <th className="py-2 pr-3">Cancels</th>
+                    <th className="py-2 pr-3">Cost / ord</th>
+                    <th className="py-2 pr-3">Km / ord</th>
+                    <th className="py-2">ETA MAE</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-rule-dark">
+                  {VERIFIED_SC01_ABLATION.map((row) => (
+                    <tr
+                      key={row.arm}
+                      className={cn(
+                        row.arm === "full_pulse" && "bg-ok-wash/25",
+                        row.arm === "baseline_with_swaps" && "bg-pulse-wash/20",
+                      )}
+                    >
+                      <td className="py-2 pr-3 font-medium text-surface">
+                        {row.label}
+                        <span className="block font-mono text-[10px] font-normal text-soft-dark">
+                          {row.arm}
+                        </span>
+                      </td>
+                      <td className="py-2 pr-3 tabular-nums text-surface">
+                        {row.avgDeliveryMin.toFixed(2)}m / {row.p90DeliveryMin.toFixed(2)}m
+                      </td>
+                      <td className="py-2 pr-3 font-semibold tabular-nums text-ok-text">
+                        {row.strict10MinPct.toFixed(2)}%
+                      </td>
+                      <td className="py-2 pr-3 font-semibold tabular-nums text-teal-text">
+                        {row.rain14MinPct.toFixed(2)}%
+                      </td>
+                      <td className="py-2 pr-3 tabular-nums text-soft-dark">
+                        {row.flexNudgedCount}
+                      </td>
+                      <td className="py-2 pr-3 tabular-nums text-soft-dark">
+                        {row.substitutedCount} / {row.failoverCount}
+                      </td>
+                      <td
+                        className={cn(
+                          "py-2 pr-3 tabular-nums font-medium",
+                          row.cancelledOrders > 0 ? "text-alarm-text" : "text-ok-text",
+                        )}
+                      >
+                        {row.cancelledOrders}
+                      </td>
+                      <td className="py-2 pr-3 tabular-nums text-surface">
+                        ₹{row.costPerOrderInr.toFixed(2)}
+                      </td>
+                      <td className="py-2 pr-3 tabular-nums text-soft-dark">
+                        {row.kmPerOrder.toFixed(3)}
+                      </td>
+                      <td
+                        className={cn(
+                          "py-2 tabular-nums",
+                          row.etaMaeMin < 2.0 ? "text-ok-text font-medium" : "text-soft-dark",
+                        )}
+                      >
+                        {row.etaMaeMin.toFixed(3)}m
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="text-[11px] text-soft-dark">
+              {(() => {
+                const full = VERIFIED_SC01_ABLATION.find((r) => r.arm === "full_pulse");
+                const noReb = VERIFIED_SC01_ABLATION.find((r) => r.arm === "no_rebalance");
+                const swaps = VERIFIED_SC01_ABLATION.find((r) => r.arm === "baseline_with_swaps");
+                const base = VERIFIED_SC01_ABLATION.find((r) => r.arm === "baseline");
+                return (
+                  <>
+                    Honest note: across 5 seeds on SC-01, <code className="font-mono">no_rebalance</code> matched{" "}
+                    <code className="font-mono">full_pulse</code> ({noReb?.avgDeliveryMin.toFixed(2)}m vs{" "}
+                    {full?.avgDeliveryMin.toFixed(2)}m avg, 0.000 delta), so H3 repositioning defaults OFF (
+                    <code className="font-mono">enable_repositioning=False</code>).{" "}
+                    <code className="font-mono">baseline_with_swaps</code> kept {swaps?.substitutedCount.toFixed(1)} orders
+                    alive via swaps ({swaps?.cancelledOrders.toFixed(1)} vs {base?.cancelledOrders.toFixed(1)} pure-baseline
+                    cancels), lengthening avg queue wait to {swaps?.avgDeliveryMin.toFixed(2)}m (vs{" "}
+                    {base?.avgDeliveryMin.toFixed(2)}m pure baseline).
+                  </>
+                );
+              })()}
+            </p>
           </div>
 
           {benchmarkReport && (
@@ -1638,9 +2013,40 @@ export function SimulationLabModule() {
             )}
           </div>
 
-          <PerformanceAnalyticsSection />
-        </div>
+          <PerformanceAnalyticsSection showCfoCard={false} />
+          <CfoUnitEconomicsCard
+            provenance="Synthetic Benchmark"
+            backendConnected={connectionMode === "backend"}
+            deltas={(() => {
+              const latest =
+                benchmarkJob?.status === "completed"
+                  ? benchmarkJob.results.find(
+                      (r) => r.scenario_id === config.scenarioId,
+                    ) ?? benchmarkJob.results[0]
+                  : null;
+              if (latest && latest.baseline_kpis) {
+                const bTot = readKpiNum(latest.baseline_kpis, ["total_placed"]) ?? 1;
+                const pTot = readKpiNum(latest.pulse_kpis, ["total_placed"]) ?? 1;
+                const bCan = readKpiNum(latest.baseline_kpis, ["cancelled_stockout", "cancelled"]) ?? 0;
+                const pCan = readKpiNum(latest.pulse_kpis, ["cancelled_stockout", "cancelled"]) ?? 0;
+                return {
+                  baselineCostPerOrderInr: readKpiNum(latest.baseline_kpis, ["cost_per_order_inr", "cost_inr"]) ?? undefined,
+                  rapidFlowCostPerOrderInr: readKpiNum(latest.pulse_kpis, ["cost_per_order_inr", "cost_inr"]) ?? undefined,
+                  baselineKmPerOrder: readKpiNum(latest.baseline_kpis, ["km_per_order"]) ?? undefined,
+                  rapidFlowKmPerOrder: readKpiNum(latest.pulse_kpis, ["km_per_order"]) ?? undefined,
+                  baselineSlaPct: readKpiNum(latest.baseline_kpis, ["strict_10min_pct", "within_sla_pct", "sla_pct"]) ?? undefined,
+                  rapidFlowSlaPct: readKpiNum(latest.pulse_kpis, ["strict_10min_pct", "within_sla_pct", "sla_pct"]) ?? undefined,
+                  baselineCancelRatePct: (bCan / Math.max(1, bTot)) * 100,
+                  rapidFlowCancelRatePct: (pCan / Math.max(1, pTot)) * 100,
+                  sourceLabel: `Backend benchmark ${latest.scenario_id} (seed ${latest.seed})`,
+                };
+              }
+              return verifiedBenchmark.cfoDefaults;
+            })()}
+          />
+        </motion.div>
       )}
+      </AnimatePresence>
     </div>
   );
 }

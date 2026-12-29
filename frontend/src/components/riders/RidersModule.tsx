@@ -1,6 +1,8 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertTriangle,
   ArrowRightLeft,
@@ -8,9 +10,11 @@ import {
   MapPin,
   Search,
   ShieldCheck,
+  Smartphone,
   Users,
   X,
 } from "lucide-react";
+import { DirectoryTable } from "@/components/ui/DirectoryTable";
 import { TELEMETRY_TONE_BADGE } from "@/constants";
 import { cn } from "@/lib";
 import {
@@ -18,6 +22,8 @@ import {
   resolveLocalityForPos,
 } from "@/services/simulation/operationalAdapter";
 import { usePulseOps } from "@/stores/PulseOpsContext";
+
+const RF_EASE = [0.22, 1, 0.36, 1] as const;
 
 const RIDER_STATUS_LABEL: Record<string, string> = {
   IDLE: "Idle",
@@ -48,12 +54,14 @@ function WorkTimeGuardrailGauge({ consecMin }: { consecMin: number }) {
         aria-valuemax={120}
         aria-valuenow={Math.round(consecMin)}
       >
-        <div
+        <motion.div
+          initial={{ width: 0 }}
+          animate={{ width: `${pct}%` }}
+          transition={{ duration: 0.45, ease: RF_EASE }}
           className={cn(
-            "h-full rounded-full transition-[width] duration-500",
+            "h-full rounded-full",
             overBreakThreshold ? "bg-alarm" : "bg-surface",
           )}
-          style={{ width: `${pct}%` }}
         />
         <span
           className="absolute -top-1 h-4 w-px bg-soft-dark"
@@ -85,6 +93,7 @@ export function RidersModule() {
     setSelectedOrderId,
     setActiveSection,
     viewEntityOnMap,
+    sessionId,
   } = usePulseOps();
 
   const [query, setQuery] = useState("");
@@ -242,34 +251,45 @@ export function RidersModule() {
       {/* 1. Fleet Page Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="font-display text-[20px] font-semibold text-surface">
-            Fleet workforce &amp; locality balancing
-          </h2>
           <p className="text-[13px] text-soft-dark">
-            Monitor active rider utilization, shift safety limits, corridor delays, and cross-store reassignment capacity.
+            Monitor rider availability, active deliveries and shift safety.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span className="rounded-full bg-mint px-3 py-1 text-[12px] font-medium text-surface">
             {workforceIntel.totalOnShift} riders on shift
           </span>
           <span className="rounded-full bg-ok-wash px-3 py-1 text-[12px] font-medium text-ok-text">
-            {workforceIntel.idle} idle standby
+            {workforceIntel.idle} on standby
           </span>
+          <Link
+            href={
+              sessionId
+                ? `/rider?session_id=${encodeURIComponent(sessionId)}`
+                : "/rider"
+            }
+            className="inline-flex items-center gap-1.5 rounded-[10px] border border-[#bd3a19] bg-[#bd3a19] px-3 py-2 text-[14px] font-medium text-sidebar-ink transition-opacity hover:opacity-90"
+          >
+            <Smartphone className="h-4 w-4 text-white" />
+            Mobile rider demo
+          </Link>
         </div>
       </div>
 
       {/* 2. Fleet Health + 3. Locality Balancing & Reassignment Split */}
-      <section
+      <motion.section
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.24, ease: RF_EASE }}
         aria-label="Workforce health and locality balance"
         className="grid grid-cols-1 gap-4 xl:grid-cols-12"
       >
-        {/* Left: Muted Mint Fleet Health & Status Breakdown */}
-        <div className="flex flex-col justify-between space-y-4 rounded-[14px] border border-rule-dark bg-mint p-5 shadow-[0_1px_2px_rgba(25,44,38,0.04)] xl:col-span-5">
+        {/* Left: Fleet Health & Status Breakdown */}
+        <div className="flex flex-col justify-between space-y-4 rounded-[14px] border border-[#c0c49d] bg-[#e8edce] p-5 shadow-[0_1px_2px_rgba(25,44,38,0.04)] xl:col-span-5">
           <div>
             <div className="flex items-center justify-between">
-              <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-surface">
+              <span className="inline-flex items-center gap-1.5 text-[16px] font-semibold text-surface">
                 <Users className="h-4 w-4 text-teal-text" />
                 Fleet utilization
               </span>
@@ -284,8 +304,7 @@ export function RidersModule() {
                 {workforceIntel.utilizationPct}%
               </span>
               <span className="text-[13px] text-soft-dark">
-                active on delivery or hub approach (
-                {snapshot.kpis.ordersPerRiderHour.toFixed(1)} orders/rider-hr)
+                on a trip · {snapshot.kpis.ordersPerRiderHour.toFixed(1)} orders per rider-hour
               </span>
             </div>
 
@@ -302,7 +321,7 @@ export function RidersModule() {
                 },
                 {
                   v: workforceIntel.deliveringSingle,
-                  cls: "bg-forest",
+                  cls: "bg-[#a4406b]",
                   title: "Delivering",
                 },
                 {
@@ -336,12 +355,12 @@ export function RidersModule() {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5 text-[12px] sm:grid-cols-3">
+          <div className="grid grid-cols-2 gap-2.5 text-[13px] sm:grid-cols-3 xl:grid-cols-2">
             {[
               {
                 label: "Delivering",
                 count: workforceIntel.deliveringSingle,
-                dot: "bg-forest",
+                dot: "bg-[#a4406b]",
               },
               {
                 label: "Batched trip",
@@ -371,7 +390,7 @@ export function RidersModule() {
             ].map((item) => (
               <div
                 key={item.label}
-                className="flex items-center justify-between rounded-[8px] border border-rule-dark/80 bg-panel-dark/85 px-2.5 py-2"
+                className="flex items-center justify-between border-t border-forest/20 px-1 py-2"
               >
                 <span className="inline-flex items-center gap-1.5 text-soft-dark">
                   <span className={cn("h-2 w-2 rounded-full", item.dot)} />
@@ -390,10 +409,10 @@ export function RidersModule() {
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rule-dark pb-2.5">
             <div>
               <h3 className="font-display text-[16px] font-semibold text-surface">
-                Locality balancing &amp; reassignment readiness
+                Store coverage
               </h3>
               <p className="text-[13px] text-soft-dark">
-                Standby riders vs. store pick queues across all 5 Bengaluru zones
+                Select a store to filter the rider roster.
               </p>
             </div>
             {selectedLocality !== "All locations" && (
@@ -408,25 +427,30 @@ export function RidersModule() {
           </div>
 
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-            {workforceIntel.zones.map((z) => {
+            {workforceIntel.zones.map((z, idx) => {
               const isZoneSelected = selectedLocality === z.store.zone;
               return (
-                <button
+                <motion.button
                   key={z.store.id}
                   type="button"
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.2, delay: idx * 0.03, ease: RF_EASE }}
+                  whileHover={{ y: -2 }}
+                  whileTap={{ scale: 0.985 }}
                   onClick={() =>
                     setSelectedLocality(
                       isZoneSelected ? "All locations" : z.store.zone,
                     )
                   }
                   className={cn(
-                    "rounded-[10px] border p-3 text-left transition-colors",
+                    "rounded-[10px] border p-3 text-left transition-all duration-200",
                     isZoneSelected
-                      ? "border-forest bg-mint/65 ring-1 ring-forest"
+                      ? "border-forest bg-mint/65 shadow-[0_6px_14px_rgba(32,45,41,0.08)] ring-1 ring-forest"
                       : "border-rule-dark bg-track-dark/65 hover:border-soft-dark hover:bg-track-dark",
                   )}
                 >
-                  <div className="flex items-start justify-between gap-2">
+                  <div className="flex flex-col items-start gap-1.5">
                     <span className="text-[13px] font-semibold text-surface">
                       {z.store.code} · {z.store.zone}
                     </span>
@@ -440,24 +464,24 @@ export function RidersModule() {
                             : "bg-base-wash text-soft-dark",
                       )}
                     >
-                      {z.balanceStatus}
+                      {z.balanceStatus === "Surplus standby" ? "Available" : z.balanceStatus}
                     </span>
                   </div>
                   <div className="mt-2 flex items-center justify-between text-[12px] tabular-nums text-soft-dark">
                     <span>
-                      {z.idleZone} idle / {z.total} fleet
+                      {z.idleZone} idle / {z.total} total
                     </span>
                     <span>{z.queuedOrders} queued</span>
                   </div>
-                </button>
+                </motion.button>
               );
             })}
 
             {/* Reassignment Opportunity Card */}
-            <div className="flex flex-col justify-between rounded-[10px] border border-rule-dark bg-track-dark p-3">
+            <div className="flex flex-col justify-between rounded-[10px] border border-teal-100 bg-teal-50 p-3">
               <div className="flex items-center gap-1.5 text-[12px] font-semibold text-teal-text">
                 <ArrowRightLeft className="h-3.5 w-3.5" />
-                Reassignment cue
+                Dispatch capacity
               </div>
               <p className="mt-1 text-[12px] leading-snug text-surface">
                 {workforceIntel.pressuredHubs.length > 0 &&
@@ -474,21 +498,24 @@ export function RidersModule() {
             </div>
           </div>
         </div>
-      </section>
+      </motion.section>
 
       {/* 4. Attention-Needed Strip (Delayed Riders & Near-Break Alerts) */}
-      <section
+      <motion.section
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.24, delay: 0.08, ease: RF_EASE }}
         aria-label="Riders needing immediate attention"
         className="rounded-[14px] border border-rule-dark bg-panel-dark p-4 shadow-[0_1px_2px_rgba(25,44,38,0.04)]"
       >
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="h-4 w-4 text-alarm-text" />
-            <h3 className="font-display text-[15px] font-semibold text-surface">
-              Attention needed ({workforceIntel.delayedCount} delayed ·{" "}
-              {workforceIntel.highFatigueCount} near break threshold)
-            </h3>
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="flex items-center gap-2 font-display text-[15px] font-semibold">
+            {workforceIntel.attentionList.length ? (
+              <><AlertTriangle className="size-4 text-alarm-text" />{workforceIntel.delayedCount} delayed · {workforceIntel.highFatigueCount} nearing a break</>
+            ) : (
+              <><ShieldCheck className="size-5 text-ok" />No rider delays or break alerts</>
+            )}
+          </h3>
           <button
             type="button"
             onClick={() => setAttentionOnly((v) => !v)}
@@ -499,21 +526,21 @@ export function RidersModule() {
                 : "border-rule-dark bg-track-dark text-soft-dark hover:text-surface",
             )}
           >
-            {attentionOnly ? "Showing attention only" : "Filter roster to attention"}
+            {attentionOnly ? "Show all riders" : "Show flagged riders"}
           </button>
         </div>
 
-        {workforceIntel.attentionList.length === 0 ? (
-          <p className="text-[13px] text-soft-dark">
-            No delayed or high-fatigue riders flagged across active routes.
-          </p>
-        ) : (
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-            {workforceIntel.attentionList.map(({ rider, delay }) => (
-              <div
+        {workforceIntel.attentionList.length > 0 && (
+          <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+            {workforceIntel.attentionList.map(({ rider, delay }, idx) => (
+              <motion.div
                 key={rider.id}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.2, delay: idx * 0.035, ease: RF_EASE }}
+                whileHover={{ y: -2 }}
                 onClick={() => setSelectedRiderId(rider.id)}
-                className="cursor-pointer rounded-[10px] border border-rule-dark bg-alarm-wash/55 p-3 transition-colors hover:border-alarm"
+                className="cursor-pointer rounded-[10px] border border-rule-dark bg-alarm-wash/55 p-3 transition-colors hover:border-alarm hover:shadow-[0_4px_12px_rgba(191,104,82,0.12)]"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-display text-[14px] font-semibold tabular-nums text-surface">
@@ -535,14 +562,19 @@ export function RidersModule() {
                   )}{" "}
                   · {rider.assignedOrderIds.length} orders
                 </p>
-              </div>
+              </motion.div>
             ))}
           </div>
         )}
-      </section>
+      </motion.section>
 
       {/* 5. Rider Roster Table + 6. Rider Detail & Reassignment Drawer */}
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+      <motion.div
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.24, delay: 0.12, ease: RF_EASE }}
+        className="grid grid-cols-1 gap-4 xl:grid-cols-12"
+      >
         <div
           className={cn(
             "overflow-hidden rounded-[14px] border border-rule-dark bg-panel-dark shadow-[0_1px_2px_rgba(25,44,38,0.04)]",
@@ -590,149 +622,136 @@ export function RidersModule() {
             </div>
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-[13px]">
-              <thead>
-                <tr className="border-b border-rule-dark bg-track-dark text-[12px] font-medium text-soft-dark">
-                  <th className="px-4 py-3">Rider</th>
-                  <th className="px-4 py-3">Zone / hub</th>
-                  <th className="px-4 py-3">Work state</th>
-                  <th className="px-4 py-3">Load</th>
-                  <th className="px-4 py-3">Continuous work</th>
-                  <th className="px-4 py-3">Delay reason</th>
-                  <th className="px-4 py-3 text-right">Map</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-rule-dark/80">
-                {filteredRiders.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan={7}
-                      className="px-4 py-10 text-center text-[13px] text-soft-dark"
-                    >
-                      No riders match the current filters.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredRiders.map((rider) => {
-                    const delay = deriveRiderDelayInfo(rider, snapshot);
-                    const hubId = rider.assignedStoreId ?? rider.homeStoreId;
-                    const loc = resolveLocalityForPos(rider.pos, hubId);
-                    const fatiguePct = Math.min(
-                      100,
-                      Math.round((rider.consecWorkMin / 120) * 100),
-                    );
-                    const over90 = rider.consecWorkMin >= 90;
-                    const selected = selectedRiderId === rider.id;
+          <DirectoryTable
+            key={JSON.stringify([sessionId, query, selectedLocality, statusFilter, attentionOnly])}
+            label="Riders"
+            columns={["Rider", "Zone / hub", "Work state", "Orders", "Continuous work", "Delay reason", "Map"]}
+            rows={filteredRiders}
+          >
+            {(rider) => {
+              const delay = deriveRiderDelayInfo(rider, snapshot);
+              const hubId = rider.assignedStoreId ?? rider.homeStoreId;
+              const loc = resolveLocalityForPos(rider.pos, hubId);
+              const fatiguePct = Math.min(
+                100,
+                Math.round((rider.consecWorkMin / 120) * 100),
+              );
+              const over90 = rider.consecWorkMin >= 90;
+              const selected = selectedRiderId === rider.id;
 
-                    return (
-                      <tr
-                        key={rider.id}
-                        onClick={() => setSelectedRiderId(rider.id)}
+              return (
+                <tr
+                  key={rider.id}
+                  onClick={() => setSelectedRiderId(rider.id)}
+                  className={cn(
+                    "cursor-pointer transition-colors hover:bg-mint/40",
+                    selected ? "bg-mint/60 shadow-[inset_3px_0_0_#E5AD48]" : "even:bg-track-dark/50",
+                  )}
+                >
+                  <td className="px-4 py-2.5 font-semibold tabular-nums text-surface">
+                    {rider.name}
+                    <span className="block text-xs font-normal text-soft-dark">
+                      {rider.currentSpeedKmh.toFixed(0)} km/h
+                    </span>
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <span className="font-medium text-surface">
+                      {loc}
+                    </span>
+                    <span className="block text-[11px] text-soft-dark">
+                      DS-{hubId + 1}
+                    </span>
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <span
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[12px] font-medium",
+                        rider.status === "IDLE"
+                          ? TELEMETRY_TONE_BADGE.healthy
+                          : rider.status === "DELIVERING_BATCH"
+                            ? "bg-rain-wash text-teal-text"
+                            : rider.status === "ON_BREAK"
+                              ? TELEMETRY_TONE_BADGE.warning
+                              : TELEMETRY_TONE_BADGE.neutral,
+                      )}
+                    >
+                      <span
                         className={cn(
-                          "cursor-pointer transition-colors hover:bg-track-dark/70",
-                          selected && "bg-mint/45",
+                          "h-1.5 w-1.5 rounded-full",
+                          rider.status === "IDLE"
+                            ? "bg-ok"
+                            : rider.status === "DELIVERING_BATCH"
+                              ? "bg-rain"
+                              : rider.status === "ON_BREAK"
+                                ? "bg-pulse"
+                                : "bg-base",
                         )}
-                      >
-                        <td className="px-4 py-3.5 font-semibold tabular-nums text-surface">
-                          {rider.name}
-                          <span className="ml-1.5 text-[12px] font-normal text-soft-dark">
-                            ({rider.currentSpeedKmh.toFixed(0)} km/h)
-                          </span>
-                        </td>
-                        <td className="px-4 py-3.5">
-                          <span className="font-medium text-surface">
-                            {loc}
-                          </span>
-                          <span className="block text-[11px] text-soft-dark">
-                            Hub DS-{hubId + 1}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3.5">
-                          <span
-                            className={cn(
-                              "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[12px] font-medium",
-                              rider.status === "IDLE"
-                                ? TELEMETRY_TONE_BADGE.healthy
-                                : rider.status === "DELIVERING_BATCH"
-                                  ? "bg-rain-wash text-teal-text"
-                                  : rider.status === "ON_BREAK"
-                                    ? TELEMETRY_TONE_BADGE.warning
-                                    : TELEMETRY_TONE_BADGE.neutral,
-                            )}
-                          >
-                            <span
-                              className={cn(
-                                "h-1.5 w-1.5 rounded-full",
-                                rider.status === "IDLE"
-                                  ? "bg-ok"
-                                  : rider.status === "DELIVERING_BATCH"
-                                    ? "bg-rain"
-                                    : rider.status === "ON_BREAK"
-                                      ? "bg-pulse"
-                                      : "bg-base",
-                              )}
-                            />
-                            {RIDER_STATUS_LABEL[rider.status] ?? rider.status}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3.5 tabular-nums text-surface">
-                          {rider.assignedOrderIds.length > 0
-                            ? rider.assignedOrderIds
-                                .map((id) => `#${id}`)
-                                .join(", ")
-                            : "Standby"}
-                        </td>
-                        <td className="px-4 py-3.5">
-                          <div className="flex items-center gap-2">
-                            <div className="relative h-2 w-16 overflow-hidden rounded-full bg-track-dark">
-                              <div
-                                className={cn(
-                                  "h-full rounded-full transition-[width] duration-500",
-                                  over90 ? "bg-alarm" : "bg-surface",
-                                )}
-                                style={{ width: `${fatiguePct}%` }}
-                              />
-                            </div>
-                            <span className="text-[12px] tabular-nums text-soft-dark">
-                              {Math.round(rider.consecWorkMin)}/120m
-                            </span>
-                          </div>
-                        </td>
-                        <td className="px-4 py-3.5">
-                          {delay.isDelayed ? (
-                            <span className="font-medium text-alarm-text">
-                              {delay.reason} (+{delay.delayMinutes}m)
-                            </span>
-                          ) : (
-                            <span className="text-ok-text">{delay.reason}</span>
+                      />
+                      {RIDER_STATUS_LABEL[rider.status] ?? rider.status}
+                    </span>
+                  </td>
+                  <td className="px-4 py-2.5 tabular-nums text-surface">
+                    {rider.assignedOrderIds.length > 0
+                      ? rider.assignedOrderIds
+                          .map((id) => `#${id}`)
+                          .join(", ")
+                      : "Standby"}
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <div className="flex items-center gap-2">
+                      <div className="relative h-1.5 w-16 overflow-hidden rounded-full bg-rule-dark/60">
+                        <div
+                          className={cn(
+                            "h-full rounded-full transition-[width] duration-500",
+                            over90 ? "bg-alarm" : "bg-surface",
                           )}
-                        </td>
-                        <td className="px-4 py-3.5 text-right">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              viewEntityOnMap({ type: "rider", id: rider.id });
-                            }}
-                            className="inline-flex h-8 items-center gap-1 rounded-[8px] border border-rule-dark bg-track-dark px-2.5 text-[12px] font-medium text-teal-text hover:border-forest"
-                          >
-                            <Compass className="h-3 w-3" />
-                            Map
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
+                          style={{ width: `${fatiguePct}%` }}
+                        />
+                      </div>
+                      <span className="text-[12px] tabular-nums text-soft-dark">
+                        {Math.round(rider.consecWorkMin)}/120m
+                      </span>
+                    </div>
+                  </td>
+                  <td className="px-4 py-2.5">
+                    {delay.isDelayed ? (
+                      <span className="font-medium text-alarm-text">
+                        {delay.reason} <span className="block text-xs">+{delay.delayMinutes} min</span>
+                      </span>
+                    ) : (
+                      <span className="text-ok-text">{rider.assignedOrderIds.length ? delay.reason : "No active trip"}</span>
+                    )}
+                  </td>
+                  <td className="px-4 py-2.5 text-right">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        viewEntityOnMap({ type: "rider", id: rider.id });
+                      }}
+                      className="inline-flex h-8 items-center gap-1 rounded-[8px] border border-rule-dark bg-track-dark px-2.5 text-[12px] font-medium text-teal-text hover:border-forest"
+                    >
+                      <Compass className="h-3 w-3" />
+                      Map
+                    </button>
+                  </td>
+                </tr>
+              );
+            }}
+          </DirectoryTable>
         </div>
 
         {/* 6. Rider Detail & Reassignment Drawer */}
-        {inspectedRider && (
-          <aside className="space-y-4 rounded-[14px] border border-rule-dark bg-panel-dark p-5 shadow-[0_1px_2px_rgba(25,44,38,0.04)] xl:col-span-4">
+        <AnimatePresence mode="wait">
+          {inspectedRider && (
+            <motion.aside
+              key={`rider-drawer-${inspectedRider.rider.id}`}
+              initial={{ opacity: 0, x: 14 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: 10 }}
+              transition={{ duration: 0.22, ease: RF_EASE }}
+              className="space-y-4 rounded-[14px] border border-rule-dark bg-panel-dark p-5 shadow-[0_8px_24px_rgba(25,44,38,0.06)] xl:col-span-4"
+            >
             <div className="flex items-start justify-between border-b border-rule-dark pb-3">
               <div>
                 <span className="text-[12px] font-medium text-teal-text">
@@ -877,14 +896,15 @@ export function RidersModule() {
                   id: inspectedRider.rider.id,
                 })
               }
-              className="flex h-10 w-full items-center justify-center gap-2 rounded-[10px] bg-pulse text-[14px] font-semibold text-ink transition-colors hover:bg-pulse-deep hover:text-[#F4F5F0]"
+              className="flex h-10 w-full items-center justify-center gap-2 rounded-[10px] bg-pulse text-[14px] font-semibold text-ink transition-colors hover:bg-pulse-deep hover:text-[#F4F5F0] active:scale-[0.99]"
             >
               <Compass className="h-4 w-4" />
-              Locate rider on live map
+              Locate rider on Street Map
             </button>
-          </aside>
-        )}
-      </div>
+          </motion.aside>
+          )}
+        </AnimatePresence>
+      </motion.div>
     </div>
   );
 }

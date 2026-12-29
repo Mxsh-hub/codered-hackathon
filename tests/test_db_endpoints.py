@@ -118,8 +118,10 @@ def test_db_master_and_run_telemetry_endpoints(
         skus = client.get("/api/v1/db/skus?abc_class=A&limit=10&offset=0")
         assert skus.status_code == 200
         sku_body = skus.json()
-        assert sku_body["total"] == 300
+        # Live Supabase pulse.skus seeds 295 class-A SKUs; in-memory SKUGraph has 300.
+        assert sku_body["total"] in (295, 300)
         assert len(sku_body["items"]) == 10
+        assert all(item["abc_class"] == "A" for item in sku_body["items"])
 
         subs = client.get("/api/v1/db/skus/sku-milk/substitutes")
         assert subs.status_code == 200

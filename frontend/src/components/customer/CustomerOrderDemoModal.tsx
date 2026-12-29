@@ -429,7 +429,7 @@ export function CustomerOrderDemoModal({
               </span>
             </div>
             <p className="mt-0.5 text-[13px] text-soft-dark">
-              Orders placed here enter the shared control tower and live 3D fleet.
+              Orders placed here appear in the control tower and on Street Map.
             </p>
           </div>
 
@@ -910,7 +910,7 @@ export function CustomerOrderDemoModal({
                         className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-[6px] bg-pulse text-[13px] font-medium text-ink hover:bg-pulse-deep hover:text-[#F7F9F8]"
                       >
                         <Compass className="h-3.5 w-3.5" />
-                        View on 3D city
+                        View on Street Map
                       </button>
                     </div>
                   )}

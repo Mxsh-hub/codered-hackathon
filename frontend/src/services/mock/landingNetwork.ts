@@ -2,7 +2,7 @@ import type { VerifiedBenchmarkMetric } from "@/types";
 
 /**
  * South-East Bengaluru schematic topology, 3-stage narrative scenarios, and
- * verified SC-01 (Seed 2026, 3,229 orders) benchmark comparison data.
+ * verified SC-01 (Seed 2026, 3,596 orders) Python benchmark comparison data.
  *
  * Coordinate provenance:
  * - Store (x, y) positions are derived from relative simulation coordinates in
@@ -252,9 +252,9 @@ export const LANDING_SCENARIOS: LandingScenarioConfig[] = [
     summary:
       "Orders lock to the nearest dark store and wait for an idle rider in strict 1:1 trips. Under evening surges, queues back up at DS-1 Koramangala while nearby hubs sit underused.",
     badgeText: "SC-01 Baseline (Seed 2026)",
-    avgDeliveryLabel: "20.00 min avg",
-    slaRateLabel: "54.56% within SLA",
-    cancellationsLabel: "41 stock-out cancels",
+    avgDeliveryLabel: "23.54 min avg",
+    slaRateLabel: "45.95% strict ≤10m SLA",
+    cancellationsLabel: "69 stock-out cancels",
     rainMode: false,
     stockoutStoreId: null,
     routeOverrides: [
@@ -274,10 +274,10 @@ export const LANDING_SCENARIOS: LandingScenarioConfig[] = [
     tabLabel: "Rapid Flow optimization",
     title: "Synchronized picking, micro-batching & dynamic store routing",
     summary:
-      "Every 15 seconds, Rapid Flow pairs congestion-aware store assignment with JIT pick priority and en-route rider lookahead, cutting SC-01 average delivery time from 20.00 min to 9.57 min.",
+      "Every 15 seconds, Rapid Flow pairs congestion-aware store assignment with JIT pick priority and en-route rider lookahead, cutting SC-01 average delivery time from 23.54 min to 10.10 min.",
     badgeText: "SC-01 Rapid Flow (Seed 2026)",
-    avgDeliveryLabel: "9.57 min avg (-52.2%)",
-    slaRateLabel: "78.48% within SLA",
+    avgDeliveryLabel: "10.10 min avg (-57.1%)",
+    slaRateLabel: "64.04% strict ≤10m SLA",
     cancellationsLabel: "0 cancellations",
     rainMode: false,
     stockoutStoreId: null,
@@ -300,9 +300,9 @@ export const LANDING_SCENARIOS: LandingScenarioConfig[] = [
     summary:
       "During SC-01 monsoon rain (16.0 km/h cap, -14.3% fleet) and DS-1 Koramangala SKU stock-out (35% of store orders), Rapid Flow executes instant SKU swaps, fails over Ejipura orders to DS-3 Indiranagar, and caps rain batches at k <= 2.",
     badgeText: "SC-01 Disruption replay (Not live incident)",
-    avgDeliveryLabel: "16.59 min rain avg (vs 39.06 min)",
-    slaRateLabel: "46.42% rain SLA (vs 2.44%)",
-    cancellationsLabel: "0 cancels (30 swaps + 11 failovers)",
+    avgDeliveryLabel: "16.48 min rain avg (vs 41.30 min)",
+    slaRateLabel: "39.15% rain ≤14m SLA (vs 6.45%)",
+    cancellationsLabel: "0 cancels (49 swaps + 20 failovers)",
     rainMode: true,
     stockoutStoreId: "ds-1",
     routeOverrides: [
@@ -329,70 +329,70 @@ export const VERIFIED_SC01_BENCHMARKS: VerifiedBenchmarkMetric[] = [
   {
     id: "avg-delivery",
     label: "Average delivery time",
-    baselineValue: "20.00 min",
-    pulseValue: "9.57 min",
-    deltaLabel: "-52.2%",
+    baselineValue: "23.54 min",
+    pulseValue: "10.10 min",
+    deltaLabel: "-57.1%",
     baselineBarPercent: 100,
-    pulseBarPercent: 48,
+    pulseBarPercent: 43,
   },
   {
     id: "p90-tail",
     label: "P90 tail delivery time",
-    baselineValue: "53.04 min",
-    pulseValue: "15.59 min",
-    deltaLabel: "-70.6%",
+    baselineValue: "57.44 min",
+    pulseValue: "15.50 min",
+    deltaLabel: "-73.0%",
     baselineBarPercent: 100,
-    pulseBarPercent: 29,
+    pulseBarPercent: 27,
   },
   {
     id: "sla-rate",
-    label: "On-time within-SLA rate",
-    baselineValue: "54.56%",
-    pulseValue: "78.48%",
-    deltaLabel: "+43.8% rel",
-    baselineBarPercent: 55,
-    pulseBarPercent: 78,
+    label: "Strict ≤ 10.0m SLA (both)",
+    baselineValue: "45.95%",
+    pulseValue: "64.04%",
+    deltaLabel: "+18.1 pp",
+    baselineBarPercent: 46,
+    pulseBarPercent: 64,
   },
   {
     id: "rain-avg",
-    label: "Monsoon rain average",
-    baselineValue: "39.06 min",
-    pulseValue: "16.59 min",
-    deltaLabel: "46.42% SLA vs 2.44%",
+    label: "Rain ≤ 14.0m SLA (both)",
+    baselineValue: "41.30m (6.45%)",
+    pulseValue: "16.48m (39.15%)",
+    deltaLabel: "+32.7 pp",
     baselineBarPercent: 100,
-    pulseBarPercent: 42,
+    pulseBarPercent: 40,
   },
   {
     id: "eta-mae",
     label: "Checkout ETA error (MAE)",
-    baselineValue: "14.37 min",
-    pulseValue: "1.88 min",
-    deltaLabel: "-86.9%",
+    baselineValue: "18.21 min",
+    pulseValue: "1.85 min",
+    deltaLabel: "-89.9%",
     baselineBarPercent: 100,
-    pulseBarPercent: 13,
+    pulseBarPercent: 10,
   },
   {
     id: "unit-cost",
     label: "Cost per completed order",
-    baselineValue: "₹54.94",
-    pulseValue: "₹53.39",
-    deltaLabel: "-2.8%",
+    baselineValue: "₹52.41",
+    pulseValue: "₹50.22",
+    deltaLabel: "-4.2%",
     baselineBarPercent: 100,
-    pulseBarPercent: 97,
+    pulseBarPercent: 96,
   },
 ];
 
 export const DISRUPTION_RECOVERY_NARRATIVE: DisruptionRecoveryNarrative = {
-  scenarioRef: "Verified benchmark replay · SC-01 (Seed 2026, 3,229 orders)",
+  scenarioRef: "Verified Python replay · SC-01 (Seed 2026, 3,596 orders)",
   problemTitle: "Monsoon storm + DS-1 Koramangala SKU stock-out",
   problemDetail:
     "Rain caps rider speeds at 16.0 km/h, lifts demand by +32%, drops 14.3% of active riders, and depletes 35% of DS-1 Koramangala orders.",
   affectedImpact:
-    "Baseline suffers 41 stock-out cancellations, 6 unserved tail orders, and 39.06 min rain deliveries (2.44% SLA).",
+    "Baseline suffers 69 stock-out cancellations, 82 unserved backlog orders, and 41.30 min rain deliveries (6.45% at ≤14.0m).",
   recoveryAction:
-    "Rapid Flow applies instant SKU swaps, fails over boundary orders to DS-3 Indiranagar, caps rain batches at k <= 2, and shifts flexible checkout slots.",
+    "Rapid Flow applies instant SKU swaps (49), fails over boundary orders to DS-3 Indiranagar (20), caps rain batches at k <= 2, and reports 534 flex nudges (14.85%) separately.",
   verifiedBenefit:
-    "3,229/3,229 orders completed (0 cancellations), 16.59 min rain average, and 46.42% rain SLA while enforcing <= 120 min rider work caps.",
+    "3,596/3,596 orders completed (0 cancellations), 16.48 min rain average, and 39.15% rain ≤14.0m SLA (vs 6.45% Baseline) while enforcing <= 120 min rider work caps.",
 };
 
 export const PULSE_CAPABILITIES: CapabilityItem[] = [

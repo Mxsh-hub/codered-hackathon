@@ -1,14 +1,19 @@
 "use client";
 
 import Link from "next/link";
+import { AnimatePresence, motion } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import {
-  BellRing,
+  ArrowUpRight,
   Bike,
+  BriefcaseBusiness,
   ChevronLeft,
   ChevronRight,
   Compass,
+  Cpu,
   FlaskConical,
   LayoutDashboard,
+  Map,
   Package,
   Settings,
   Store,
@@ -21,7 +26,6 @@ import type { OpsNavSection } from "@/types";
 interface OpsSidebarProps {
   activeSection: OpsNavSection;
   onSelectSection: (section: OpsNavSection) => void;
-  alertCount: number;
   collapsed: boolean;
   onToggleCollapse: () => void;
   mobileOpen: boolean;
@@ -30,24 +34,26 @@ interface OpsSidebarProps {
 
 const SECTION_ICON: Record<OpsNavSection, typeof LayoutDashboard> = {
   overview: LayoutDashboard,
-  "live-operations": Compass,
+  "city-map": Compass,
+  "street-map": Map,
   orders: Package,
   riders: Bike,
   "dark-stores": Store,
-  alerts: BellRing,
   "simulation-lab": FlaskConical,
+  "engine-xray": Cpu,
   settings: Settings,
 };
 
 export function OpsSidebar({
   activeSection,
   onSelectSection,
-  alertCount,
   collapsed,
   onToggleCollapse,
   mobileOpen,
   onCloseMobile,
 }: OpsSidebarProps) {
+  const prefersReducedMotion = useReducedMotion();
+
   const handleSelect = (id: OpsNavSection) => {
     onSelectSection(id);
     onCloseMobile();
@@ -55,139 +61,107 @@ export function OpsSidebar({
 
   return (
     <>
-      {mobileOpen && (
-        <div
-          className="fixed inset-0 z-40 bg-[#192C26]/45 backdrop-blur-xs lg:hidden"
-          onClick={onCloseMobile}
-          aria-hidden="true"
-        />
-      )}
+      <AnimatePresence>
+        {mobileOpen && (
+          <motion.div
+            key="ops-sidebar-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: prefersReducedMotion ? 0 : 0.18 }}
+            className="fixed inset-0 z-40 bg-[#192C26]/45 backdrop-blur-xs lg:hidden"
+            onClick={onCloseMobile}
+            aria-hidden="true"
+          />
+        )}
+      </AnimatePresence>
 
       <aside
         className={cn(
-          "fixed top-0 left-0 z-50 flex h-screen max-h-dvh flex-col bg-forest text-sidebar-ink transition-[width,translate,transform] duration-200 ease-out lg:w-[var(--sidebar-width)] lg:translate-x-0",
-          mobileOpen ? "w-56 translate-x-0" : "-translate-x-full",
+          "rf-nav fixed top-0 left-0 z-50 flex h-screen max-h-dvh flex-col bg-forest text-sidebar-ink transition-[width,translate,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] lg:w-[var(--sidebar-width)] lg:translate-x-0",
+          mobileOpen ? "w-56 translate-x-0" : "invisible -translate-x-full lg:visible",
         )}
         aria-label="Operations navigation"
       >
-        {/* Top PULSE wordmark & collapse control */}
-        <div className="flex items-center justify-between px-3 pt-4 pb-3">
-          <Link
-            href="/"
-            className={cn(
-              "font-display text-[17px] font-bold tracking-tight text-sidebar-ink hover:opacity-90",
-              collapsed && "lg:hidden",
-            )}
-          >
-            {APP_NAME}
+        <div className={cn("flex h-[74px] shrink-0 items-center gap-2 px-4", collapsed && "lg:justify-center")}>
+          <Link href="/" aria-label={APP_NAME} className={cn("flex flex-1 items-center gap-2 text-white", collapsed && "lg:hidden")}>
+            <svg width="30" height="30" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+              <path d="M3 5h26L17 17H6l7-7H3z" fill="#ffbc40" />
+              <path d="M4 19h18l-9 9H3l5-5H4z" fill="#ff6739" />
+            </svg>
+            <span className="whitespace-nowrap font-display text-[20px] font-extrabold tracking-tight">Rapid Flow</span>
           </Link>
-
-          {collapsed && (
-            <button
-              type="button"
-              onClick={onToggleCollapse}
-              title="Expand sidebar"
-              aria-label="Expand sidebar"
-              className="mx-auto hidden h-8 w-8 items-center justify-center rounded-[10px] bg-white/10 text-sidebar-ink transition-colors hover:bg-white/15 lg:flex"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
-          )}
-
-          {!collapsed && (
-            <button
-              type="button"
-              onClick={onToggleCollapse}
-              title="Collapse sidebar"
-              aria-label="Collapse sidebar"
-              className="hidden h-6 w-6 items-center justify-center rounded-[8px] text-sidebar-ink/70 transition-colors hover:bg-white/10 hover:text-sidebar-ink lg:flex"
-            >
-              <ChevronLeft className="h-3.5 w-3.5" />
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={onCloseMobile}
-            className="rounded-[8px] p-1.5 text-sidebar-ink/80 hover:bg-white/10 hover:text-sidebar-ink lg:hidden"
-            aria-label="Close navigation menu"
-          >
-            <X className="h-4 w-4" />
+          <button type="button" onClick={onToggleCollapse} aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            className="hidden size-7 shrink-0 place-items-center rounded-lg text-sidebar-ink/70 hover:bg-white/10 hover:text-white lg:grid">
+            {collapsed ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
+          </button>
+          <button type="button" onClick={onCloseMobile} aria-label="Close navigation menu"
+            className="rounded-lg p-2 hover:bg-white/10 lg:hidden">
+            <X size={17} />
           </button>
         </div>
 
-        {/* Clean uninterrupted vertical icon-above-label modules */}
-        <nav className="min-h-0 flex-1 space-y-1.5 overflow-x-hidden overflow-y-auto overscroll-contain px-2.5 py-2">
+        <nav className="min-h-0 flex-1 space-y-1 overflow-x-hidden overflow-y-auto overscroll-contain px-3 pb-3">
           {OPS_NAV_ITEMS.map((item) => {
             const Icon = SECTION_ICON[item.id];
             const isActive = activeSection === item.id;
-            const badge =
-              item.id === "alerts" && alertCount > 0
-                ? String(alertCount)
-                : undefined;
-
             return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleSelect(item.id)}
-                title={`${item.label} — ${item.description}`}
-                aria-current={isActive ? "page" : undefined}
-                className={cn(
-                  "group relative flex w-full rounded-[12px] transition-colors",
-                  collapsed
-                    ? "flex-col items-center justify-center px-1.5 py-2.5"
-                    : "flex-row items-center gap-3 px-3 py-2.5 lg:flex-col lg:justify-center lg:gap-1.5 lg:px-2 lg:py-2.5",
-                  isActive
-                    ? "bg-pulse text-ink shadow-[0_1px_2px_rgba(25,44,38,0.12)]"
-                    : "text-sidebar-ink/90 hover:bg-white/10 hover:text-sidebar-ink",
+              <div key={item.id}>
+                {(item.id === "overview" || item.id === "orders" || item.id === "engine-xray") && (
+                  <p aria-hidden="true" className={cn("px-3 pb-2 pt-4 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#bdae9d]", collapsed && "lg:hidden")}>
+                    {item.id === "overview" ? "Workspace" : item.id === "orders" ? "Operations" : "Tools"}
+                  </p>
                 )}
-              >
-                <span className="relative inline-flex items-center justify-center">
-                  <Icon
-                    className={cn(
-                      "h-[18px] w-[18px] shrink-0 transition-transform",
-                      isActive ? "text-ink" : "text-sidebar-ink",
-                    )}
-                    strokeWidth={1.85}
-                  />
-                  {badge && (
-                    <span
-                      className={cn(
-                        "absolute -top-1.5 -right-2.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-semibold tabular-nums",
-                        isActive
-                          ? "bg-forest text-sidebar-ink"
-                          : "bg-alarm text-[#F4F5F0]",
-                      )}
-                    >
-                      {badge}
-                    </span>
+                <motion.button
+                  aria-label={item.label}
+                  type="button"
+                  onClick={() => handleSelect(item.id)}
+                  whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
+                  title={`${item.label} — ${item.description}`}
+                  aria-current={isActive ? "page" : undefined}
+                  className={cn(
+                    "group relative flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 transition-colors",
+                    collapsed && "lg:justify-center lg:px-1",
+                    isActive ? "text-ink" : "text-[#e3dacf] hover:bg-white/10 hover:text-white",
                   )}
-                </span>
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId="ops-sidebar-active-pill"
+                      transition={
+                        prefersReducedMotion
+                          ? { duration: 0 }
+                          : { type: "spring", stiffness: 420, damping: 32 }
+                      }
+                      className="pointer-events-none absolute inset-0 rounded-lg bg-pulse"
+                      aria-hidden="true"
+                    />
+                  )}
 
-                {!collapsed && (
-                  <span
-                    className={cn(
-                      "text-center text-[12px] font-medium leading-[1.15]",
-                      isActive ? "font-semibold text-ink" : "text-sidebar-ink",
-                    )}
-                  >
+                  <Icon className="relative size-[18px] shrink-0 transition-transform group-hover:scale-110" strokeWidth={1.9} />
+                  <span className={cn("relative text-[14px] font-medium", isActive && "font-semibold", collapsed && "lg:hidden")}>
                     {item.label}
                   </span>
-                )}
-              </button>
+                </motion.button>
+              </div>
             );
           })}
         </nav>
 
-        {/* Quiet footer link to landing */}
         <div className="border-t border-white/10 px-2.5 py-3">
+          <Link href="/business" title="For Business" aria-label="For Business"
+            className="mb-1 flex items-center justify-center gap-2 rounded-lg px-2 py-2 text-sm font-semibold text-pulse hover:bg-white/10">
+            <BriefcaseBusiness size={16} />
+            <span className={cn(collapsed && "lg:hidden")}>For Business</span>
+          </Link>
           <Link
             href="/"
+            aria-label="Back to product overview"
             title="Back to product overview"
-            className="flex items-center justify-center rounded-[10px] px-2 py-1.5 text-[11px] font-medium text-sidebar-ink/75 transition-colors hover:bg-white/10 hover:text-sidebar-ink"
+            className="flex items-center justify-center rounded-lg px-2 py-1.5 text-[11px] font-medium text-sidebar-ink/75 transition-all hover:bg-white/10 hover:text-sidebar-ink"
           >
-            {collapsed ? "←" : "← Network"}
+            <span className={cn("mr-2 text-sm", collapsed && "lg:hidden")}>Product overview</span><ArrowUpRight size={15} />
           </Link>
         </div>
       </aside>

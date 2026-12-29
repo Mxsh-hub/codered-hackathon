@@ -41,12 +41,18 @@ export function NavSectionIcon({
           <rect x="11.5" y="11.5" width="6" height="6" rx="1.5" stroke="currentColor" strokeWidth="1.5" />
         </svg>
       );
-    case "live-operations":
+    case "city-map":
       return (
         <svg viewBox="0 0 20 20" fill="none" className={className} aria-hidden="true">
           <circle cx="10" cy="10" r="6.5" stroke="currentColor" strokeWidth="1.5" />
           <circle cx="10" cy="10" r="2.5" stroke="currentColor" strokeWidth="1.5" />
           <path d="M10 1.8V4M10 16V18.2M1.8 10H4M16 10H18.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+        </svg>
+      );
+    case "street-map":
+      return (
+        <svg viewBox="0 0 20 20" fill="none" className={className} aria-hidden="true">
+          <path d="m2 5 5-2 6 2 5-2v12l-5 2-6-2-5 2V5Z M7 3v12 M13 5v12" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
         </svg>
       );
     case "orders":
@@ -69,14 +75,6 @@ export function NavSectionIcon({
         <svg viewBox="0 0 20 20" fill="none" className={className} aria-hidden="true">
           <path d="M3 8.5L10 3.5L17 8.5V16.5H3V8.5Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
           <path d="M7.5 16.5V11.5H12.5V16.5" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
-        </svg>
-      );
-    case "alerts":
-      return (
-        <svg viewBox="0 0 20 20" fill="none" className={className} aria-hidden="true">
-          <path d="M10 3.2L17.2 15.8H2.8L10 3.2Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
-          <path d="M10 8V11.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-          <circle cx="10" cy="13.8" r="0.8" fill="currentColor" />
         </svg>
       );
     case "simulation-lab":

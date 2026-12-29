@@ -130,7 +130,7 @@ The frontend follows an **Architectural Telemetry** design direction (deep charc
 ### Route 1: `/` — Introduction & Interactive Network Experience (`src/app/page.tsx`)
 
 1. **Header (`LandingHeader.tsx`):** Sticky obsidian bar with `PULSE` wordmark, `Predictive Unified Logistics & Synchronized Execution`, section anchors (`01 // NETWORK`, `02 // BENCHMARKS`, `03 // ARCHITECTURE`), and `Enter control tower →` link to `/ops`.
-2. **Hero & `SC-01` Summary Strip (`LandingExperienceClient.tsx`):** Bold `Bricolage Grotesque` headline (*"A smarter way to orchestrate urban deliveries."*), operational scope tag (`SE-BLR // 5 dark stores // ~66 riders // 3,229 daily orders`), unboxed 3-column hairline `SC-01` summary (`9.57 min`, `78.48%`, `0 cancels`), and primary `/ops` CTA.
+2. **Hero & `SC-01` Summary Strip (`LandingExperienceClient.tsx`):** Bold `Bricolage Grotesque` headline (*"A smarter way to orchestrate urban deliveries."*), operational scope tag (`SE-BLR // 5 dark stores // ~66 riders // 3,596±52 daily orders`), unboxed 3-column hairline `SC-01` 5-seed summary (`10.10±0.20 min`, `63.52±1.18%` strict ≤10m, `0 cancels`, `haversine_1.32x`), and primary `/ops` CTA.
 3. **Centrepiece Animated Logistics Network (`SimulatedLogisticsNetwork.tsx`):**
    * Dark-slate (`#0B1016`) schematic map of **South-East Bengaluru** displaying the 5 dark stores projected from relative simulator coordinates (`sc01_monsoon_stockout.yaml`, explicitly non-GPS):
      * `DS-1 Koramangala` — `Sim (2.2, 3.0) km`
@@ -140,12 +140,12 @@ The frontend follows an **Architectural Telemetry** design direction (deep charc
      * `DS-5 Bellandur` — `Sim (4.8, 3.5) km`
    * **Smooth `requestAnimationFrame` Rider Loops:** S-curve sinusoidal easing (`0.5 - 0.5 * cos(πt)`) along 8 quadratic Bezier corridors to 8 South-East Bengaluru destinations (`Domlur`, `100ft Rd`, `Ejipura`, `Ecospace`, `Sarjapur Jn`, `HSR Sec 2`, `Silk Board`, `BTM 2nd Stg`), with `Pause / Resume loop` and `prefers-reduced-motion` support.
    * **3 Interactive Scenarios (coupled to `Scenario Console`):**
-     * `01 Baseline dispatch` — 5 active steel-slate corridors (`20.00 min avg`, `54.56% within SLA`, `41 stock-out cancels`).
-     * `02 PULSE optimization` — All 8 corridors active with muted-amber PULSE and teal micro-batched riders (`9.57 min avg (-52.2%)`, `78.48% within SLA`, `0 cancellations`).
+     * `01 Baseline dispatch` — 5 active steel-slate corridors (`24.28±0.99 min avg`, `46.61±0.84%` strict ≤10m SLA, `81.4` stock-out cancels).
+     * `02 PULSE optimization` — All 8 corridors active with muted-amber PULSE and teal micro-batched riders (`10.10±0.20 min avg (-58.4%)`, `63.52±1.18%` strict ≤10m SLA / `74.27±1.60%` promised, `0 cancellations`, `37.87%` vs `47.75%` util — higher throughput per active rider-hour, H3 repo defaulted OFF).
      * `03 Monsoon & stock-out recovery` — Cool teal rain wash (`16.0 km/h cap · k <= 2`), `DS-1 Koramangala` flagged in restrained red (`Stock-out 35% · Swapping`), and live visual route failover (`FAILOVER: DS-3 → EJIPURA`).
    * **Click-to-Inspect Store:** Clicking any dark store highlights its outgoing routes and displays store metadata in the bottom inspector bar (`Clear` resets).
 4. **Verified `SC-01` Benchmark Ledger & Disruption Timeline (`LandingExperienceClient.tsx`):**
-   * Asymmetric `4` / `8` ledger comparing `BaselinePolicy` vs. `PULSE` across 6 verified `SC-01` (`Seed 2026`, `3,229` orders) metrics with `500ms`-eased dual bars.
+   * Asymmetric `4` / `8` ledger comparing `BaselinePolicy` vs. `PULSE` across verified 5-seed `SC-01` (`2026–2030`, `3,596±52` orders, `routing_mode="haversine_1.32x"`) metrics with `500ms`-eased dual bars.
    * 4-step horizontal timeline explaining **01 Disruption Trigger → 02 Baseline Impact → 03 PULSE Recovery → 04 Verified Outcome**, with an `Inspect Stage 03 on map ↑` trigger.
 5. **Architectural Capabilities & Closing CTA (`LandingCapabilities.tsx`):** Asymmetric `5` / `7` editorial split detailing *Dynamic route optimization*, *Intelligent rider allocation*, *Dark store synchronization*, and *Predictive exception recovery*, followed by a closing `/ops` entry deck.
 
@@ -155,7 +155,7 @@ The frontend follows an **Architectural Telemetry** design direction (deep charc
    * 8 working sidebar views: `Overview`, `Live operations`, `Orders`, `Riders`, `Dark stores`, `Alerts`, `Simulation lab`, `Settings` (with mobile slide-over drawer).
    * Global search field dynamically filtering map nodes, dark stores, orders, riders, and alerts.
    * Synchronized active alert counter across the Alerts feed, sidebar badge, and header bell button.
-2. **Shift Snapshot KPIs (`KpiCardsGrid.tsx`):** Displays `3,229` Total orders, `66` Active riders, `2,840` Completed deliveries, and `120` Pending orders (`42` New + `48` Preparing + `30` Ready) clearly labelled as simulated mid-shift snapshot figures.
+2. **Shift Snapshot KPIs (`KpiCardsGrid.tsx`):** Displays `3,596` Total orders (matching `SC-01` 5-seed mean `3,596±52`), `66` Active riders, `2,840` Completed deliveries, and `120` Pending orders clearly labelled as simulated mid-shift snapshot figures.
 3. **Live Operations Dispatch Schematic (`LiveOperationsMap.tsx`):** Interactive South-East Bengaluru schematic with `Routes on/off`, `Drop-offs on/off`, search highlighting/dimming, and click-to-inspect details for stores, riders, and drop-off pins.
 4. **Alerts Feed (`AlertsPanel.tsx`):** 3 illustrative operational alerts (delayed delivery `ORD-8829`, high volume `DS-3 Indiranagar`, low-stock watch `DS-1 Koramangala`) with severity indicators and acknowledge/reopen actions.
 5. **Order Overview (`OrderOverviewSection.tsx`):** 5-colour pipeline distribution bar, 5 clickable stage filter cards, `Show all stages` reset, and sample orders table.
@@ -167,15 +167,15 @@ The frontend follows an **Architectural Telemetry** design direction (deep charc
 
 ## 5. Data Provenance Rules
 
-1. **Verified Benchmarks (`VERIFIED_SC01_BENCHMARKS`):** Sourced strictly from `SC-01` (`Seed 2026`, `3,229` orders) in `codered_context.md`.
+1. **Verified Benchmarks (`VERIFIED_BENCHMARK_RESULTS` / `VERIFIED_SC01_BENCHMARKS`):** Sourced verbatim from 5-seed Python runs (`2026–2030`, sample std `ddof=1`, `routing_mode="haversine_1.32x"`, `enable_repositioning=False`) in `results/scorecard.json` and `results/ablation.json` (`opsControlTower.ts` derives `VERIFIED_SC01_BENCHMARKS` directly from `verifiedBenchmarks.ts`).
 2. **Simulated Operational Data (`MOCK_*`, `SIMULATED_*`):** Static illustrative figures and relative `(x, y)` schematic coordinates—never represented as live GPS or real-time backend telemetry.
-3. **Backend Integration:** Not yet connected (`src/services/api/` and `src/services/websocket/` are placeholders).
+3. **Backend Integration:** FastAPI REST/WebSocket client wired (`src/services/api/`, `PulseOpsContext.tsx`) with graceful offline fallback explicitly labeled via `ProvenanceBadge`.
 
 ---
 
-## 6. Known Limitations & Pending Work
+## 6. Implemented Routes & Remaining Notes
 
-* **Backend & Real-Time Streams:** No FastAPI REST or WebSocket connection is wired yet.
-* **Missing Context Routes:** Dedicated `/order` (customer prototype) and `/lab` (interactive simulation runner) App Router routes from `codered_context.md` are not yet implemented.
-* **Pending Visual Upgrade (`Stage 3`):** Aligning `/ops` components to the Stage 1/2 dark **Architectural Telemetry** styling (replacing the `#EAEEEC` / `#F7F9F8` cutout surfaces on `/ops` and fixing 4 minor `/` responsive polish items observed during mobile/desktop inspection).
+* **Active Routes:** `/` (Landing), `/ops` (Control Tower & Simulation Lab), `/order` (mobile-first Customer Ordering wired to `POST /api/v1/checkout/quote` & `POST /api/v1/orders`, decomposed ETA + 80% CI, `O(1)` SKU swap modal, overload-only flex nudges), `/picker` (Dark-store Picker console), `/rider` (Rider task & safety console).
+* **5-Seed Notes:** `SC-02` `baseline_with_swaps` (`₹49.30±0.79`) was `₹0.23` below Rapid Flow (`₹49.53±0.69`, vs pure Baseline `₹50.15±0.73`). `SC-03` ETA MAE is honestly reported `0/5` FAIL vs `<2.0m` (`2.720±0.121m`, oracle floor `2.283m`). `H3DemandRepositioner` is defaulted OFF (`enable_repositioning=False`) after 5-seed ablation.
+* **Optional Enterprise Modules:** `MultiCityModal.tsx`, `CfoUnitEconomicsCard.tsx`, `McpAdminCard.tsx`, `PitchStorybar.tsx`, `ReplayAuditPanel.tsx` (Phases 1–5 extensions).
 * **Build Font Fetch:** `next/font/google` fetches `Bricolage Grotesque` and `Hanken Grotesk` over HTTPS during `npm run build` if not cached locally.

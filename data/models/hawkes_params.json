@@ -1,0 +1,56 @@
+{
+  "default_params": {
+    "mu": 0.08,
+    "alpha": 0.14,
+    "beta": 0.18,
+    "branching_ratio": 0.777778
+  },
+  "summary": {
+    "avg_mu": 0.0685,
+    "avg_alpha": 0.0602,
+    "avg_beta": 0.0725,
+    "stores_fitted": 5
+  },
+  "by_store": {
+    "0": {
+      "mu": 0.052282,
+      "alpha": 0.058511,
+      "beta": 0.063577,
+      "branching_ratio": 0.920317,
+      "events": 879,
+      "fitted": true
+    },
+    "1": {
+      "mu": 0.048736,
+      "alpha": 0.048616,
+      "beta": 0.054254,
+      "branching_ratio": 0.896083,
+      "events": 644,
+      "fitted": true
+    },
+    "2": {
+      "mu": 0.056211,
+      "alpha": 0.059252,
+      "beta": 0.06749,
+      "branching_ratio": 0.877938,
+      "events": 628,
+      "fitted": true
+    },
+    "3": {
+      "mu": 0.103337,
+      "alpha": 0.054791,
+      "beta": 0.07566,
+      "branching_ratio": 0.724165,
+      "events": 522,
+      "fitted": true
+    },
+    "4": {
+      "mu": 0.082068,
+      "alpha": 0.079904,
+      "beta": 0.101435,
+      "branching_ratio": 0.78774,
+      "events": 549,
+      "fitted": true
+    }
+  }
+}

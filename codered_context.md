@@ -3,36 +3,56 @@
 ## 1. Objective & Scope
 
 ### Core Goal
-Build **PULSE** (*Predictive Unified Logistics & Synchronized Execution*), an end-to-end quick-commerce optimization, deterministic city-zone digital twin simulator, and live operations platform for **CODERED'26**. PULSE resolves 10-minute delivery breakdowns across dark stores, picking, inventory, and rider dispatch during evening demand surges, monsoon rain, fleet shortages, and SKU stock-outs in an Indian metro cluster (South-East Bengaluru: ~36 km², 5 dark stores, ~66 average active riders, 3,200–3,500+ orders/day).
+Build **PULSE** (*Predictive Unified Logistics & Synchronized Execution*), an end-to-end quick-commerce optimization, deterministic city-zone digital twin simulator, and live operations platform for **CODERED'26**. PULSE resolves 10-minute delivery breakdowns across dark stores, picking, inventory, and rider dispatch during evening demand surges, monsoon rain, fleet shortages, and SKU stock-outs in an Indian metro cluster (South-East Bengaluru: ~36 km², 5 dark stores, ~66 average active riders, 3,456–4,025 orders/day).
 
 ### Required Deliverables
 1. **End-to-End Operational Innovation (PULSE Engine):** Unified 15-second rolling-horizon optimizer coupling congestion/inventory-aware dynamic store routing, stock-out recovery (SKU swaps + failover), JIT pick–dispatch synchronization, spatio-temporal micro-batching ($k \le 3$ dry, $k \le 2$ rain), en-route rider lookahead assignment, decomposed queue-aware ETA prediction, proactive H3 rider rebalancing, checkout flexible-slot nudges, and hard safety/fairness guardrails.
-2. **Deterministic City-Zone Digital Twin Simulator:** Simulates 5 Bengaluru dark stores, 60–78 active riders across 4 overlapping shifts, 3,229–3,508 orders/day, SKU-level stock-out disruptions, realistic road travel times (OpenStreetMap/OSRM + circuity `1.32x`), and hard physics-enforced safety constraints.
-3. **Fair Baseline Comparison:** Identical-seed comparison against `BaselinePolicy` (Nearest Store + FIFO Picking + 1:1 Nearest Idle Rider + Static Heuristic ETA) across 3 deterministic scenarios (`SC-01`, `SC-02`, `SC-03`).
-4. **Live Operations Control Tower & Customer Prototype:** Real-time 60 FPS GPU-accelerated map (`/ops`) with split-screen Baseline vs. PULSE replay, alert feed, live disruption toggles, kill-switch override, and mobile-first ordering app (`/order`) with live decomposed ETA, instant SKU swap modal, and rain flexible-slot nudges.
-5. **Reproducible Verification & Pitch Deck:** Automated safety/latency audit harness (`Pytest` + SHA-256 hashing), 12-week Bengaluru pilot plan, and a finalized **10-slide CODERED'26 pitch deck** (`PULSE_CODERED26_10Pages.pptx`).
+2. **Deterministic City-Zone Digital Twin Simulator:** Simulates 5 Bengaluru dark stores, 60–78 active riders across 4 overlapping shifts, ~3,456–4,025 orders/day across `SC-01`/`SC-02`/`SC-03`, SKU-level stock-out disruptions, reproducible Haversine road-detour routing (`routing_mode="haversine_1.32x"`, zero-setup benchmark default; optional OSRM Docker profile), and hard physics-enforced safety constraints.
+3. **Fair Baseline Comparison:** 5-seed identical-seed comparison (`2026–2030`, sample std `ddof=1`) against `BaselinePolicy` (Nearest Store + FIFO Picking + 1:1 Nearest Idle Rider + Static Heuristic ETA) and `baseline_with_swaps` across 3 deterministic scenarios (`SC-01`, `SC-02`, `SC-03`).
+4. **Live Operations Control Tower, Role Consoles & Customer Prototype:** Next.js 15 app serving `/ops` (Control Tower with A/B comparison, alerts, disruption toggles, kill-switch), `/order` (mobile-first customer ordering wired to `POST /api/v1/checkout/quote` and `POST /api/v1/orders` with decomposed ETA, 80% conformal CI, `O(1)` SKU swap modal, and overload-only flex nudges), `/picker` (dark-store picker console), and `/rider` (rider task & safety console).
+5. **Reproducible Verification & Pitch Deck:** Automated safety/latency audit harness (`Pytest` + SHA-256 Parquet manifests), 12-week Bengaluru pilot plan, and a finalized **10-slide CODERED'26 pitch deck** (`PULSE_CODERED26_10Pages.pptx`).
 
-### Verified Evaluation Targets & Benchmarks (`SC-01`, `SEED=2026`, 3,229 Orders)
-| Criterion | Challenge Target | Baseline | PULSE (Verified) | Status |
+### Verified 5-Seed Evaluation Benchmarks (`SC-01`, `SEEDS=2026–2030`, `3,596.0 ± 52.08` Orders, `routing_mode="haversine_1.32x"`, `enable_repositioning=False`)
+> Source of truth: `results/scorecard.csv`, `results/scorecard.json`, `results/ablation.csv`, `results/ablation.json`, and `results/parquet/sc-0{1,2,3}/*/manifest.json` (`sample_ddof1`). Headline SLA is strictly **identical-clock `<= 10.0 min`** (`strict_10min_pct`); flex-extended `promised_sla_min` and actual billed nudge credits are reported separately.
+
+| Criterion | Challenge Target | Baseline (5-seed) | Rapid Flow / PULSE (5-seed) | Status |
 | :--- | :--- | :---: | :---: | :---: |
-| Avg Delivery Time | $\ge 15\%$ lower | `20.00 min` | **`9.57 min`** (`-52.2%`) | PASS |
-| P90 Tail Delivery Time | Minimize | `53.04 min` | **`15.59 min`** (`-70.6%`) | PASS |
-| On-Time Within-SLA Rate | $\ge +20\%$ relative | `54.56%` | **`78.48%`** (`+43.8%` rel) | PASS |
-| Strict $\le 10$-Min Rate | Higher | `54.56%` | **`69.99%`** (`+28.3%` rel) | PASS |
-| Monsoon Rain Avg / SLA | Resilient | `39.06m` / `2.44%` | **`16.59m` / `46.42%`** | PASS |
-| Completed / Stock-Out Cancels | Maximize / Zero loss | `3,182` (`41` cancel, `6` tail) | **`3,229` (`0` cancel, `0` tail)** | PASS |
-| Cost Per Completed Order | $\le$ Baseline | `₹54.94` | **`₹53.39`** (`-2.8%`) | PASS |
-| Travel Distance / Order | Lower | `2.65 km` | **`2.11 km`** (`-20.4%`) | PASS |
-| Peak OPRH / Rain Batch Size | Higher utilization | `5.32/hr` / `1.00x` | **`5.51/hr` / `1.58x`** | PASS |
-| Checkout ETA MAE | `< 2.0 min` | `14.37 min` | **`1.88 min`** (`-86.9%`) | PASS |
-| Dispatch Latency (550 Active Orders) | `< 2,000 ms` | `0.18 ms` (P99) | **`12.19 ms`** (`1.50 ms` P99 full day) | PASS |
-| Rider Safety (Continuous Work Cap) | $\le 120.0\text{ min}$ | `117.62 min` | **`107.14 min`** (`75` mandatory breaks) | PASS |
-| Speed Compliance (Dry `28` / Rain `18`) | `100%` | `100%` (`25.5` max) | **`100%` (`25.5` max, `16.0` rain)** | PASS |
-| Workload Fairness (Gini) | Lower = Fairer | `0.19` | **`0.16`** (`-15.8%`) | PASS |
+| Avg Delivery Time | $\ge 15\%$ lower | `24.28 ± 0.99 min` | **`10.10 ± 0.20 min`** (`-58.4%`) | PASS |
+| P90 Tail Delivery Time | Minimize | `60.26 ± 3.74 min` | **`15.70 ± 0.78 min`** (`-74.0%`) | PASS |
+| **Strict $\le 10$-Min SLA (Headline)** | Higher (identical clock) | `46.61 ± 0.84%` | **`63.52 ± 1.18%`** (`+16.9 pp`) | PASS |
+| Promised SLA (`within_promised_sla_pct`) | Transparent separate metric | `47.45 ± 0.84%` | `74.27 ± 1.60%` | Reported |
+| Rain $\le 14$-Min SLA (identical clock) | Resilient | `5.34 ± 1.42%` (`n=645.8`) | **`37.48 ± 5.99%`** (`n=727.2`, `+32.1 pp`) | PASS |
+| Monsoon Rain Avg / Promised SLA | Resilient | `42.02 ± 1.79m` / `5.34%` | `16.30 ± 0.80m` / `53.96 ± 5.15%` | PASS |
+| Fill Rate (`fill_rate_pct`) / Cancels | Maximize / Zero loss | `97.73 ± 0.22%` (`81.4` canc) | **`100.00 ± 0.00%`** (`0.0` canc) | PASS |
+| Completed Fulfillment (incl. tail) | Maximize | `95.15 ± 0.55%` (`3,421.4`) | **`100.00 ± 0.00%`** (`3,596.0`) | PASS |
+| Cost / Completed Order (incl. actual flex) | $\le$ Baseline | `₹52.73 ± 0.41` | **`₹50.20 ± 0.39`** (`-4.8%`, `5/5` win) | PASS |
+| Actual Flex Nudge Spend / Avg Credit | Honest billed offer | `₹0.00` (`0` nudges) | **`₹5,377.20 ± 168.08`** (`281.6` nudges, `₹19.10` wtd avg) | PASS |
+| Travel Distance / Order | Lower | `2.463 ± 0.018 km` | **`1.758 ± 0.027 km`** (`-28.6%`) | PASS |
+| Rider Utilization (`rider_utilization_pct`)* | Honest active share | `47.75 ± 0.73%` | **`37.87 ± 0.71%`** (`1.162x` avg batch) | Reported |
+| Checkout ETA MAE | `< 2.0 min` | `18.995 ± 1.006 min` | **`1.713 ± 0.082 min`** (`-91.0%`) | PASS (`5/5`) |
+| Dispatch Latency (P99 full day) | `< 2,000 ms` (`400 ms` cap) | `1.711 ms` (ablation) | **`263.61 ± 56.82 ms`** | PASS (`5/5`) |
+| Rider Safety (Continuous Work Cap) | $\le 120.0\text{ min}$ | Compliant | **`107.85 ± 2.33 min`** | PASS (`5/5`) |
+| Speed Compliance (Dry `28` / Rain `18`) | `100%` | `100%` | **`100%`** | PASS (`5/5`) |
+| Workload Fairness (Gini) | Lower = Fairer | `0.1582 ± 0.0131` | **`0.1286 ± 0.0075`** (`-18.7%`) | PASS |
 
-### Multi-Scenario Generalization (Verified)
-- **`SC-02` (Dry Peak + DS-1 Stock-out, `SEED=2027`, 3,260 orders):** Baseline `8.60m` / `74.7%` SLA (`26` cancels) / `₹52.86` / `2.98m` MAE vs. PULSE **`7.78m` / `86.2%` SLA (`0` cancels) / `₹52.15` / `1.02m` MAE**.
-- **`SC-03` (Extreme Surge + 110m Rain + 70m Stock-out, `SEED=2028`, 3,508 orders):** Baseline `30.79m` / `46.9%` SLA (`1.27%` rain SLA, `33` cancels) / `₹53.92` / `25.12m` MAE vs. PULSE **`11.11m` / `73.2%` SLA (`39.36%` rain SLA, `0` cancels) / `₹51.23` / `3.22m` MAE**.
+*\*`rider_utilization_pct` nuance: Rapid Flow shows **lower** active duty % (`37.87%` vs `47.75%` on `SC-01`, `35.53%` vs `38.30%` on `SC-02`, `41.52%` vs `49.44%` on `SC-03`) because micro-batching and shorter routes complete the same or more orders in less total rider-time — i.e., **higher throughput efficiency per active rider-hour**.*
+
+### Multi-Scenario 5-Seed Generalization (`2026–2030`, `routing_mode="haversine_1.32x"`, `enable_repositioning=False`)
+- **`SC-01` (Evening Surge + Monsoon + DS-1 Stock-Out, `3,596.0 ± 52.08` orders):** Pure Baseline `₹52.73 ± 0.41`, `baseline_with_swaps` `₹51.90 ± 0.39` (`26.6` cancels, `26.64m` avg) vs Rapid Flow **`10.10 ± 0.20m` / `63.52 ± 1.18%` strict ≤10m (`74.27%` promised) / `100.0%` fill (`0` cancels, `54.8` swaps, `26.6` failovers) / `₹50.20 ± 0.39` / `1.713 ± 0.082m` MAE / `5/5` Safety PASS** (`manifest`: `results/parquet/sc-01/lockstep-sc-01-1c7a95d6/manifest.json`).
+- **`SC-02` (Dry Peak + DS-1 Stock-Out, `3,455.8 ± 87.33` orders):** Pure Baseline `9.12 ± 0.10m` / `69.56 ± 1.25%` strict ≤10m (`98.43%` fill, `54.4` cancels) / `₹50.15 ± 0.73` / `3.844 ± 0.101m` MAE vs Rapid Flow **`8.62 ± 0.09m` / `75.24 ± 1.36%` strict ≤10m (`75.85%` promised) / `100.0%` fill (`0` cancels, `42.4` swaps, `12.0` failovers) / `₹49.53 ± 0.69` (`-1.25%`, `5/5` win vs pure Baseline) / `1.227 ± 0.034m` MAE / `35.8 ± 15.4` nudges (`₹397.60`, `₹11.11` wtd avg) / `35.53%` util (vs `38.30%`) / `55.65ms` P99 / `99.85m` max consec / `5/5` Safety PASS**. *Honest comparison:* `baseline_with_swaps` averaged **`₹49.30 ± 0.79`** (`₹0.23` lower than Rapid Flow `₹49.53 ± 0.69`) because `baseline_with_swaps` ran `0` flex nudges and `12.0` fewer rescued failover trips, while delivering slower (`9.23m` vs `8.62m`), lower strict ≤10m SLA (`68.60%` vs `75.24%`), and higher cancels (`12.0` vs `0.0`).
+- **`SC-03` (Extreme Surge + 110m Rain + 70m Stock-Out, `4,024.8 ± 100.0` orders, uncontended):** Pure Baseline `32.10 ± 0.48m` / `48.47 ± 1.42%` strict ≤10m (`2.65 ± 0.98%` rain ≤14m, `97.12%` fill, `115.8` cancels) / `₹51.94 ± 0.50` / `26.830 ± 0.468m` MAE (`baseline_with_swaps` `₹50.62 ± 0.67`) vs Rapid Flow **`12.51 ± 0.29m` (`-61.0%`) / `P90 25.17 ± 1.53m` (`-72.7%` vs Baseline `92.31 ± 2.05m`) / `57.06 ± 0.81%` strict ≤10m (`65.21%` promised) / `14.96 ± 1.65%` rain ≤14m (`n=1,015.8`) / `100.0%` fill (`99.99%` completed, `0` cancels, `80.2` swaps, `35.6` failovers) / `₹47.98 ± 0.67` (`-7.6%`, `5/5` win) / `410.0 ± 14.3` nudges (`₹7,993.20`, `₹19.50` wtd avg) / `41.52%` util (vs `49.44%`) / `109.65m` max consec / `280.52 ± 59.36ms` P99 (max `356.63ms`) / `2.720 ± 0.121m` MAE**. **Honest Safety Audit: `0/5` FAIL on `eta_mae_min < 2.0m` only** (speed, work cap, breaks, batch cap, and latency all PASS). Even a future-peeking oracle `(10m-bucket, store_id)` mean on `SC-03` hits an irreducible **`MAE = 2.283m` floor** (`2.489m` 10m-bucket mean), so our non-leaky model sits `~0.44m` above the theoretical floor with near-zero bias (`~+0.16m`).
+
+### 5-Seed 6-Arm `SC-01` Ablation & H3 Repositioning Honesty Gate (`results/ablation.json`)
+| Arm | Avg (m) | P90 (m) | Strict $\le 10$m | Rain $\le 14$m | Cancels | Flex / Spend | Cost/Ord | Km/Ord | Util% | ETA MAE | Gini | Safety |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `full_pulse` (H3 repo OFF) | `10.10±0.20` | `15.70±0.78` | `63.52±1.18%` | `37.48±5.99%` | `0.0` | `281.6` / `₹5,377.20` | `₹50.20±0.39` | `1.758` | `37.87%` | `1.713±0.082m` | `0.1286` | `5/5` |
+| `no_batching` (`k=1`) | `12.62±0.47` | `27.97±2.15` | `60.31±1.03%` | `22.54±4.76%` | `0.0` | `342.8` / `₹6,744.80` | `₹49.69±0.42` | `1.944` | `41.32%` | `2.195±0.124m` | `0.1116` | `0/5` |
+| `no_jit_lookahead` | `11.34±0.17` | `17.68±0.60` | `51.23±1.09%` | `24.49±2.78%` | `0.0` | `294.8` / `₹5,660.40` | `₹50.04±0.35` | `1.805` | `38.64%` | `1.847±0.071m` | `0.1302` | `5/5` |
+| `no_rebalance` | `10.10±0.20` | `15.70±0.78` | `63.52±1.18%` | `37.48±5.99%` | `0.0` | `281.6` / `₹5,377.20` | `₹50.20±0.39` | `1.758` | `37.87%` | `1.713±0.082m` | `0.1286` | `5/5` |
+| `baseline_with_swaps` | `26.64±1.07` | `69.30±4.28` | `46.51±0.84%` | `4.92±1.23%` | `26.6` | `0.0` / `₹0.00` | `₹51.90±0.39` | `2.452` | `47.75%` | `21.360±1.094m` | `0.1592` | `5/5` |
+| `baseline` | `24.28±0.99` | `60.26±3.74` | `46.61±0.84%` | `5.34±1.42%` | `81.4` | `0.0` / `₹0.00` | `₹52.73±0.41` | `2.463` | `47.75%` | `18.995±1.006m` | `0.1582` | `5/5` |
+
+- **H3 Repositioning Decision (`enable_repositioning=False` default):** After tightening `engine/core/repositioner.py` (10m cooldown, 1.4km non-overlapping supply radius, rain/crisis guard, origin surplus >=2, 2.0km cap), 5-seed ablation showed **`0.000` delta on all 8 operational metrics on `SC-01`** and a sub-noise mixed wash on `SC-03` (`avg -0.014m`, `p90 -0.008m`, `strict10 +0.10pp`, `cost -₹0.02`, `km -0.002`, vs `rain14 -0.22pp`, `eta_mae +0.016m`, `gini +0.0012` slightly worse). Therefore `H3DemandRepositioner` is **defaulted OFF (`enable_repositioning=False`)** and remains opt-in for experiments.
 
 ---
 
@@ -40,7 +60,7 @@ Build **PULSE** (*Predictive Unified Logistics & Synchronized Execution*), an en
 
 ### Core Runtime & Libraries
 - **Backend & Simulation:** Python `3.11+`, `FastAPI`, `Uvicorn` (`uvloop`), `Pydantic v2`, `SimPy`, `NumPy`, `Pandas`, `Pytest`, `PyArrow` (`Parquet`).
-- **Geospatial & Routing:** `OSMnx`, `OSRM` (C++ Docker MLD/CH local routing engine using Geofabrik OpenStreetMap India extract), `h3` (`H3-py` Resolution 8).
+- **Geospatial & Routing:** `OSMnx` / `OSRM` optional Docker profile (`--profile osrm`); **reproducible zero-setup benchmark default is `routing_mode="haversine_1.32x"`**, plus `h3` (`H3-py` Resolution 8).
 - **Optimization & ML:** `Google OR-Tools` (`HiGHS` MILP solver), `SciPy` (`scipy.optimize.linear_sum_assignment`), `LightGBM`, `ONNX Runtime`, `MAPIE` (Split-Conformal intervals).
 - **Frontend:** `Next.js 15` (App Router), `React 19`, `TypeScript`, `MapLibre GL JS`, `Deck.gl` (WebGL2), `Zustand`, `TanStack Query`, `Zod`, `Tailwind CSS`, `shadcn/ui`, `ECharts` / `Recharts`.
 - **Databases & Storage:** `Redis 7` (Streams, GEO, Lua atomic scripts), `PostgreSQL 16` + `TimescaleDB` + `PostGIS`, `MinIO` / S3-compatible object storage (Parquet logs).
@@ -49,7 +69,7 @@ Build **PULSE** (*Predictive Unified Logistics & Synchronized Execution*), an en
 
 ### Performance & Hardware Constraints
 - Dispatch solver hard wall-clock budget: `< 400 ms` incumbent cap (strict requirement `< 2,000 ms` at `500+` concurrent active orders).
-- OSRM local table lookup latency: `< 0.5 ms` per O-D query (Haversine `1.32x` circuity automatic fallback if OSRM unavailable).
+- Routing lookup: `routing_mode="haversine_1.32x"` is the zero-setup reproducible benchmark mode (stamped explicitly in KPIs/scorecards; never spoofed as OSRM when OSRM is inactive). Optional local `osrm-bengaluru` Docker profile (`--profile osrm`) is available on port `5000`.
 - Checkout quote P99 latency: `< 60 ms` (ONNX ETA inference `< 5 ms`, Redis state `< 1 ms`).
 - Control Tower map rendering: `60 FPS` via WebGL2 (`Deck.gl`) with transient Zustand writes bypassing React VDOM re-renders.
 
@@ -86,26 +106,27 @@ COPILOT_LLM_MODEL
 ## 3. Architecture & Data Flow
 
 ### 4-Plane System Design
-1. **Frontend Plane (`Next.js 15`):**
-   - `/ops`: Live Control Tower (`MapLibre GL + Deck.gl`). Supports lockstep split-screen camera sync comparing `run_id_baseline` and `run_id_pulse` simultaneously, client-side `requestAnimationFrame` kinematic interpolation between 15s ticks, `OrderJourneyDrawer`, `RiderSafetyDrawer`, `DisruptionConsole`, and 1-click kill-switch.
-   - `/order`: Mobile-first Customer Prototype (`PinDropPicker`, `LiveCatalogGrid`, `DecomposedEtaBadge` showing point + 80% CI, `StockoutSwapModal`, `FlexSlotNudgeCard`).
-   - `/lab`: Reproducible scenario runner, ablation viewer, SHA-256 scorecard export.
-2. **Backend Plane (`FastAPI` + `Redis Streams` + `SimPy` + `OSRM`):**
+1. **Frontend Plane (`Next.js 15` in `frontend/`):**
+   - `/ops`: Live Control Tower with split-screen A/B mode, Simulation Lab, Alerts, Dark Stores, Riders, Orders, and optional enterprise panels.
+   - `/order`: Mobile-first Customer Prototype (`POST /api/v1/checkout/quote` + `POST /api/v1/orders`, decomposed ETA + 80% CI, `O(1)` SKU swap modal, overload-only flex nudge, honest `ProvenanceBadge` offline fallback).
+   - `/picker`: Dark-store picker handheld workflow console.
+   - `/rider`: Rider task queue & fatigue safety console.
+2. **Backend Plane (`FastAPI` + `Redis Streams` + `SimPy`):**
    - `api-gateway` (Port `8000`): REST/WebSocket gateway, checkout quotes, operator overrides.
-   - `sim-optimizer` (Internal): Dual-twin lockstep simulator + swappable `DispatchPolicy` engine + Regime State Machine (`15s` tick).
-   - `osrm-bengaluru` (Port `5000`): Pre-baked Bengaluru OSM road graph.
-   - **Hot vs. Cold Separation:** Hot dispatch path reads strictly from Redis / in-memory mirror (`< 50 ms`). Cold telemetry persistence to TimescaleDB & MinIO Parquet runs asynchronously via Redis Streams consumer groups (`stream:orders`, `stream:ticks`, `stream:disruptions`).
+   - `pulse-core-engine` (Port `8001`): Decoupled optimization engine + `DispatchPolicy` + Regime State Machine (`15s` tick).
+   - `osrm-bengaluru` (Port `5000`, optional `--profile osrm`): Optional local Bengaluru OSM road graph; benchmarks default to `routing_mode="haversine_1.32x"`.
+   - **Hot vs. Cold Separation:** Hot dispatch path reads strictly from Redis / in-memory mirror (`< 50 ms`). Cold telemetry persistence to TimescaleDB & Parquet runs asynchronously via Redis Streams consumer groups (`stream:orders`, `stream:ticks`, `stream:disruptions`).
 3. **AI / ML & OR Plane:**
-   - **Hot Path (`< 50 ms`):** ONNX LightGBM + Little's Law queueing + MAPIE Conformal CI + EWMA online residual drift (`eta_ewma_err`); `O(1)` Redis precomputed SKU substitution graph; 2-min H3 Res-8 demand forecaster & rider transportation LP; Rolling-Horizon Micro-Batching (angular pruning + exact micro-TSP + Hungarian/HiGHS ILP).
-   - **Async Path (`1–3 s`, Optional):** Read-only Operations Copilot LLM via structured SQL/Redis tool-calling for incident root-cause summaries (strictly OFF the dispatch/checkout hot path).
+   - **Hot Path (`< 400 ms` cap):** LightGBM/ONNX + Little's Law queueing + MAPIE Conformal CI + EWMA online residual drift (`eta_ewma_err`); `O(1)` SKU substitution graph; Rolling-Horizon Micro-Batching (angular pruning + exact micro-TSP + HiGHS MILP). Proactive `H3DemandRepositioner` is implemented and opt-in (`enable_repositioning=False` default after 5-seed ablation showed `0.000` delta on `SC-01` and sub-noise wash on `SC-03`).
+   - **Async Path (`1–3 s`, Optional):** Read-only Operations Copilot LLM for incident root-cause summaries (strictly OFF the dispatch/checkout hot path).
 4. **Polyglot Storage Plane:**
    - **Hot (`Redis 7`):** `riders:geo:{session_id}` (GEO), `store:{id}:sku_stock` (Lua atomic decrement), `store:{id}:metrics` (pick queues, EWMA state), Redis Streams.
    - **Warm (`PostgreSQL 16 + TimescaleDB + PostGIS`):** Transactional orders, dark stores, 1,500 SKUs, substitution graph, 15s hypertable telemetry & rider safety logs.
    - **Cold (`MinIO / Parquet`):** Immutable run replays (`orders.parquet`, `rider_safety_ticks.parquet`, `solver_latency.parquet`) + `manifest.json` (SHA-256 hashes).
 
 ### End-to-End Hot-Path Data Flows
-- **Checkout Quote (`< 60 ms`):** `POST /api/v1/checkout/quote` -> OSRM distance lookup (`0.5 ms`) + Redis stock/queue read (`1 ms`) -> Hysteresis Store Router (detects stock-out -> `O(1)` Redis SKU swap) -> ONNX ETA + Conformal CI (`3 ms`) + Regime Flex-Slot check -> JSON response.
-- **15s Dispatch Tick (`1.5–12.2 ms`):** SimPy/Clock fires tick -> Hard Physics updates breaks (`>= 90m -> 15m`) & clamps speed (`16 km/h` rain / `25.5 km/h` dry) -> Stage A: Per-store slack sort + angular/proximity pruning + exact micro-TSP ($k! \le 6$) -> Stage B: Global Hungarian/ILP matching to idle + en-route riders (`<= 3.2m`) with safety lookahead (`<= 118m`) & Gini penalty -> Commands applied -> Tick published via Redis Streams -> WebSocket fan-out to Deck.gl + async TimescaleDB write.
+- **Checkout Quote (`< 60 ms` warm P95):** `POST /api/v1/checkout/quote` -> Haversine `1.32x` distance lookup (or optional OSRM) + hot stock/queue read -> Hysteresis Store Router (detects stock-out -> `O(1)` SKU swap) -> Decomposed ETA + Conformal CI + overload-only Flex-Slot check -> JSON response.
+- **15s Dispatch Tick (`55.65–280.52 ms` P99 across 5-seed `SC-01..03`):** SimPy/Clock fires tick -> Hard Physics updates breaks (`>= 90m -> 15m`) & clamps speed (`16 km/h` rain / `25.5 km/h` dry) -> Stage A: Per-store slack sort + angular/proximity pruning + exact micro-TSP ($k! \le 6$) -> Stage B: Global HiGHS MILP set-partitioning matching (marginal lateness cost, zero starvation) to idle + en-route riders with safety lookahead (`<= 118m`) & Gini penalty -> Commands applied -> Tick published via EventBus/Redis Streams -> WebSocket fan-out + async persistence.
 
 ### Target Repository Structure
 ```text
@@ -133,7 +154,7 @@ pulse-qcommerce/
 │   └── schemas.py                   # Pydantic v2 contracts
 ├── frontend/
 │   └── src/
-│       ├── app/                     # ops/page.tsx, order/page.tsx, lab/page.tsx
+│       ├── app/                     # page.tsx, ops/page.tsx, order/page.tsx, picker/page.tsx, rider/page.tsx
 │       ├── components/              # map/layers/*, ops/*, customer/*
 │       ├── stores/                  # useTelemetryStore.ts, usePlaybackStore.ts
 │       └── lib/                     # wsClient.ts, contracts.ts
@@ -256,8 +277,8 @@ SELECT create_hypertable('rider_telemetry', 'ts', chunk_time_interval => INTERVA
   "regime": "RAIN_SURGE_AND_STOCKOUT",
   "solver_latency_ms": 1.12,
   "kpis": {
-    "pulse":    { "sla_pct": 78.48, "avg_deliv_min": 9.57,  "eta_mae_min": 1.88,  "cost_inr": 53.39, "backlog": 154 },
-    "baseline": { "sla_pct": 54.56, "avg_deliv_min": 20.00, "eta_mae_min": 14.37, "cost_inr": 54.94, "backlog": 362 }
+    "pulse":    { "strict_10min_pct": 63.52, "promised_sla_pct": 74.27, "avg_deliv_min": 10.10, "eta_mae_min": 1.71,  "cost_inr": 50.20, "fill_rate_pct": 100.0, "routing_mode": "haversine_1.32x", "backlog": 79 },
+    "baseline": { "strict_10min_pct": 46.61, "promised_sla_pct": 47.45, "avg_deliv_min": 24.28, "eta_mae_min": 19.00, "cost_inr": 52.73, "fill_rate_pct": 97.73, "routing_mode": "haversine_1.32x", "backlog": 316 }
   },
   "stores": [
     { "id": 0, "name": "DS-1 Koramangala", "picker_util": 0.91, "pending": 19, "stockout_active": true }
@@ -356,10 +377,12 @@ total_op_cost = (
     + total_km * 4.5               # Fuel/running ₹4.5/km
     + batch_extra_stops * 12.0     # Extra batch stop bonus ₹12
     + completed_orders * 9.5       # Dark-store picker labor ₹9.5/order
-    + accepted_nudges * 10.0       # Flexible +6m slot loyalty credit ₹10
+    + actual_nudge_credit_total    # Actual offered flex credit per nudged order (₹12/₹16/₹18/₹20; gated OFF in nominal dry peaks)
     + cancelled_orders * 45.0      # Stock-out cancellation margin/churn loss ₹45
 )
 cost_per_order_inr = total_op_cost / max(1, completed_orders)
+# Note: compute_unit_economics(..., nudge_credit_total_inr=...) bills actual offered credits
+# (backward-compatible fallback to accepted_nudges * ₹10.0 only when omitted by legacy callers).
 ```
 
 ### 4.5 CLI Commands & Automated Safety Assertions
@@ -387,7 +410,9 @@ assert max(rider_consec_work_min) <= 120.0
 assert all(b >= 15.0 for b in break_durations_min)
 assert max(batch_size_dry) <= 3 and max(batch_size_rain) <= 2
 assert p99_dispatch_latency_ms < 2000.0
-assert eta_mae_min < 2.0
+assert eta_mae_min < 2.0  # Pass on SC-01 (5/5) & SC-02 (5/5); honest FAIL on SC-03 (2.720±0.121m vs 2.283m oracle floor)
+# Additional reported KPIs: fill_rate_pct, completed_fulfillment_pct, rider_utilization_pct,
+# flex_nudge_cost_inr, avg_flex_nudge_credit_inr, routing_mode ("haversine_1.32x")
 ```
 
 ---
@@ -402,8 +427,8 @@ assert eta_mae_min < 2.0
 
 ### Rejected Approaches (Do Not Re-Introduce)
 1. **Unconstrained Congestion Store Rerouting (Rejected):** Ablation revealed Braess-like herding oscillation—diverting orders to distant stores breaks spatial batch density and drains neighboring fleets, degrading avg delivery time (`8.83m -> 10.12m`). *Fix:* Enforce a **`2.5-minute` hysteresis guard + `2.5 km` distance cap** for congestion diversion; allow immediate failover only on actual stock-out.
-2. **Naive Linear Rider-Wait ETA Estimator (Rejected):** Simple `(pending - near_riders) * 0.45` underestimated monsoon backlog queues (`6.75m` rain MAE, `2.55m` overall MAE > `2.0m` cap). *Fix:* Use **Little's Law queueing (`backlog / throughput_rate`) blended with rolling EWMA store dispatch wait + online EWMA residual correction** (`1.88m` overall MAE).
-3. **Late Break Trigger at `>= 100–115 min` Without Trip Lookahead (Rejected):** Allowed riders accepting a 20m rain batch to cross the 120-min continuous work ceiling (`121.8–133.6 min`). *Fix:* Trigger mandatory break at **`>= 90.0 min`** AND enforce **`consec_work + est_trip_dur <= 118.0 min`** inside the solver eligibility filter (`max_consec = 107.14 min`).
+2. **Naive Linear Rider-Wait ETA Estimator (Rejected):** Simple `(pending - near_riders) * 0.45` underestimated monsoon backlog queues (`6.75m` rain MAE, `2.55m` overall MAE > `2.0m` cap). *Fix:* Use **Little's Law queueing (`backlog / throughput_rate`) blended with rolling EWMA store dispatch wait, speed-based approach dwell, active on-shift rider filtering, and damped online EWMA residual correction** (`1.713 ± 0.082m` on `SC-01`, `1.227 ± 0.034m` on `SC-02`, `2.720 ± 0.121m` on `SC-03` vs `2.283m` oracle floor).
+3. **Late Break Trigger at `>= 100–115 min` Without Trip Lookahead (Rejected):** Allowed riders accepting a 20m rain batch to cross the 120-min continuous work ceiling (`121.8–133.6 min`). *Fix:* Trigger mandatory break at **`>= 90.0 min`** AND enforce **`consec_work + est_trip_dur <= 118.0 min`** inside the solver eligibility filter (`SC-01`: `107.85 ± 2.33 min`, `SC-02`: `99.85 ± 1.56 min`, `SC-03`: `109.65 ± 2.20 min`).
 4. **Undersized Static 60-Rider Flat Fleet (Rejected):** A 20-rider morning shift vs. 276 orders/hr created unrecoverable 1,000-order backlogs in both policies. *Fix:* Use realistic 4-shift overlapping Bengaluru staffing (`~66` avg active, `60` morning peak, `78` evening peak, `~67` during rain drop-off).
 5. **12-Slide Deck / Technical Page 6 / Ablation Panel on Page 9 (Rejected per User Final Spec):**
    - Deck capped strictly at **10 slides** (`PULSE_CODERED26_10Pages.pptx`), dark CODERED'26 orb theme, all content `y <= 6.28"` to clear the bottom-right red `CODERED'26` logo (`x: 10.83–12.47"`, `y: 6.51–6.68"`).
@@ -417,21 +442,20 @@ assert eta_mae_min < 2.0
 
 ## 6. Current State & Next Steps
 
-### Completed Milestones
-- [x] Designed complete PULSE architecture (Frontend, Backend, 3-Tier Polyglot Database, Hybrid OR/ML AI Integration).
-- [x] Built and executed deterministic Python discrete-event simulator comparing Baseline vs. PULSE across `SC-01` (`SEED=2026`), `SC-02` (`SEED=2027`), `SC-03` (`SEED=2028`), causal ablation study, and 550-order latency stress test (`12.19 ms`).
-- [x] Verified all 4 challenge evaluation gates simultaneously (`-52.2%` delivery time, `+43.8%` relative SLA, `-2.8%` cost/order, `1.88m` ETA MAE, `12.19 ms` @ 550 orders, `100%` speed/break safety).
-- [x] Finalized 12-week Bengaluru cluster pilot plan and 3-tier B2B SaaS/API monetization model.
-- [x] Delivered complete 10-slide CODERED'26 pitch deck scripts (`build_pulse_ppt_10pages.py`, `update_page6.py`, `update_page9.py`) and updated Page 10 Infrastructure/DevOps tech stack copy.
+### Completed Core Milestones
+- [x] Decoupled `pulse-core-engine` (`engine/core/`, Port `8001`), FastAPI gateway (`api/`, Port `8000`), and Next.js 15 frontend (`frontend/` routes `/`, `/ops`, `/order`, `/picker`, `/rider`).
+- [x] Completed Core Credibility Sprint: honest actual-offered flex-nudge billing + dry-peak gating, `fill_rate_pct` / `rider_utilization_pct` / `routing_mode="haversine_1.32x"` KPIs, `batch_solver.py` marginal-lateness starvation fix, `decomposed_eta.py` physics calibration, `repositioner.py` tightening + 5-seed honesty gate (`enable_repositioning=False` default), dead root Vite prototype cleanup (`src/`, `index.html`, `vite.config.ts`, `package.json`, `tsconfig.json`, `bun.lock`, `metadata.json`).
+- [x] Executed final 5-seed (`2026–2030`, `ddof=1`) benchmark suite + 6-arm `SC-01` ablation (`results/scorecard.*`, `results/ablation.*`, `verifiedBenchmarks.ts`): beats pure Baseline cost/order on 15/15 seeds (`SC-01` `-4.8%`, `SC-02` `-1.25%`, `SC-03` `-7.6%`), `100.0%` fill rate (`0` cancels), `SC-01`/`SC-02` `5/5` Safety PASS, `SC-03` honest `0/5` ETA MAE FAIL (`2.720±0.121m` vs `2.283m` oracle floor; speed/work/breaks/batch/latency all PASS).
+- [x] Delivered 10-slide CODERED'26 pitch deck scripts (`build_pulse_ppt_10pages.py`, `update_page6.py`, `update_page9.py`).
 
-### Immediate Next Tasks (Execution Order)
-- [ ] **1. Scaffold Repository & Docker Compose:** Create `docker-compose.yml` for `osrm-bengaluru`, `redis:7`, `timescale/timescaledb-ha:pg16`, `api-gateway`, `sim-optimizer`, `frontend`, and `prometheus/grafana`; apply SQL DDL migrations.
-- [ ] **2. Package Simulator & Policy Modules:** Refactor verified Python simulation prototype into `engine/simulator/`, `engine/policies/baseline.py`, `engine/policies/pulse/`, and `engine/evaluation/safety_audit.py`; connect real Bengaluru OSM road graph via OSRM table API with Haversine `1.32x` fallback.
-- [ ] **3. Train & Export Production ETA ONNX Model:** Generate multi-seed Parquet runs -> train LightGBM L1 regressor + MAPIE conformal calibrator -> export `eta_model.onnx` -> wire live EWMA residual tracker in Redis + precompute 1,500-SKU substitution table.
-- [ ] **4. Implement FastAPI Gateway & WebSocket Fan-Out:** Build `/api/v1/checkout/quote`, `/api/v1/orders` (Redis Lua atomic stock decrement), `/api/v1/ops/{id}/disruption`, `/api/v1/ops/{id}/override`, and lockstep A/B `WS /ws/v1/ops/{id}` consumer from Redis Streams.
-- [ ] **5. Build Next.js 15 Control Tower & Customer Prototype:** Implement `/ops` (`MapLibre GL + Deck.gl` 60 FPS layers, split-screen A/B toggle, disruption buttons, Rider Safety & Order Journey drawers), `/order` (live catalog, Decomposed ETA badge, Swap Modal, Flex Slot Nudge), and `/lab` (reproducible benchmark runner).
-- [ ] **6. Update Page 10 Quadrant 4 in Deck Script & Run Final CI Verification:** Apply the Infrastructure/DevOps text into `build_pulse_ppt_10pages.py` Slide 10, run `pytest` safety/determinism suite + `stress_latency.py` at 550+ concurrent orders, and rehearse the 5-minute live demo flow.
+### Optional Enterprise Extensions (Phases 1–5 Modules)
+These modules sit cleanly alongside the core dispatch/benchmark stack as optional enterprise extensions:
+- **Multi-Tenant Auth & Tenant Routes:** `api/auth.py`, `api/routes/tenants.py`, `engine/shared/city_builder.py`, `MultiCityModal.tsx`.
+- **Decision Engine & Copilot Upgrades:** `api/decision_engine.py`, `api/routes/dry_run.py`, `api/routes/copilot.py`.
+- **Replay Auditing, CFO Unit Economics & Cold Chain / Shift Forecasting:** `api/routes/replay.py`, `api/routes/economics.py`, `engine/evaluation/replay_auditor.py`, `engine/core/cold_chain.py`, `engine/core/shift_forecaster.py`, `CfoUnitEconomicsCard.tsx`, `ReplayAuditPanel.tsx`, `PitchStorybar.tsx`.
+- **MCP Server & Enterprise Persistence:** `mcp_server/`, `McpAdminCard.tsx`, `db/` + `supabase/` repositories (optional `DATABASE_URL` / Supabase Postgres + Redis Streams persister).
 
-### Open Questions / Unresolved Blockers
-- [ ] Confirm exact Bengaluru `.osm.pbf` bounding-box crop (`[12.88, 77.58, 12.99, 77.69]`) and whether OSRM car vs. two-wheeler custom Lua speed profile will be pre-baked into the Docker image for offline hackathon judging.
-- [ ] Confirm whether the optional read-only GenAI Operations Copilot (`POST /api/v1/ops/copilot/query`) is enabled for the demo or disabled to keep the live demo 100% air-gapped/offline.
+### Remaining / Open Items
+- [ ] Optional OSRM Docker profile (`--profile osrm`) Bengaluru `.osm.pbf` pre-bake if switching from reproducible `haversine_1.32x` benchmark mode to live road-graph routing.
+- [ ] Optional `GEMINI_API_KEY` / `COPILOT_LLM_API_KEY` configuration if live LLM Copilot mode is desired instead of deterministic offline fallback.
+- [ ] Optional follow-up: investigate `SC-03` storm-cliff stochastic variance (note irreducible `2.283m` oracle floor prevents `< 2.0m` without future leakage or scenario change).

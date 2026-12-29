@@ -1,35 +1,67 @@
+# Build outputs and development logs
 node_modules/
 build/
 dist/
 coverage/
-.DS_Store
 *.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
 
 # Environment & local secrets
-.env
 .env*
 !.env.example
-frontend/.env*
-!frontend/.env.example
 *.pem
 *.key
+.vercel/
 
 # Next.js build artifacts
-frontend/.next/
-frontend/.turbo/
-frontend/out/
-frontend/next-env.d.ts
+.next/
+.turbo/
+.swc/
+/frontend/out/
+/frontend/next-env.d.ts
 *.tsbuildinfo
 
 # Python & test artifacts
 .venv/
+venv/
 __pycache__/
 *.py[cod]
 *.egg-info/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+playwright-report/
+test-results/
 results/
+
+# Local databases, temp & OS artifacts
+*.db
+*.sqlite
+*.sqlite3
+# SQLite transaction files created alongside local stores
+*.sqlite*-journal
+*.sqlite*-shm
+*.sqlite*-wal
+*.db-journal
+*.db-shm
+*.db-wal
+data/uploads/
+tmp/
+*.tmp
+*.swp
+.DS_Store
+Thumbs.db
+supabase/.temp/
+supabase/.branches/
+
+# Local nested checkout
+/codered-hackathon/
 
 # Editor settings
 .vscode/
