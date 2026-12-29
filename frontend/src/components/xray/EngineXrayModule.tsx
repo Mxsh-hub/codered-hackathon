@@ -24,7 +24,10 @@ import { buildLocalEngineTrace } from "@/services/xray/localEngineTrace";
 import { usePulseOps } from "@/stores/PulseOpsContext";
 import type { EngineTraceH3Cell, EngineTraceResponse } from "@/types";
 import { DecisionEventTape } from "./DecisionEventTape";
-import { HawkesBurstChart } from "./HawkesBurstChart";
+import {
+  HawkesBurstChart,
+  type HawkesMlDemandMetrics,
+} from "./HawkesBurstChart";
 import { MilpBatchMatrix } from "./MilpBatchMatrix";
 import { SafetyGuardrailStrip } from "./SafetyGuardrailStrip";
 import { StoreRouterInspector } from "./StoreRouterInspector";
@@ -287,6 +290,29 @@ export function EngineXrayModule() {
   const isAtLatest = history.length === 0 || historyIndex >= history.length - 1;
   const isLive = !paused && isAtLatest;
   const isBackendSource = activeTrace.source === "backend_engine";
+  const mlDemandMetrics = (
+    activeTrace as EngineTraceResponse & {
+      ml_demand_metrics?: HawkesMlDemandMetrics;
+    }
+  ).ml_demand_metrics;
+  const heroMlWape =
+    mlDemandMetrics &&
+    typeof mlDemandMetrics.wape_pct === "number" &&
+    Number.isFinite(mlDemandMetrics.wape_pct)
+      ? mlDemandMetrics.wape_pct
+      : null;
+  const heroMlInferenceMs =
+    mlDemandMetrics &&
+    typeof mlDemandMetrics.inference_ms === "number" &&
+    Number.isFinite(mlDemandMetrics.inference_ms)
+      ? mlDemandMetrics.inference_ms
+      : null;
+  const heroMlStat =
+    heroMlWape !== null
+      ? `WAPE ${heroMlWape.toFixed(1)}%`
+      : heroMlInferenceMs !== null
+        ? `${heroMlInferenceMs < 0.01 ? heroMlInferenceMs.toFixed(3) : heroMlInferenceMs.toFixed(2)} ms`
+        : null;
 
   const handleStepBack = () => {
     setPaused(true);
@@ -409,6 +435,21 @@ export function EngineXrayModule() {
                   ? "Live data"
                   : "Local simulation"}
               </span>
+              {mlDemandMetrics?.loaded && (
+                <span
+                  title={
+                    heroMlInferenceMs !== null
+                      ? `${mlDemandMetrics.model_name} · ${heroMlInferenceMs < 0.01 ? heroMlInferenceMs.toFixed(3) : heroMlInferenceMs.toFixed(2)} ms CPU`
+                      : mlDemandMetrics.model_name
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-full border border-rain/55 bg-rain/25 px-2.5 py-0.5 text-[11px] font-semibold text-[#d5e5e6] tabular-nums"
+                >
+                  <Sparkles className="h-3 w-3 text-pulse" aria-hidden="true" />
+                  ML Demand ONNX
+                  {mlDemandMetrics.model_name ? ` · ${mlDemandMetrics.model_name}` : ""}
+                  {heroMlStat ? ` · ${heroMlStat}` : ""}
+                </span>
+              )}
             </div>
 
             <div className="mt-1.5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -606,6 +647,7 @@ export function EngineXrayModule() {
       <HawkesBurstChart
         stores={activeTrace.hawkes_stores}
         isRaining={activeTrace.is_raining}
+        mlMetrics={mlDemandMetrics}
         onInspectStore={(storeId) => viewEntityOnMap({ type: "store", id: storeId })}
       />
 

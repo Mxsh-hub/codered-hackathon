@@ -1540,10 +1540,21 @@ export interface EngineTraceSafetyGauge {
   note: string;
 }
 
+export interface EngineTraceFeatureDriver {
+  name: string;
+  label: string;
+  importance_pct: number;
+  direction?: "up" | "down";
+}
+
 export interface EngineTraceHawkesPoint {
   t_min: number;
   lambda: number;
+  ml_p50?: number;
+  ml_p90?: number;
 }
+
+export type EngineTraceIntensityPoint = EngineTraceHawkesPoint;
 
 export interface EngineTraceHawkesStore {
   store_id: number;
@@ -1557,6 +1568,63 @@ export interface EngineTraceHawkesStore {
   urgency: "CALM" | "WATCH" | "SURGE" | "CRITICAL";
   advisory: string;
   intensity_curve: EngineTraceHawkesPoint[];
+  ml_p50_orders_30m?: number;
+  ml_p90_orders_30m?: number;
+  surge_probability?: number;
+  ml_model_loaded?: boolean;
+  weather_rain_prob_30m?: number;
+  hawkes_mle_alpha?: number;
+  hawkes_mle_beta?: number;
+  top_features?: EngineTraceFeatureDriver[];
+}
+
+export interface EngineTraceMlDemandMetrics {
+  loaded: boolean;
+  model_name: string;
+  wape_pct: number | null;
+  p90_coverage_pct: number | null;
+  mae: number | null;
+  inference_ms: number | null;
+  weather_source: string;
+  cost_per_order_inr: string;
+}
+
+export interface DemandBaselineMetrics {
+  mae: number;
+  wape_pct: number;
+  tweedie_deviance: number;
+  p90_coverage_pct: number | null;
+}
+
+export interface DemandFeatureDriver {
+  name: string;
+  label: string;
+  importance_pct: number;
+}
+
+export interface DemandTrainResponse {
+  status: string;
+  tenant_id: string;
+  source_name: string;
+  rows_used: number;
+  buckets_built: number;
+  train_ms: number;
+  onnx_size_kb: number;
+  model_name: string;
+  metrics: {
+    lightgbm_tweedie: DemandBaselineMetrics;
+    naive_seasonal: DemandBaselineMetrics;
+    ewma: DemandBaselineMetrics;
+    fixed_hawkes: DemandBaselineMetrics;
+  };
+  top_features: DemandFeatureDriver[];
+  hawkes_mle_summary: {
+    avg_mu: number;
+    avg_alpha: number;
+    avg_beta: number;
+    stores_fitted: number;
+  };
+  notes: string[];
 }
 
 export interface EngineTraceH3Cell {
@@ -1613,5 +1681,7 @@ export interface EngineTraceResponse {
   safety_gauges: EngineTraceSafetyGauge[];
   hawkes_stores: EngineTraceHawkesStore[];
   h3_cells: EngineTraceH3Cell[];
+  h3_forecast_cells?: EngineTraceH3Cell[];
+  ml_demand_metrics?: EngineTraceMlDemandMetrics;
   events: EngineTraceEvent[];
 }

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import math
+import threading
 import time
 from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple
 
@@ -51,6 +52,7 @@ from engine.core.cold_chain import (
     suggest_near_expiry_bundles,
 )
 from engine.core.pulse_engine import PulseCoreEngine
+from engine.core.repositioner import H3DemandRepositioner
 from engine.core.shift_forecaster import (
     _HAWKES_ALPHA,
     _HAWKES_BETA,
@@ -96,6 +98,159 @@ from engine.shared.geo import (
 router = APIRouter(prefix="/api/v1", tags=["ops"])
 
 _REFERENCE_SESSION_ALIASES = frozenset({"demo", "default"})
+_DEMAND_COST_PER_ORDER_LABEL = "₹0.006–₹0.033/order (ML + server)"
+_DEMAND_MODEL_LOCK = threading.Lock()
+_DEMAND_MODEL_INSTANCE: Optional[Any] = None
+_DEMAND_MODEL_LOAD_ATTEMPTED = False
+
+
+def _get_demand_model() -> Optional[Any]:
+    """Return a thread-safe cached OnnxDemandModel singleton, or None if unavailable."""
+    global _DEMAND_MODEL_INSTANCE, _DEMAND_MODEL_LOAD_ATTEMPTED
+    with _DEMAND_MODEL_LOCK:
+        if _DEMAND_MODEL_INSTANCE is not None and getattr(
+            _DEMAND_MODEL_INSTANCE, "is_loaded", False
+        ):
+            return _DEMAND_MODEL_INSTANCE
+        if _DEMAND_MODEL_LOAD_ATTEMPTED and _DEMAND_MODEL_INSTANCE is None:
+            return None
+        _DEMAND_MODEL_LOAD_ATTEMPTED = True
+        try:
+            from engine.demand.infer_demand_onnx import OnnxDemandModel
+
+            _DEMAND_MODEL_INSTANCE = OnnxDemandModel()
+        except Exception:
+            _DEMAND_MODEL_INSTANCE = None
+        return _DEMAND_MODEL_INSTANCE
+
+
+def reset_demand_model_cache() -> None:
+    """Invalidate the cached OnnxDemandModel singleton after retraining."""
+    global _DEMAND_MODEL_INSTANCE, _DEMAND_MODEL_LOAD_ATTEMPTED
+    with _DEMAND_MODEL_LOCK:
+        _DEMAND_MODEL_INSTANCE = None
+        _DEMAND_MODEL_LOAD_ATTEMPTED = False
+
+
+def _safe_get_weather_by_store(
+    stores: Sequence[Any],
+    allow_network: bool = True,
+) -> Tuple[Dict[int, Dict[str, Any]], str]:
+    """Fetch Open-Meteo (or cached/fallback) rain probabilities per store safely."""
+    if not stores:
+        return ({}, "unavailable")
+    try:
+        from engine.demand.weather_client import get_weather_for_stores
+
+        raw = get_weather_for_stores(list(stores), allow_network=allow_network)
+    except Exception:
+        return ({}, "offline_fallback")
+
+    if not isinstance(raw, dict):
+        return ({}, "offline")
+
+    source = "offline"
+    weather_by_store: Dict[int, Dict[str, Any]] = {}
+    for key, val in raw.items():
+        if isinstance(val, dict):
+            try:
+                sid = int(key)
+            except (TypeError, ValueError):
+                continue
+            weather_by_store[sid] = dict(val)
+            st_src = str(val.get("source") or "")
+            if st_src == "open-meteo":
+                source = "open-meteo"
+    return (weather_by_store, source)
+
+
+def _safe_hawkes_params_by_store(demand_model: Optional[Any]) -> Dict[int, Dict[str, float]]:
+    """Extract normalized per-store Hawkes MLE parameters from OnnxDemandModel."""
+    if demand_model is None or not getattr(demand_model, "is_loaded", False):
+        return {}
+    if not hasattr(demand_model, "get_hawkes_params"):
+        return {}
+    try:
+        raw = demand_model.get_hawkes_params()
+    except Exception:
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    by_store = raw.get("by_store") if isinstance(raw.get("by_store"), dict) else raw
+    normalized: Dict[int, Dict[str, float]] = {}
+    for key, val in by_store.items():
+        if not isinstance(val, dict):
+            continue
+        try:
+            sid = int(key)
+        except (TypeError, ValueError):
+            continue
+        entry: Dict[str, float] = {}
+        for p_name in ("mu", "alpha", "beta", "branching_ratio"):
+            p_val = val.get(p_name)
+            if isinstance(p_val, (int, float)) and math.isfinite(p_val):
+                entry[p_name] = float(p_val)
+        if entry:
+            normalized[sid] = entry
+    return normalized
+
+
+def _build_ml_demand_metrics(
+    demand_model: Optional[Any],
+    weather_source: str,
+) -> Dict[str, Any]:
+    """Assemble the compact ml_demand_metrics telemetry block."""
+    loaded = bool(demand_model is not None and getattr(demand_model, "is_loaded", False))
+    summary: Dict[str, Any] = {}
+    if loaded and hasattr(demand_model, "get_metrics_summary"):
+        try:
+            raw_summary = demand_model.get_metrics_summary()
+            if isinstance(raw_summary, dict):
+                summary = raw_summary
+        except Exception:
+            summary = {}
+    metrics_map = summary.get("metrics") if isinstance(summary.get("metrics"), dict) else {}
+    lgbm = (
+        metrics_map.get("lightgbm_tweedie")
+        if isinstance(metrics_map.get("lightgbm_tweedie"), dict)
+        else metrics_map
+    )
+
+    def _pick(key: str, fallback_key: Optional[str] = None) -> Any:
+        val = summary.get(key)
+        if val is not None:
+            return val
+        if fallback_key and summary.get(fallback_key) is not None:
+            return summary.get(fallback_key)
+        val = lgbm.get(key)
+        if val is not None:
+            return val
+        return lgbm.get(fallback_key) if fallback_key else None
+
+    return {
+        "loaded": loaded,
+        "model_name": str(_pick("model_name") or "lightgbm-tweedie-p90-onnx"),
+        "wape_pct": _pick("wape_pct"),
+        "p90_coverage_pct": _pick("p90_coverage_pct"),
+        "mae": _pick("mae"),
+        "inference_ms": _pick("inference_ms", "single_row_mean_ms"),
+        "weather_source": weather_source,
+        "cost_per_order_inr": _DEMAND_COST_PER_ORDER_LABEL,
+    }
+
+
+def _avg_rain_prob(weather_by_store: Dict[int, Dict[str, Any]]) -> float:
+    """Compute mean rain probability in [0, 1] across available store weather records."""
+    vals: List[float] = []
+    for entry in weather_by_store.values():
+        raw = entry.get(
+            "rain_prob_30m",
+            entry.get("precip_prob_30m", entry.get("rain_probability")),
+        )
+        if isinstance(raw, (int, float)) and math.isfinite(raw):
+            num = float(raw)
+            vals.append(max(0.0, min(1.0, num / 100.0 if num > 1.0 else num)))
+    return sum(vals) / len(vals) if vals else 0.0
 
 
 def _resolve_read_only_session(
@@ -601,12 +756,35 @@ async def get_shift_forecast(
         stores = _sc01_sample_store_specs()
         recent_arrivals_by_store = _sc01_sample_arrivals(sim_min)
 
+    # Enrich store specs with canonical lat/lon for Open-Meteo lookup if missing.
+    cfg_by_id = {int(c.store_id): c for c in BENGALURU_DARK_STORES}
+    is_raining_flag = False
+    if session is not None and session.controller.pulse_twin is not None:
+        is_raining_flag = bool(getattr(session.controller.pulse_twin, "is_raining", False))
+    for st in stores:
+        sid = int(st.get("store_id", 0))
+        cfg = cfg_by_id.get(sid)
+        if cfg is not None:
+            st.setdefault("lat", float(cfg.lat))
+            st.setdefault("lon", float(cfg.lon))
+
+    demand_model = _get_demand_model()
+    hawkes_params_by_store = _safe_hawkes_params_by_store(demand_model)
+    weather_by_store, weather_source = await asyncio.to_thread(
+        _safe_get_weather_by_store, stores, True
+    )
+    ml_metrics = _build_ml_demand_metrics(demand_model, weather_source)
+
     raw_advisories = forecast_store_bursts(
         stores,
         recent_arrivals_by_store,
         sim_min=sim_min,
         horizon_min=horizon_min,
         picker_throughput_per_hr=24.0,
+        hawkes_params_by_store=hawkes_params_by_store or None,
+        demand_model=demand_model,
+        weather_by_store=weather_by_store or None,
+        is_raining=is_raining_flag,
     )
     advisories = [
         ShiftForecastAdvisoryItem.model_validate(
@@ -620,6 +798,7 @@ async def get_shift_forecast(
         sim_time_min=round(sim_min, 2),
         horizon_min=float(horizon_min),
         advisories=advisories,
+        ml_demand_metrics=ml_metrics,
     )
 
 
@@ -853,6 +1032,10 @@ def _compute_hawkes_intensity_curve(
     *,
     sim_min: float,
     backlog_orders: float,
+    alpha: float = _HAWKES_ALPHA,
+    beta: float = _HAWKES_BETA,
+    ml_p50_orders_30m: Optional[float] = None,
+    ml_p90_orders_30m: Optional[float] = None,
     offsets_min: Sequence[float] = _HAWKES_CURVE_OFFSETS_MIN,
 ) -> List[EngineTraceIntensityPoint]:
     """Build 12-point past-excitation + future-decay Hawkes intensity curve."""
@@ -862,42 +1045,58 @@ def _compute_hawkes_intensity_curve(
         if math.isfinite(float(ts))
         and (sim_min - _HAWKES_LOOKBACK_MIN) <= float(ts) <= sim_min
     ]
-    alpha = _HAWKES_ALPHA
-    beta = _HAWKES_BETA
-    branching_ratio = alpha / beta
+    eff_alpha = alpha if (0.0 < alpha < beta) else _HAWKES_ALPHA
+    eff_beta = beta if (0.0 < alpha < beta) else _HAWKES_BETA
+    branching_ratio = eff_alpha / eff_beta
 
+    raw_points: List[Tuple[float, float]] = []
     if len(valid) < 3:
         mu_sparse = max(_MIN_BACKGROUND_RATE_PER_MIN, backlog_orders / 20.0)
-        return [
-            EngineTraceIntensityPoint(
-                t_min=round(float(offset), 1),
-                lambda_=round(mu_sparse, 4),
-            )
-            for offset in offsets_min
-        ]
+        raw_points = [(round(float(offset), 1), round(mu_sparse, 4)) for offset in offsets_min]
+    else:
+        obs_rate = len(valid) / max(1.0, _HAWKES_LOOKBACK_MIN)
+        mu = max(_MIN_BACKGROUND_RATE_PER_MIN, obs_rate * (1.0 - branching_ratio))
+        excitation_now = sum(eff_alpha * math.exp(-eff_beta * (sim_min - ts)) for ts in valid)
+        lambda_inf = mu / (1.0 - branching_ratio)
+        decay_rate = eff_beta - eff_alpha
+        transient_coeff = excitation_now - (mu * branching_ratio / (1.0 - branching_ratio))
 
-    obs_rate = len(valid) / max(1.0, _HAWKES_LOOKBACK_MIN)
-    mu = max(_MIN_BACKGROUND_RATE_PER_MIN, obs_rate * (1.0 - branching_ratio))
-    excitation_now = sum(alpha * math.exp(-beta * (sim_min - ts)) for ts in valid)
-    lambda_inf = mu / (1.0 - branching_ratio)
-    decay_rate = beta - alpha
-    transient_coeff = excitation_now - (mu * branching_ratio / (1.0 - branching_ratio))
+        for offset in offsets_min:
+            t_rel = float(offset)
+            if t_rel <= 0.0:
+                t_abs = sim_min + t_rel
+                past_exc = sum(
+                    eff_alpha * math.exp(-eff_beta * (t_abs - ts))
+                    for ts in valid
+                    if ts <= t_abs
+                )
+                lam = max(0.0, mu + past_exc)
+            else:
+                lam = max(0.0, lambda_inf + transient_coeff * math.exp(-decay_rate * t_rel))
+            raw_points.append((round(t_rel, 1), round(lam, 4)))
+
+    future_lams = [lam for t_rel, lam in raw_points if t_rel >= 0.0]
+    future_mean = (sum(future_lams) / len(future_lams)) if future_lams else 1.0
+    p50_rate = (ml_p50_orders_30m / 30.0) if ml_p50_orders_30m is not None else None
+    p90_rate = (ml_p90_orders_30m / 30.0) if ml_p90_orders_30m is not None else None
 
     points: List[EngineTraceIntensityPoint] = []
-    for offset in offsets_min:
-        t_rel = float(offset)
-        if t_rel <= 0.0:
-            t_abs = sim_min + t_rel
-            past_exc = sum(
-                alpha * math.exp(-beta * (t_abs - ts))
-                for ts in valid
-                if ts <= t_abs
-            )
-            lam = max(0.0, mu + past_exc)
-        else:
-            lam = max(0.0, lambda_inf + transient_coeff * math.exp(-decay_rate * t_rel))
+    for t_rel, lam in raw_points:
+        pt_p50: Optional[float] = None
+        pt_p90: Optional[float] = None
+        if t_rel >= 0.0 and p50_rate is not None:
+            shape = (lam / future_mean) if future_mean > 1e-6 else 1.0
+            shape = max(0.65, min(1.45, shape))
+            pt_p50 = round(max(0.0, p50_rate * shape), 4)
+            if p90_rate is not None:
+                pt_p90 = round(max(pt_p50, p90_rate * shape), 4)
         points.append(
-            EngineTraceIntensityPoint(t_min=round(t_rel, 1), lambda_=round(lam, 4))
+            EngineTraceIntensityPoint(
+                t_min=t_rel,
+                lambda_=lam,
+                ml_p50=pt_p50,
+                ml_p90=pt_p90,
+            )
         )
     return points
 
@@ -1207,6 +1406,9 @@ def _build_engine_trace_payload(
     twin_max_speed_rain: float,
     twin_max_consec_work: float,
     twin_rain_batch_sizes: Sequence[int],
+    demand_model: Optional[Any] = None,
+    weather_by_store: Optional[Dict[int, Dict[str, Any]]] = None,
+    weather_source: str = "offline_fallback",
 ) -> EngineTraceResponse:
     """Assemble the full read-only EngineTraceResponse from a snapshot copy."""
     t_total_0 = time.perf_counter()
@@ -1554,6 +1756,8 @@ def _build_engine_trace_payload(
             "store_id": int(s.store_id),
             "code": str(s.code or f"DS-{s.store_id + 1}"),
             "name": str(s.name),
+            "lat": float(s.lat),
+            "lon": float(s.lon),
             "active_pickers": int(s.active_pickers),
             "queue_count": int(s.queue_count),
             "picking_count": int(s.picking_count),
@@ -1562,6 +1766,7 @@ def _build_engine_trace_payload(
         }
         for s in working_snap.stores
     ]
+    hawkes_params_by_store = _safe_hawkes_params_by_store(demand_model)
     recent_arrivals_by_store: Dict[int, List[float]] = {}
     for order in list(snap.active_orders) + list(completed_tail) + list(cancelled_tail):
         placed = float(order.placed_min)
@@ -1579,6 +1784,10 @@ def _build_engine_trace_payload(
         sim_min=working_snap.sim_min,
         horizon_min=30.0,
         picker_throughput_per_hr=24.0,
+        hawkes_params_by_store=hawkes_params_by_store or None,
+        demand_model=demand_model,
+        weather_by_store=weather_by_store or None,
+        is_raining=bool(params.is_raining),
     )
     hawkes_stores: List[EngineTraceHawkesStore] = []
     for adv in raw_advisories:
@@ -1589,10 +1798,15 @@ def _build_engine_trace_payload(
             if st is not None
             else 0.0
         )
+        hp = hawkes_params_by_store.get(sid, {})
         curve = _compute_hawkes_intensity_curve(
             recent_arrivals_by_store.get(sid, ()),
             sim_min=working_snap.sim_min,
             backlog_orders=backlog,
+            alpha=float(hp.get("alpha", _HAWKES_ALPHA)),
+            beta=float(hp.get("beta", _HAWKES_BETA)),
+            ml_p50_orders_30m=adv.ml_p50_orders_30m,
+            ml_p90_orders_30m=adv.ml_p90_orders_30m,
         )
         hawkes_stores.append(
             EngineTraceHawkesStore(
@@ -1607,10 +1821,32 @@ def _build_engine_trace_payload(
                 urgency=str(adv.urgency),
                 advisory=str(adv.advisory),
                 intensity_curve=curve,
+                ml_p50_orders_30m=adv.ml_p50_orders_30m,
+                ml_p90_orders_30m=adv.ml_p90_orders_30m,
+                surge_probability=adv.surge_probability,
+                ml_model_loaded=bool(adv.ml_model_loaded),
+                weather_rain_prob_30m=adv.weather_rain_prob_30m,
+                hawkes_mle_alpha=adv.hawkes_mle_alpha,
+                hawkes_mle_beta=adv.hawkes_mle_beta,
+                top_features=list(adv.top_features),
             )
         )
 
     h3_cells = _build_h3_cells(working_snap, active_orders)
+    repositioner = H3DemandRepositioner(demand_model=demand_model)
+    repositioner.record_arrivals(
+        list(active_orders) + list(completed_tail[-40:]),
+        working_snap.sim_min,
+    )
+    avg_rain_prob = _avg_rain_prob(weather_by_store or {})
+    raw_h3_forecast = repositioner.forecast_h3_30m_cells(
+        working_snap.sim_min,
+        stores=working_snap.stores,
+        is_raining=bool(params.is_raining),
+        rain_prob_30m=avg_rain_prob,
+    )
+    h3_forecast_cells = [EngineTraceH3Cell.model_validate(c) for c in raw_h3_forecast]
+    ml_demand_metrics = _build_ml_demand_metrics(demand_model, weather_source)
 
     # Synthesize chronological decision events (newest first, up to 24)
     events: List[EngineTraceEvent] = []
@@ -1893,6 +2129,8 @@ def _build_engine_trace_payload(
         safety_gauges=safety_gauges,
         hawkes_stores=hawkes_stores,
         h3_cells=h3_cells,
+        h3_forecast_cells=h3_forecast_cells,
+        ml_demand_metrics=ml_demand_metrics,
         events=events,
     )
 
@@ -1959,6 +2197,15 @@ async def get_engine_trace(
                 getattr(session, "last_solver_latency_ms", 0.0) or 0.0
             )
 
+    demand_model = _get_demand_model()
+    weather_store_list = [
+        {"store_id": int(s.store_id), "lat": float(s.lat), "lon": float(s.lon)}
+        for s in snap.stores
+    ]
+    weather_by_store, weather_source = await asyncio.to_thread(
+        _safe_get_weather_by_store, weather_store_list, True
+    )
+
     return _build_engine_trace_payload(
         session_id=session.session_id,
         tenant_id=tenant_ctx.tenant_id,
@@ -1974,5 +2221,8 @@ async def get_engine_trace(
         twin_max_speed_rain=twin_max_speed_rain,
         twin_max_consec_work=twin_max_consec_work,
         twin_rain_batch_sizes=twin_rain_batch_sizes,
+        demand_model=demand_model,
+        weather_by_store=weather_by_store,
+        weather_source=weather_source,
     )
 

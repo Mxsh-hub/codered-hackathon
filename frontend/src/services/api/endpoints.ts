@@ -11,6 +11,7 @@ import type {
   CreateSessionInput,
   DarkStoreDbItem,
   DbHealthStatus,
+  DemandTrainResponse,
   DisruptionToggleInput,
   DisruptionToggleResult,
   EconomicsPnlSummary,
@@ -543,6 +544,27 @@ export const pulseApi = {
       timeoutMs: env.benchmarkTimeoutMs,
       signal,
     });
+  },
+
+  trainDemandModel(
+    input: { file?: File; preset_id?: string },
+    signal?: AbortSignal,
+  ): Promise<DemandTrainResponse> {
+    const fd = new FormData();
+    if (input.file) {
+      fd.append("file", input.file);
+    }
+    if (input.preset_id) {
+      fd.append("preset_id", input.preset_id);
+    }
+    return requestMultipartJson<DemandTrainResponse>(
+      "/api/v1/replay/train-demand",
+      fd,
+      {
+        timeoutMs: env.benchmarkTimeoutMs,
+        signal,
+      },
+    );
   },
 
   listReplayJobs(signal?: AbortSignal): Promise<ReplayJobResponse[]> {

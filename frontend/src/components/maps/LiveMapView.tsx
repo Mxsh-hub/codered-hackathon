@@ -7,6 +7,7 @@ import { useReducedMotion } from "@/hooks/useReducedMotion";
 import {
   ArrowLeft,
   ChevronRight,
+  Clock,
   Cpu,
   Hexagon,
   Layers,
@@ -17,11 +18,13 @@ import {
   PanelRightOpen,
   Plus,
   RotateCcw,
+  TrendingUp,
   Waypoints,
 } from "lucide-react";
 import { NetworkSummary } from "./NetworkSummary";
 import { TELEMETRY_TONE_BADGE } from "@/constants";
 import { cn } from "@/lib";
+import { pulseApi } from "@/services/api";
 import {
   buildStoreInventoryRows,
   deriveOrderDelayInfo,
@@ -29,9 +32,10 @@ import {
   resolveLocalityForPos,
 } from "@/services/simulation/operationalAdapter";
 import { LOCALITY_FILTERS } from "@/services/simulation/scenarios";
-import type { SelectedMapEntity } from "@/types";
+import { buildLocalEngineTrace } from "@/services/xray/localEngineTrace";
 import { usePulseOps } from "@/stores/PulseOpsContext";
 import { BengaluruCity3D, type CameraPresetId } from "@/three/BengaluruCity3D";
+import type { EngineTraceResponse, SelectedMapEntity } from "@/types";
 
 const StreetMapCanvas = dynamic(() => import("./StreetMapCanvas"), {
   ssr: false,
@@ -54,6 +58,8 @@ export function LiveMapView({ street = false, notifications }: { street?: boolea
     incidents,
     activeObstacles,
     settings,
+    connectionMode,
+    rawRegime,
   } = usePulseOps();
 
   const [viewMode, setViewMode] = useState<"3D" | "2D">(
@@ -78,6 +84,8 @@ export function LiveMapView({ street = false, notifications }: { street?: boolea
   const [showLabels, setShowLabels] = useState(settings.showMapLabels);
   const [showBatchArcs, setShowBatchArcs] = useState(true);
   const [showH3Heatmap, setShowH3Heatmap] = useState(false);
+  const [forecastHorizonMin, setForecastHorizonMin] = useState<number>(0);
+  const [traceData, setTraceData] = useState<EngineTraceResponse | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -96,10 +104,91 @@ export function LiveMapView({ street = false, notifications }: { street?: boolea
 
   const wrapperRef = useRef<HTMLDivElement>(null);
   const inspectorRef = useRef<HTMLElement>(null);
+  const rawRegimeRef = useRef(rawRegime);
+  rawRegimeRef.current = rawRegime;
+  const activeObstaclesRef = useRef(activeObstacles);
+  activeObstaclesRef.current = activeObstacles;
+
   const prefersReducedMotion = useReducedMotion();
   const shouldReduceMotion = Boolean(
     prefersReducedMotion || settings.reducedMotion,
   );
+
+  // Fetch ML H3 forecast + engine trace while H3 heatmap or +15m/+30m forecast is active
+  const traceActive = showH3Heatmap || forecastHorizonMin > 0;
+  useEffect(() => {
+    if (!traceActive) return;
+
+    let cancelled = false;
+    let inFlightController: AbortController | null = null;
+
+    const loadTrace = async () => {
+      inFlightController?.abort();
+      const controller = new AbortController();
+      inFlightController = controller;
+
+      if (connectionMode === "backend" && sessionId) {
+        try {
+          const res = await pulseApi.getEngineTrace(
+            sessionId,
+            controller.signal,
+          );
+          if (!cancelled) setTraceData(res);
+          return;
+        } catch {
+          if (controller.signal.aborted || cancelled) return;
+        }
+      }
+
+      if (!cancelled) {
+        setTraceData(
+          buildLocalEngineTrace({
+            snapshot: snapshotRef.current,
+            sessionId,
+            rawRegime: rawRegimeRef.current,
+            activeObstacles: activeObstaclesRef.current,
+          }),
+        );
+      }
+    };
+
+    void loadTrace();
+    const intervalId = window.setInterval(() => {
+      void loadTrace();
+    }, 8_000);
+
+    return () => {
+      cancelled = true;
+      inFlightController?.abort();
+      window.clearInterval(intervalId);
+    };
+  }, [traceActive, connectionMode, sessionId, snapshotRef]);
+
+  const applyForecastHorizon = (minutes: number) => {
+    const clamped = Math.max(0, Math.min(30, Math.round(minutes)));
+    setForecastHorizonMin(clamped);
+    if (clamped > 0 && !showH3Heatmap) {
+      setShowH3Heatmap(true);
+    }
+  };
+
+  const toggleH3Heatmap = () => {
+    setShowH3Heatmap((prev) => {
+      const next = !prev;
+      if (!next) setForecastHorizonMin(0);
+      return next;
+    });
+  };
+
+  const topSurgeStore = useMemo(() => {
+    const stores = traceData?.hawkes_stores;
+    if (!stores || stores.length === 0) return null;
+    return [...stores].sort(
+      (a, b) =>
+        (b.ml_p90_orders_30m ?? b.expected_orders_30m) -
+        (a.ml_p90_orders_30m ?? a.expected_orders_30m),
+    )[0];
+  }, [traceData]);
 
   useEffect(() => {
     const onFsChange = () => {
@@ -488,42 +577,150 @@ export function LiveMapView({ street = false, notifications }: { street?: boolea
               selectedEntity={selectedMapEntity}
               onSelectEntity={selectEntity}
               {...layers}
+              showBatchArcs={showBatchArcs}
+              showH3Heatmap={showH3Heatmap}
+              h3OverlayCells={traceData?.h3_cells}
+              h3ForecastCells={traceData?.h3_forecast_cells}
+              forecastHorizonMin={forecastHorizonMin}
               filterLocality={selectedLocality}
               reducedMotion={settings.reducedMotion}
               interactive
             />
           )}
 
-          {/* Compact X-Ray Overlay Toggle Chips */}
-          <div className="absolute top-3 right-3 z-20 flex flex-nowrap items-center gap-1.5 rounded-[10px] border border-rule-dark bg-panel-dark/92 p-1 shadow-[0_4px_12px_rgba(25,44,38,0.08)] backdrop-blur-sm">
-            <button
-              type="button"
-              onClick={() => setShowBatchArcs((v) => !v)}
-              aria-pressed={showBatchArcs}
-              className={cn(
-                "inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-[7px] border px-2.5 text-[11.5px] font-semibold transition-colors",
-                showBatchArcs
-                  ? "border-[#e9bacb] bg-[#f4e1e8] text-[#772748]"
-                  : "border-transparent bg-track-dark text-soft-dark hover:text-surface",
+          {/* Compact X-Ray Overlay & ML +30m Forecast Slider */}
+          <div className="absolute top-3 right-3 z-20 flex max-w-[calc(100%-24px)] flex-col items-end gap-1.5">
+            <div className="flex flex-wrap items-center justify-end gap-1.5 rounded-[11px] border border-rule-dark bg-panel-dark/94 p-1 shadow-[0_6px_18px_rgba(25,44,38,0.1)] backdrop-blur-sm">
+              <button
+                type="button"
+                onClick={() => setShowBatchArcs((v) => !v)}
+                aria-pressed={showBatchArcs}
+                className={cn(
+                  "inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-[7px] border px-2.5 text-[11.5px] font-semibold transition-colors",
+                  showBatchArcs
+                    ? "border-[#e9bacb] bg-[#f4e1e8] text-[#772748]"
+                    : "border-transparent bg-track-dark text-soft-dark hover:text-surface",
+                )}
+              >
+                <Waypoints className="h-3.5 w-3.5" />
+                {street ? "Batch routes" : "Batch arcs"}
+              </button>
+              <button
+                type="button"
+                onClick={toggleH3Heatmap}
+                aria-pressed={showH3Heatmap}
+                className={cn(
+                  "inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-[7px] border px-2.5 text-[11.5px] font-semibold transition-colors",
+                  showH3Heatmap
+                    ? "border-forest bg-forest text-sidebar-ink"
+                    : "border-transparent bg-track-dark text-soft-dark hover:text-surface",
+                )}
+              >
+                <Hexagon className="h-3.5 w-3.5" />
+                H3 heatmap
+              </button>
+
+              <span
+                aria-hidden="true"
+                className="mx-0.5 hidden h-5 w-px bg-rule-dark sm:inline-block"
+              />
+
+              {/* Now <-> ML +30m Forecast Horizon Control */}
+              <div
+                role="group"
+                aria-label="ML demand forecast horizon"
+                className="inline-flex h-7 items-center gap-1 rounded-[8px] border border-rule-dark bg-track-dark/95 px-1"
+              >
+                <Clock className="ml-1 hidden h-3 w-3 shrink-0 text-teal-text sm:block" />
+                {([0, 15, 30] as const).map((horizon) => {
+                  const active = forecastHorizonMin === horizon;
+                  return (
+                    <button
+                      key={horizon}
+                      type="button"
+                      onClick={() => applyForecastHorizon(horizon)}
+                      aria-pressed={active}
+                      className={cn(
+                        "h-5.5 whitespace-nowrap rounded-[6px] px-2 text-[11px] font-semibold tabular-nums transition-all",
+                        active
+                          ? horizon === 0
+                            ? "bg-forest text-sidebar-ink"
+                            : "bg-pulse text-ink shadow-[0_1px_4px_rgba(229,173,72,0.35)]"
+                          : "text-soft-dark hover:bg-panel-dark hover:text-surface",
+                      )}
+                    >
+                      {horizon === 0 ? "Now" : `+${horizon}m`}
+                    </button>
+                  );
+                })}
+                <div className="hidden items-center gap-1.5 pl-1 pr-1.5 md:flex">
+                  <input
+                    type="range"
+                    min={0}
+                    max={30}
+                    step={5}
+                    value={forecastHorizonMin}
+                    onChange={(e) =>
+                      applyForecastHorizon(Number(e.target.value))
+                    }
+                    aria-label="Forecast horizon in minutes"
+                    className="h-1.5 w-16 cursor-pointer appearance-none rounded-full bg-rule-dark accent-[#e5ad48]"
+                  />
+                  <span className="w-8 text-right font-mono text-[10.5px] font-semibold tabular-nums text-surface">
+                    {forecastHorizonMin === 0 ? "LIVE" : `+${forecastHorizonMin}m`}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <AnimatePresence initial={false}>
+              {forecastHorizonMin > 0 && (
+                <motion.div
+                  key="ml-forecast-pill"
+                  initial={
+                    shouldReduceMotion ? { opacity: 1 } : { opacity: 0, y: -4 }
+                  }
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={
+                    shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: -4 }
+                  }
+                  transition={{
+                    duration: shouldReduceMotion ? 0 : 0.18,
+                    ease: [0.22, 1, 0.36, 1],
+                  }}
+                  className="pointer-events-none flex flex-wrap items-center gap-2 rounded-full border border-pulse/55 bg-forest/95 px-3 py-1 text-[11px] font-medium text-sidebar-ink shadow-[0_6px_18px_rgba(25,44,38,0.22)] backdrop-blur-sm"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <span
+                      className={cn(
+                        "h-1.5 w-1.5 rounded-full bg-pulse",
+                        !shouldReduceMotion && "animate-pulse",
+                      )}
+                    />
+                    <TrendingUp className="h-3 w-3 text-pulse" />
+                    <span className="font-semibold text-[#faf9f4]">
+                      LightGBM Tweedie + P90 ONNX · +{forecastHorizonMin}m surge
+                      preview
+                    </span>
+                  </span>
+                  {topSurgeStore && (
+                    <span className="rounded-full bg-panel-dark/14 px-2 py-0.5 font-mono text-[10px] tabular-nums text-mint">
+                      Peak {topSurgeStore.store_code} · P90{" "}
+                      {(
+                        topSurgeStore.ml_p90_orders_30m ??
+                        topSurgeStore.expected_orders_30m
+                      ).toFixed(1)}{" "}
+                      ord/30m
+                    </span>
+                  )}
+                  <span className="font-mono text-[10px] text-mint/85">
+                    {traceData?.ml_demand_metrics?.loaded
+                      ? `ONNX live${typeof traceData.ml_demand_metrics.inference_ms === "number" ? ` · ${traceData.ml_demand_metrics.inference_ms.toFixed(1)}ms` : ""}`
+                      : "twin preview"}
+                  </span>
+                </motion.div>
               )}
-            >
-              <Waypoints className="h-3.5 w-3.5" />
-              {street ? "Batch routes" : "Batch arcs"}
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowH3Heatmap((v) => !v)}
-              aria-pressed={showH3Heatmap}
-              className={cn(
-                "inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-[7px] border px-2.5 text-[11.5px] font-semibold transition-colors",
-                showH3Heatmap
-                  ? "border-forest bg-forest text-sidebar-ink"
-                  : "border-transparent bg-track-dark text-soft-dark hover:text-surface",
-              )}
-            >
-              <Hexagon className="h-3.5 w-3.5" />
-              H3 heatmap
-            </button>
+            </AnimatePresence>
           </div>
 
           </div>
@@ -566,14 +763,24 @@ export function LiveMapView({ street = false, notifications }: { street?: boolea
               <>
                 <span className="inline-flex items-center gap-1.5">
                   <i
-                    className="h-2.5 w-2.5 rounded-[2px] border border-[#5a9d82]"
+                    className="h-2.5 w-3 rounded-[2px] border border-[#5a9d82]"
                     style={{
                       background:
-                        "linear-gradient(135deg, #5a9d82 0%, #e5ad48 100%)",
+                        forecastHorizonMin > 0
+                          ? "linear-gradient(135deg, #5a9d82 0%, #e5ad48 56%, #bf6852 100%)"
+                          : "linear-gradient(135deg, #5a9d82 0%, #e5ad48 100%)",
                     }}
                   />
-                  H3 demand
+                  {forecastHorizonMin > 0
+                    ? `ML +${forecastHorizonMin}m surge`
+                    : "H3 demand"}
                 </span>
+                {forecastHorizonMin > 0 && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-soft-dark">
+                    <i className="h-2.5 w-1.5 rounded-[1px] bg-gradient-to-t from-[#5a9d82] via-[#e5ad48] to-[#bf6852]" />
+                    Height = intensity
+                  </span>
+                )}
                 <span className="inline-flex items-center gap-1.5">
                   <i className="h-2.5 w-2.5 rounded-[2px] border border-[#2d5e67] bg-[#477d85]" />
                   Waterlog

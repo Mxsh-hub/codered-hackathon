@@ -1,0 +1,78 @@
+{
+  "model_name": "lightgbm-tweedie-p90-onnx",
+  "horizon_min": 30.0,
+  "bin_min": 15.0,
+  "days_simulated": 21,
+  "seed": 2026,
+  "dataset_rows": 38360,
+  "stores_count": 5,
+  "h3_cells_count": 20,
+  "split_strategy": "strict_walk_forward_60_20_20",
+  "split_counts": {
+    "train": 23020,
+    "calib": 7660,
+    "test": 7680
+  },
+  "metrics": {
+    "lightgbm_tweedie": {
+      "mae": 1.8603,
+      "wape_pct": 53.26,
+      "tweedie_deviance": 1.5772,
+      "p90_coverage_pct": 89.24
+    },
+    "naive_seasonal": {
+      "mae": 2.6516,
+      "wape_pct": 75.92,
+      "tweedie_deviance": 123.394,
+      "p90_coverage_pct": null
+    },
+    "ewma": {
+      "mae": 2.5072,
+      "wape_pct": 71.78,
+      "tweedie_deviance": 34.9007,
+      "p90_coverage_pct": null
+    },
+    "fixed_hawkes": {
+      "mae": 2.5432,
+      "wape_pct": 72.81,
+      "tweedie_deviance": 2.0648,
+      "p90_coverage_pct": null
+    }
+  },
+  "top_features": [
+    {
+      "name": "hawkes_lambda_now",
+      "label": "Hawkes \u03bb(t) excitation",
+      "importance_pct": 58.83
+    },
+    {
+      "name": "cos_hour",
+      "label": "Diurnal hour cycle (cos)",
+      "importance_pct": 10.58
+    },
+    {
+      "name": "sin_hour",
+      "label": "Diurnal hour cycle (sin)",
+      "importance_pct": 8.56
+    },
+    {
+      "name": "rain_forecast_next_30m",
+      "label": "Rain forecast (30m)",
+      "importance_pct": 3.79
+    },
+    {
+      "name": "orders_last_60m",
+      "label": "60-min rolling baseline",
+      "importance_pct": 3.48
+    }
+  ],
+  "hawkes_mle_summary": {
+    "avg_mu": 0.0685,
+    "avg_alpha": 0.0602,
+    "avg_beta": 0.0725,
+    "stores_fitted": 5
+  },
+  "onnx_total_size_kb": 452.58,
+  "single_row_mean_ms": 0.056,
+  "single_row_p99_ms": 0.0968
+}

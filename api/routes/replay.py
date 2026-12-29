@@ -20,6 +20,9 @@ from api.routes.economics import (
     resolve_effective_cost_config,
 )
 from api.schemas import (
+    DemandBaselineMetrics,
+    DemandFeatureDriver,
+    DemandTrainResponse,
     ReplayCompactReportResponse,
     ReplayJobResponse,
     ReplayPresetResponse,
@@ -663,4 +666,155 @@ async def download_replay_report(
         io.BytesIO(json_bytes),
         media_type="application/json",
         headers={"Content-Disposition": f'attachment; filename="{safe_name}.json"'},
+    )
+
+
+def _normalize_demand_train_response(
+    raw: Any,
+    *,
+    tenant_id: str,
+    source_name: str,
+    preset_id: Optional[str],
+) -> DemandTrainResponse:
+    """Normalize train_demand_from_csv_bytes output into DemandTrainResponse."""
+    if hasattr(raw, "model_dump"):
+        data: Dict[str, Any] = raw.model_dump()
+    elif isinstance(raw, dict):
+        data = dict(raw)
+    else:
+        raise ValueError("Unexpected response format from demand trainer.")
+
+    metrics_dict: Dict[str, DemandBaselineMetrics] = {}
+    baselines: List[DemandBaselineMetrics] = []
+    raw_metrics = data.get("metrics")
+    if isinstance(raw_metrics, dict):
+        for name, entry in raw_metrics.items():
+            if isinstance(entry, dict):
+                payload = dict(entry)
+                payload.setdefault("model_name", str(name))
+                model_obj = DemandBaselineMetrics.model_validate(payload)
+                metrics_dict[str(name)] = model_obj
+                baselines.append(model_obj)
+
+    top_features: List[DemandFeatureDriver] = []
+    raw_features = data.get("top_features")
+    if isinstance(raw_features, list):
+        for entry in raw_features:
+            if isinstance(entry, dict):
+                payload = dict(entry)
+                payload.setdefault("name", str(payload.get("feature") or "unknown"))
+                payload.setdefault("label", str(payload["name"]))
+                if "importance_pct" not in payload and "importance" in payload:
+                    payload["importance_pct"] = float(payload["importance"])
+                top_features.append(DemandFeatureDriver.model_validate(payload))
+
+    return DemandTrainResponse(
+        status=str(data.get("status") or "trained"),
+        tenant_id=str(data.get("tenant_id") or tenant_id),
+        source_name=str(data.get("source_name") or source_name),
+        preset_id=preset_id,
+        rows_used=int(data.get("rows_used", data.get("rows_loaded", 0)) or 0),
+        buckets_built=int(data.get("buckets_built", 0) or 0),
+        train_ms=float(data.get("train_ms", 0.0) or 0.0),
+        onnx_size_kb=float(data.get("onnx_size_kb", 0.0) or 0.0),
+        model_name=str(data.get("model_name") or "lightgbm-tweedie-p90-onnx"),
+        metrics=metrics_dict,
+        baselines=baselines,
+        top_features=top_features,
+        hawkes_mle_summary=(
+            dict(data["hawkes_mle_summary"])
+            if isinstance(data.get("hawkes_mle_summary"), dict)
+            else {}
+        ),
+        notes=[str(n) for n in (data.get("notes") or [])],
+        cost_per_order_inr=str(
+            data.get("cost_per_order_inr") or "₹0.006–₹0.033/order (ML + server)"
+        ),
+    )
+
+
+@router.post("/train-demand", response_model=DemandTrainResponse)
+async def train_demand_model(
+    file: Optional[UploadFile] = File(default=None),
+    preset_id: Optional[str] = Form(default=None),
+    tenant_ctx: TenantContext = Depends(get_tenant_context),
+) -> DemandTrainResponse:
+    """Train the CPU-only LightGBM+ONNX demand model from CSV upload or preset_id."""
+    cleaned_preset = preset_id.strip() if isinstance(preset_id, str) and preset_id.strip() else None
+
+    raw_bytes: bytes
+    source_name: str
+    resolved_preset_id: Optional[str] = None
+    if file is not None and (file.filename or ""):
+        source_name = file.filename or "demand_upload.csv"
+        raw_bytes = await file.read()
+        if not raw_bytes:
+            raise HTTPException(status_code=400, detail="Uploaded CSV file is empty.")
+        if len(raw_bytes) > _MAX_UPLOAD_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Uploaded file exceeds {_MAX_UPLOAD_BYTES // (1024 * 1024)} MiB limit.",
+            )
+    elif file is not None:
+        raw_bytes = await file.read()
+        if raw_bytes:
+            if len(raw_bytes) > _MAX_UPLOAD_BYTES:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"Uploaded file exceeds {_MAX_UPLOAD_BYTES // (1024 * 1024)} MiB limit.",
+                )
+            source_name = "demand_upload.csv"
+        elif cleaned_preset is not None:
+            try:
+                raw_bytes, source_name = load_preset_bytes(cleaned_preset)
+            except FileNotFoundError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            resolved_preset_id = cleaned_preset
+        else:
+            raise HTTPException(
+                status_code=400,
+                detail="Provide either a non-empty CSV file upload or a valid preset_id.",
+            )
+    elif cleaned_preset is not None:
+        try:
+            raw_bytes, source_name = load_preset_bytes(cleaned_preset)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        resolved_preset_id = cleaned_preset
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail="Provide either a CSV file upload or preset_id form field.",
+        )
+
+    try:
+        from engine.demand.train_demand_lgbm import train_demand_from_csv_bytes
+    except ImportError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Demand ML training engine is unavailable: {exc}",
+        ) from exc
+
+    try:
+        result = await asyncio.to_thread(
+            train_demand_from_csv_bytes,
+            raw_bytes,
+            source_name=source_name,
+            tenant_id=tenant_ctx.tenant_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    try:
+        from api.routes.ops import reset_demand_model_cache
+
+        reset_demand_model_cache()
+    except Exception:
+        pass
+
+    return _normalize_demand_train_response(
+        result,
+        tenant_id=tenant_ctx.tenant_id,
+        source_name=source_name,
+        preset_id=resolved_preset_id,
     )

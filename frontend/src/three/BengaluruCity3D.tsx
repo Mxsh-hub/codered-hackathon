@@ -60,6 +60,8 @@ interface BengaluruCity3DProps {
   showBatchArcs?: boolean;
   showH3Heatmap?: boolean;
   h3OverlayCells?: H3OverlayCell[];
+  h3ForecastCells?: H3OverlayCell[];
+  forecastHorizonMin?: number;
   filterLocality?: string;
   reducedMotion?: boolean;
   interactive?: boolean;
@@ -159,9 +161,15 @@ const RAIN_PARTICLE_COUNT = 800;
 const _hexLow = new THREE.Color(0x5a9d82);
 const _hexMid = new THREE.Color(0xb8be5c);
 const _hexHigh = new THREE.Color(0xe5ad48);
+const _hexFcLow = new THREE.Color(0x5a9d82);
+const _hexFcMid = new THREE.Color(0xc8be5d);
+const _hexFcHigh = new THREE.Color(0xe5ad48);
+const _hexFcPeak = new THREE.Color(0xbf6852);
 const _hexWaterLow = new THREE.Color(0x477d85);
 const _hexWaterHigh = new THREE.Color(0x2d5e67);
 const _hexGridlock = new THREE.Color(0xbf6852);
+const _tmpColorA = new THREE.Color();
+const _tmpColorB = new THREE.Color();
 
 interface BatchArcRingAnim {
   mesh: THREE.Mesh;
@@ -174,8 +182,10 @@ interface H3TileAnim {
   mesh: THREE.Mesh;
   mat: THREE.MeshBasicMaterial;
   edgeMat: THREE.LineBasicMaterial;
-  baseOpacity: number;
-  baseEdgeOpacity: number;
+  nowIntensity: number;
+  fcIntensity: number;
+  nowKind: H3OverlayCell["kind"];
+  fcKind: H3OverlayCell["kind"];
   phase: number;
 }
 
@@ -221,6 +231,94 @@ function computeH3Color(
   }
 }
 
+function computeH3ForecastColor(
+  kind: H3OverlayCell["kind"],
+  intensity: number,
+  out: THREE.Color,
+) {
+  const t = THREE.MathUtils.clamp(intensity, 0, 1);
+  if (kind === "waterlog") {
+    out.copy(_hexWaterLow).lerp(_hexWaterHigh, t * 0.72);
+    return;
+  }
+  if (kind === "gridlock") {
+    out.copy(_hexGridlock);
+    return;
+  }
+  if (t <= 0.42) {
+    out.copy(_hexFcLow).lerp(_hexFcMid, t / 0.42);
+  } else if (t <= 0.72) {
+    out.copy(_hexFcMid).lerp(_hexFcHigh, (t - 0.42) / 0.3);
+  } else {
+    out.copy(_hexFcHigh).lerp(_hexFcPeak, (t - 0.72) / 0.28);
+  }
+}
+
+function deriveFallbackForecastH3Cells(
+  snap: PolicySnapshot,
+  nowCells: H3OverlayCell[],
+  showDisruptions: boolean,
+): H3OverlayCell[] {
+  const byKey = new Map<string, H3OverlayCell>();
+  for (const c of nowCells) {
+    let lift = 0.08;
+    let kind: H3OverlayCell["kind"] = c.kind;
+    for (const st of snap.stores) {
+      const dist = Math.hypot(st.pos.x - c.x_km, st.pos.z - c.z_km);
+      if (dist <= 1.25) {
+        const boost =
+          st.id === 0 ? 0.52 : st.id === 1 ? 0.46 : st.id === 4 ? 0.34 : 0.2;
+        lift = Math.max(lift, (1 - dist / 1.35) * boost);
+        if (showDisruptions && snap.isRaining && (st.id === 4 || st.id === 1) && dist < 0.75) {
+          kind = "waterlog";
+        } else if (showDisruptions && st.stockoutActive && dist < 0.7) {
+          kind = "gridlock";
+        }
+      }
+    }
+    byKey.set(c.h3_cell, {
+      ...c,
+      intensity: THREE.MathUtils.clamp(c.intensity + lift, 0.22, 0.98),
+      kind,
+    });
+  }
+
+  // Ensure visible forecast columns around Koramangala (DS-1) and HSR Layout (DS-2)
+  const bloomOffsets: Array<[number, number, number]> = [
+    [0, 0, 0.92],
+    [0.5, 0, 0.76],
+    [-0.5, 0, 0.74],
+    [0, 0.5, 0.72],
+    [0, -0.5, 0.68],
+  ];
+  for (const st of snap.stores) {
+    if (st.id !== 0 && st.id !== 1) continue;
+    for (let i = 0; i < bloomOffsets.length; i++) {
+      const [dx, dz, peak] = bloomOffsets[i];
+      const cx = Math.round((st.pos.x + dx) * 2) / 2;
+      const cz = Math.round((st.pos.z + dz) * 2) / 2;
+      const key = `fc-${st.id}-${i}`;
+      let exists = false;
+      byKey.forEach((cell) => {
+        if (Math.hypot(cell.x_km - cx, cell.z_km - cz) < 0.28) {
+          cell.intensity = Math.max(cell.intensity, peak);
+          exists = true;
+        }
+      });
+      if (!exists) {
+        byKey.set(key, {
+          h3_cell: key,
+          x_km: cx,
+          z_km: cz,
+          intensity: peak,
+          speed_mult: 0.74,
+          kind: "demand",
+        });
+      }
+    }
+  }
+  return Array.from(byKey.values());
+}
 interface LabelScreenPos {
   id: number;
   code: string;
@@ -382,6 +480,8 @@ export function BengaluruCity3D({
   showBatchArcs = false,
   showH3Heatmap = false,
   h3OverlayCells,
+  h3ForecastCells,
+  forecastHorizonMin = 0,
   filterLocality = "All locations",
   reducedMotion = false,
   interactive = true,
@@ -410,6 +510,8 @@ export function BengaluruCity3D({
     showBatchArcs,
     showH3Heatmap,
     h3OverlayCells,
+    h3ForecastCells,
+    forecastHorizonMin,
     filterLocality,
     reducedMotion,
     selectedEntity,
@@ -426,6 +528,8 @@ export function BengaluruCity3D({
     showBatchArcs,
     showH3Heatmap,
     h3OverlayCells,
+    h3ForecastCells,
+    forecastHorizonMin,
     filterLocality,
     reducedMotion,
     selectedEntity,
@@ -966,6 +1070,7 @@ export function BengaluruCity3D({
       snap: PolicySnapshot,
       p: typeof propsRef.current,
       elapsedSec: number,
+      blend: number,
     ) => {
       if (!p.showH3Heatmap) {
         if (lastH3Sig !== "off") {
@@ -978,72 +1083,150 @@ export function BengaluruCity3D({
       }
 
       h3Group.visible = true;
-      const provided = p.h3OverlayCells;
-      const useProvided = Array.isArray(provided) && provided.length > 0;
-      const fallbackBucket = Math.floor(elapsedSec / 1.25);
+      const providedNow = p.h3OverlayCells;
+      const providedFc = p.h3ForecastCells;
+      const useProvidedNow =
+        Array.isArray(providedNow) && providedNow.length > 0;
+      const useProvidedFc =
+        Array.isArray(providedFc) && providedFc.length > 0;
+      const fallbackBucket = Math.floor(elapsedSec / 1.5);
 
-      let sig: string;
-      if (useProvided) {
-        sig =
-          "ext|" +
-          provided
+      const nowSig = useProvidedNow
+        ? "ext|" +
+          providedNow
             .map(
               (c) =>
                 `${c.h3_cell}:${c.kind}:${Math.round(c.intensity * 100)}`,
             )
-            .join(",");
-      } else {
-        sig = `drv|${snap.isRaining ? 1 : 0}|${snap.stockoutStoreId ?? "n"}|${p.showDisruptions ? 1 : 0}|${fallbackBucket}`;
-      }
+            .join(",")
+        : `drv|${snap.isRaining ? 1 : 0}|${snap.stockoutStoreId ?? "n"}|${p.showDisruptions ? 1 : 0}|${fallbackBucket}`;
+
+      const fcSig = useProvidedFc
+        ? "ext|" +
+          providedFc
+            .map(
+              (c) =>
+                `${c.h3_cell}:${c.kind}:${Math.round(c.intensity * 100)}`,
+            )
+            .join(",")
+        : `drv|${snap.isRaining ? 1 : 0}|${snap.stockoutStoreId ?? "n"}|${p.showDisruptions ? 1 : 0}|${fallbackBucket}`;
+
+      const sig = `${nowSig}||${fcSig}`;
 
       if (sig !== lastH3Sig) {
-        const cells = useProvided
-          ? provided
+        const nowCells = useProvidedNow
+          ? providedNow
           : deriveFallbackH3Cells(snap, p.showDisruptions);
+        const fcCells = useProvidedFc
+          ? providedFc
+          : deriveFallbackForecastH3Cells(snap, nowCells, p.showDisruptions);
+
+        const merged = new Map<
+          string,
+          {
+            x_km: number;
+            z_km: number;
+            nowIntensity: number;
+            fcIntensity: number;
+            nowKind: H3OverlayCell["kind"];
+            fcKind: H3OverlayCell["kind"];
+          }
+        >();
+
+        for (const c of nowCells) {
+          merged.set(c.h3_cell, {
+            x_km: c.x_km,
+            z_km: c.z_km,
+            nowIntensity: c.intensity,
+            fcIntensity: c.intensity,
+            nowKind: c.kind,
+            fcKind: c.kind,
+          });
+        }
+
+        for (const c of fcCells) {
+          const direct = merged.get(c.h3_cell);
+          if (direct) {
+            direct.fcIntensity = c.intensity;
+            direct.fcKind = c.kind;
+            continue;
+          }
+          let nearKey: string | null = null;
+          merged.forEach((existing, key) => {
+            if (
+              nearKey === null &&
+              Math.hypot(existing.x_km - c.x_km, existing.z_km - c.z_km) < 0.14
+            ) {
+              nearKey = key;
+            }
+          });
+          if (nearKey !== null) {
+            const existing = merged.get(nearKey)!;
+            existing.fcIntensity = Math.max(existing.fcIntensity, c.intensity);
+            existing.fcKind = c.kind;
+          } else {
+            merged.set(c.h3_cell, {
+              x_km: c.x_km,
+              z_km: c.z_km,
+              nowIntensity: 0,
+              fcIntensity: c.intensity,
+              nowKind: c.kind,
+              fcKind: c.kind,
+            });
+          }
+        }
+
+        const mergedList = Array.from(merged.values());
 
         disposeGroupResources(h3Group);
         h3Tiles = [];
         lastH3Sig = sig;
 
-        if (cells.length > 0) {
-          let hexRadius = 8.4;
-          if (useProvided && cells.length >= 2) {
+        if (mergedList.length > 0) {
+          let hexRadius = 7.4;
+          if (mergedList.length >= 2) {
             let minDist = Infinity;
-            for (let i = 0; i < cells.length; i++) {
-              for (let j = i + 1; j < cells.length; j++) {
+            for (let i = 0; i < mergedList.length; i++) {
+              for (let j = i + 1; j < mergedList.length; j++) {
                 const d = Math.hypot(
-                  kmToWorldX(cells[i].x_km - cells[j].x_km),
-                  kmToWorldZ(cells[i].z_km - cells[j].z_km),
+                  kmToWorldX(mergedList[i].x_km - mergedList[j].x_km),
+                  kmToWorldZ(mergedList[i].z_km - mergedList[j].z_km),
                 );
                 if (d > 1.0 && d < minDist) minDist = d;
               }
             }
             if (Number.isFinite(minDist)) {
-              hexRadius = THREE.MathUtils.clamp(minDist * 0.52, 4.6, 8.8);
+              hexRadius = THREE.MathUtils.clamp(minDist * 0.52, 4.4, 8.2);
             }
           }
 
+          // Unit-height hex prism anchored at y=0 so scale.y rises cleanly upward from city plane
           const hexGeo = new THREE.CylinderGeometry(
             hexRadius,
             hexRadius,
-            0.14,
+            1.0,
             6,
           );
+          hexGeo.translate(0, 0.5, 0);
           const edgeGeo = new THREE.EdgesGeometry(hexGeo, 25);
 
-          cells.forEach((cell, idx) => {
-            computeH3Color(cell.kind, cell.intensity, _color);
-            const baseOpacity = THREE.MathUtils.clamp(
-              0.16 + cell.intensity * 0.36,
-              0.16,
-              0.54,
+          mergedList.forEach((cell, idx) => {
+            computeH3Color(
+              cell.nowKind,
+              Math.max(0.08, cell.nowIntensity),
+              _tmpColorA,
             );
-            const baseEdgeOpacity = Math.min(0.84, baseOpacity + 0.28);
+            computeH3ForecastColor(
+              cell.fcKind,
+              Math.max(0.08, cell.fcIntensity),
+              _tmpColorB,
+            );
+            const initColor = _tmpColorA.clone().lerp(_tmpColorB, blend);
 
             const tileMat = new THREE.MeshBasicMaterial({
-              color: _color.clone(),
+              color: initColor,
               transparent: true,
-              opacity: baseOpacity,
+              opacity: 0.25,
               depthWrite: false,
               polygonOffset: true,
               polygonOffsetFactor: -1,
@@ -1052,19 +1235,18 @@ export function BengaluruCity3D({
             const tileMesh = new THREE.Mesh(hexGeo, tileMat);
             tileMesh.position.set(
               kmToWorldX(cell.x_km),
-              0.16,
+              0.14,
               kmToWorldZ(cell.z_km),
             );
             tileMesh.renderOrder = 1;
 
             const edgeMat = new THREE.LineBasicMaterial({
-              color: _color.clone(),
+              color: initColor.clone(),
               transparent: true,
-              opacity: baseEdgeOpacity,
+              opacity: 0.5,
               depthWrite: false,
             });
             const edgeLines = new THREE.LineSegments(edgeGeo, edgeMat);
-            edgeLines.position.y = 0.01;
             edgeLines.renderOrder = 2;
             tileMesh.add(edgeLines);
 
@@ -1073,8 +1255,10 @@ export function BengaluruCity3D({
               mesh: tileMesh,
               mat: tileMat,
               edgeMat,
-              baseOpacity,
-              baseEdgeOpacity,
+              nowIntensity: cell.nowIntensity,
+              fcIntensity: cell.fcIntensity,
+              nowKind: cell.nowKind,
+              fcKind: cell.fcKind,
               phase: idx * 0.43,
             });
           });
@@ -1083,17 +1267,55 @@ export function BengaluruCity3D({
 
       for (let i = 0; i < h3Tiles.length; i++) {
         const tile = h3Tiles[i];
-        if (p.reducedMotion) {
-          tile.mesh.scale.y = 1;
-          tile.mat.opacity = tile.baseOpacity;
-          tile.edgeMat.opacity = tile.baseEdgeOpacity;
-        } else {
-          const breathe = Math.sin(elapsedSec * 2.0 + tile.phase);
-          tile.mesh.scale.y = 1 + 0.22 * breathe;
-          tile.mat.opacity = tile.baseOpacity * (0.86 + 0.16 * breathe);
-          tile.edgeMat.opacity =
-            tile.baseEdgeOpacity * (0.88 + 0.14 * breathe);
+        const effIntensity = THREE.MathUtils.lerp(
+          tile.nowIntensity,
+          tile.fcIntensity,
+          blend,
+        );
+        if (effIntensity < 0.025) {
+          tile.mesh.visible = false;
+          continue;
         }
+        tile.mesh.visible = true;
+
+        computeH3Color(
+          tile.nowKind,
+          Math.max(0.08, tile.nowIntensity),
+          _tmpColorA,
+        );
+        computeH3ForecastColor(
+          tile.fcKind,
+          Math.max(0.08, tile.fcIntensity),
+          _tmpColorB,
+        );
+        tile.mat.color.copy(_tmpColorA).lerp(_tmpColorB, blend);
+        tile.edgeMat.color.copy(tile.mat.color);
+
+        const breathe = p.reducedMotion
+          ? 0
+          : Math.sin(elapsedSec * 2.0 + tile.phase);
+        const nowH = tile.nowIntensity > 0.02 ? 0.14 : 0.05;
+        const fcH = 0.45 + Math.pow(tile.fcIntensity, 1.32) * 6.4;
+        const targetH = THREE.MathUtils.lerp(nowH, fcH, blend);
+        tile.mesh.scale.y = Math.max(
+          0.05,
+          targetH * (1 + (blend > 0.05 ? 0.045 : 0.18) * breathe),
+        );
+
+        const nowOpacity =
+          tile.nowIntensity > 0.02
+            ? THREE.MathUtils.clamp(0.16 + tile.nowIntensity * 0.34, 0.14, 0.52)
+            : 0;
+        const fcOpacity = THREE.MathUtils.clamp(
+          0.22 + tile.fcIntensity * 0.42,
+          0.18,
+          0.62,
+        );
+        const baseOpacity = THREE.MathUtils.lerp(nowOpacity, fcOpacity, blend);
+        const baseEdgeOpacity = Math.min(0.92, baseOpacity + 0.3);
+
+        tile.mat.opacity = baseOpacity * (0.9 + 0.1 * breathe);
+        tile.edgeMat.opacity = baseEdgeOpacity * (0.92 + 0.08 * breathe);
       }
     };
 
@@ -1168,6 +1390,7 @@ export function BengaluruCity3D({
     let disposed = false;
     let lastTime = performance.now();
     let labelTickCounter = 0;
+    let forecastBlend = 0;
 
     function tick() {
       if (disposed) return;
@@ -1447,10 +1670,16 @@ export function BengaluruCity3D({
         riderSymbols.flush(renderer.getPixelRatio());
         destinationSymbols.flush(renderer.getPixelRatio());
 
-        // Update 3D X-Ray Overlays (Batch Arcs + H3 Heatmap)
+        // Update 3D X-Ray Overlays (Batch Arcs + H3 Heatmap / ML +30m Forecast Columns)
         const elapsedSec = now / 1000;
+        const targetBlend = p.showH3Heatmap
+          ? THREE.MathUtils.clamp((p.forecastHorizonMin ?? 0) / 30, 0, 1)
+          : 0;
+        forecastBlend = p.reducedMotion
+          ? targetBlend
+          : THREE.MathUtils.damp(forecastBlend, targetBlend, 6.5, dt);
         updateBatchArcsOverlay(snap, p, locStoreId, elapsedSec);
-        updateH3HeatmapOverlay(snap, p, elapsedSec);
+        updateH3HeatmapOverlay(snap, p, elapsedSec, forecastBlend);
 
         // Selection ring + projected HTML labels (throttled every 3 frames for zero React overhead)
         const sel = p.selectedEntity;
@@ -1509,7 +1738,7 @@ export function BengaluruCity3D({
             const nextLabels: LabelScreenPos[] = snap.stores.map((st) => {
               _projVec.set(
                 kmToWorldX(st.pos.x),
-                6.2,
+                6.2 + forecastBlend * 2.8,
                 kmToWorldZ(st.pos.z),
               );
               _projVec.project(camera);

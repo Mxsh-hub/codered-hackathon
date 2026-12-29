@@ -1,0 +1,97 @@
+[
+  {
+    "name": "hawkes_lambda_now",
+    "label": "Hawkes \u03bb(t) excitation",
+    "importance_pct": 58.83
+  },
+  {
+    "name": "cos_hour",
+    "label": "Diurnal hour cycle (cos)",
+    "importance_pct": 10.58
+  },
+  {
+    "name": "sin_hour",
+    "label": "Diurnal hour cycle (sin)",
+    "importance_pct": 8.56
+  },
+  {
+    "name": "rain_forecast_next_30m",
+    "label": "Rain forecast (30m)",
+    "importance_pct": 3.79
+  },
+  {
+    "name": "orders_last_60m",
+    "label": "60-min rolling baseline",
+    "importance_pct": 3.48
+  },
+  {
+    "name": "same_hour_yesterday",
+    "label": "Same-hour prior day",
+    "importance_pct": 2.38
+  },
+  {
+    "name": "orders_last_30m",
+    "label": "30-min order momentum",
+    "importance_pct": 1.86
+  },
+  {
+    "name": "dist_to_nearest_store_km",
+    "label": "Distance to dark store",
+    "importance_pct": 1.72
+  },
+  {
+    "name": "store_relative_rank",
+    "label": "Store demand rank",
+    "importance_pct": 1.72
+  },
+  {
+    "name": "h3_k1_neighbor_orders_15m",
+    "label": "H3 k-ring neighbor burst",
+    "importance_pct": 1.65
+  },
+  {
+    "name": "orders_last_5m",
+    "label": "5-min arrival pulse",
+    "importance_pct": 1.4
+  },
+  {
+    "name": "picker_utilization",
+    "label": "Dark-store picker load",
+    "importance_pct": 1.24
+  },
+  {
+    "name": "hub_norm_ratio_15m",
+    "label": "Share of hub volume",
+    "importance_pct": 0.98
+  },
+  {
+    "name": "ewma_ratio_15m_vs_60m",
+    "label": "15m vs 60m acceleration",
+    "importance_pct": 0.77
+  },
+  {
+    "name": "orders_last_15m",
+    "label": "15-min order velocity",
+    "importance_pct": 0.34
+  },
+  {
+    "name": "is_weekend",
+    "label": "Weekend demand lift",
+    "importance_pct": 0.33
+  },
+  {
+    "name": "is_payday_window",
+    "label": "Payday window surge",
+    "importance_pct": 0.16
+  },
+  {
+    "name": "active_stockout_flag",
+    "label": "Active SKU stockout shift",
+    "importance_pct": 0.15
+  },
+  {
+    "name": "is_raining",
+    "label": "Live rain indicator",
+    "importance_pct": 0.07
+  }
+]

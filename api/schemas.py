@@ -1163,6 +1163,14 @@ class ShiftForecastAdvisoryItem(BaseModel):
     lead_time_min: float = Field(default=25.0, ge=0.0)
     urgency: str = "CALM"
     advisory: str
+    ml_p50_orders_30m: Optional[float] = None
+    ml_p90_orders_30m: Optional[float] = None
+    surge_probability: Optional[float] = None
+    ml_model_loaded: bool = False
+    weather_rain_prob_30m: Optional[float] = None
+    hawkes_mle_alpha: Optional[float] = None
+    hawkes_mle_beta: Optional[float] = None
+    top_features: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class ShiftForecastResponse(BaseModel):
@@ -1177,6 +1185,7 @@ class ShiftForecastResponse(BaseModel):
     sim_time_min: float = 0.0
     horizon_min: float = 30.0
     advisories: List[ShiftForecastAdvisoryItem] = Field(default_factory=list)
+    ml_demand_metrics: Optional[Dict[str, Any]] = None
 
 
 class PickerQueueItemResponse(BaseModel):
@@ -1346,6 +1355,8 @@ class EngineTraceIntensityPoint(BaseModel):
 
     t_min: float
     lambda_: float = Field(alias="lambda", ge=0.0)
+    ml_p50: Optional[float] = None
+    ml_p90: Optional[float] = None
 
 
 class EngineTraceHawkesStore(BaseModel):
@@ -1364,6 +1375,14 @@ class EngineTraceHawkesStore(BaseModel):
     urgency: str = "CALM"
     advisory: str = ""
     intensity_curve: List[EngineTraceIntensityPoint] = Field(default_factory=list)
+    ml_p50_orders_30m: Optional[float] = None
+    ml_p90_orders_30m: Optional[float] = None
+    surge_probability: Optional[float] = None
+    ml_model_loaded: bool = False
+    weather_rain_prob_30m: Optional[float] = None
+    hawkes_mle_alpha: Optional[float] = None
+    hawkes_mle_beta: Optional[float] = None
+    top_features: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class EngineTraceH3Cell(BaseModel):
@@ -1377,6 +1396,8 @@ class EngineTraceH3Cell(BaseModel):
     intensity: float = Field(default=0.0, ge=0.0, le=1.0)
     speed_mult: float = Field(default=1.0, ge=0.0)
     kind: Literal["demand", "waterlog", "gridlock"] = "demand"
+    p50_30m: Optional[float] = None
+    p90_30m: Optional[float] = None
 
 
 class EngineTraceEvent(BaseModel):
@@ -1431,4 +1452,54 @@ class EngineTraceResponse(BaseModel):
     safety_gauges: List[EngineTraceSafetyGauge] = Field(default_factory=list)
     hawkes_stores: List[EngineTraceHawkesStore] = Field(default_factory=list)
     h3_cells: List[EngineTraceH3Cell] = Field(default_factory=list)
+    h3_forecast_cells: List[EngineTraceH3Cell] = Field(default_factory=list)
+    ml_demand_metrics: Optional[Dict[str, Any]] = None
     events: List[EngineTraceEvent] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# LightGBM + ONNX Demand ML Training & Evaluation Contracts
+# ---------------------------------------------------------------------------
+class DemandBaselineMetrics(BaseModel):
+    """Accuracy and uncertainty calibration metrics for a demand forecasting model."""
+
+    model_config = ConfigDict(from_attributes=True, extra="ignore")
+
+    model_name: str
+    mae: float = Field(default=0.0, ge=0.0)
+    wape_pct: float = Field(default=0.0, ge=0.0)
+    tweedie_deviance: Optional[float] = None
+    p90_coverage_pct: Optional[float] = None
+    rmse: Optional[float] = None
+
+
+class DemandFeatureDriver(BaseModel):
+    """Feature importance driver explaining LightGBM demand predictions."""
+
+    model_config = ConfigDict(from_attributes=True, extra="ignore")
+
+    name: str
+    label: str = ""
+    importance_pct: float = Field(default=0.0, ge=0.0)
+
+
+class DemandTrainResponse(BaseModel):
+    """Response payload returned by POST /api/v1/replay/train-demand."""
+
+    model_config = ConfigDict(from_attributes=True, extra="ignore")
+
+    status: str = "trained"
+    tenant_id: str = "default"
+    source_name: str = ""
+    preset_id: Optional[str] = None
+    rows_used: int = Field(default=0, ge=0)
+    buckets_built: int = Field(default=0, ge=0)
+    train_ms: float = Field(default=0.0, ge=0.0)
+    onnx_size_kb: float = Field(default=0.0, ge=0.0)
+    model_name: str = "lightgbm-tweedie-p90-onnx"
+    metrics: Dict[str, DemandBaselineMetrics] = Field(default_factory=dict)
+    baselines: List[DemandBaselineMetrics] = Field(default_factory=list)
+    top_features: List[DemandFeatureDriver] = Field(default_factory=list)
+    hawkes_mle_summary: Dict[str, Any] = Field(default_factory=dict)
+    notes: List[str] = Field(default_factory=list)
+    cost_per_order_inr: str = "₹0.006–₹0.033/order (ML + server)"
